@@ -3,7 +3,8 @@ name: label pull requests
 # pull_request, not pull_request_target: GitHub restricts pull_request_target
 # on public repositories by default, so it never started here. A pull
 # request from a branch of this repository gets a token that may label it;
-# one from a fork gets a read-only token, so it isn't labeled automatically.
+# one from a fork gets a read-only token, so the job is skipped for it, and
+# GitHub doesn't run pull_request for one with merge conflicts.
 # Nothing is checked out or run: the labeler only reads the list of changed
 # files.
 on:
@@ -16,6 +17,7 @@ jobs:
   label:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    if: github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read
       pull-requests: write
