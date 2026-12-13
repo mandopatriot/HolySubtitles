@@ -264,7 +264,11 @@ func TestTranscribeRetries(t *testing.T) {
 		{[]int{400}, 2, true},
 		{[]int{422}, 2, true},
 		{[]int{400, 400}, 2, false},
-		{[]int{500}, 1, false},
+		// The server's own 500 (a crashed worker): sent once more, and
+		// a second failure is a lost window.
+		{[]int{500}, 2, true},
+		{[]int{500, 500}, 2, false},
+		{[]int{500, 400}, 3, true}, // the resend may still drop vad_filter
 	}
 	for _, c := range cases {
 		fw := &fakeWhisper{t: t, status: c.status}
@@ -657,5 +661,25 @@ func TestWordLead(t *testing.T) {
 		if s.Start != 10 || s.End != 12 || !near(s.Words[0].Start, 10+c.want) || !near(s.Words[1].End, 11.8+c.want) {
 			t.Errorf("%q: %+v, want words moved %v s", c.marker, s, c.want)
 		}
+	}
+}
+
+// Two 500s are a lost window (lostWindows), never one that heard nothing,
+// and both are logged with the window's name.
+func TestTranscribeServerFailedTwice(t *testing.T) {
+	fw := &fakeWhisper{t: t, status: []int{500, 500}}
+	w := testWhisper(t, fw)
+	var logs []string
+	var mu sync.Mutex
+	w.Logf = func(f string, a ...any) { mu.Lock(); logs = append(logs, fmt.Sprintf(f, a...)); mu.Unlock() }
+	_, err := w.Transcribe(withUploadName(context.Background(), "subtitle 7, window 3 of 12"), windowFile(t, []byte("mka")), "en")
+	if !errors.Is(err, errASRFailed) || !errors.Is(err, ErrASR) || errors.Is(err, errASRDown) || errors.Is(err, errASRTimeout) {
+		t.Fatalf("%v; want errASRFailed", err)
+	}
+	if n, _ := lostWindows([]WindowText{{Err: err}}); n != 1 {
+		t.Errorf("lostWindows counts %d, want 1", n)
+	}
+	if len(logs) != 2 || !strings.Contains(logs[0], "window 3 of 12") || !strings.Contains(logs[0], "500") || !strings.Contains(logs[1], "500 too") {
+		t.Errorf("logs %q", logs)
 	}
 }

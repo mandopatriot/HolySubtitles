@@ -649,7 +649,7 @@ func TestCheckLostWindowsCutOff(t *testing.T) {
 		if got := errors.Is(err, errCutOff); got != c.cutOff || errors.Is(err, errRule) == c.cutOff {
 			t.Errorf("%s: %v", c.name, err)
 		}
-		if c.cutOff && !strings.Contains(err.Error(), fmt.Sprintf("%d of %d windows were lost to the connection", lose, n)) {
+		if c.cutOff && !strings.Contains(err.Error(), fmt.Sprintf("%d of %d windows were lost", lose, n)) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 		r.noSync(t)

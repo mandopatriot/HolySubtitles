@@ -138,7 +138,7 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		lost, first := lostWindows(wins)
 		langShort := r.LangWindows < fitMinLangWindows && r.LangWindows+lost >= fitMinLangWindows
 		if lost > 0 && (r.TooFew || langShort) {
-			return fmt.Errorf("%w: %d of %d windows were lost to the connection (%v); %s", errCutOff, lost, len(wins), first, r)
+			return fmt.Errorf("%w: %d of %d windows were lost (%v); %s", errCutOff, lost, len(wins), first, r)
 		}
 		return fmt.Errorf("%w: %s", errRule, r)
 	}
@@ -184,11 +184,12 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 var errCutOff = errors.New("cut off")
 
 // lostWindows counts the windows lost to the connection to Whisper (dropped,
-// away, busy or refused by the proxy), with the first such error.
+// away, busy or refused by the proxy) or to the server failing on them
+// twice, with the first such error.
 func lostWindows(wins []WindowText) (n int, first error) {
 	for _, w := range wins {
 		e := w.Err
-		if errors.Is(e, errASRLost) || errors.Is(e, errASRDown) || errors.Is(e, errASRTimeout) || errors.Is(e, errASRForbidden) {
+		if errors.Is(e, errASRLost) || errors.Is(e, errASRDown) || errors.Is(e, errASRTimeout) || errors.Is(e, errASRForbidden) || errors.Is(e, errASRFailed) {
 			if n == 0 {
 				first = e
 			}

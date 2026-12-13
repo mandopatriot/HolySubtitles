@@ -193,6 +193,20 @@ var (
 	errASRForbidden error = markErr("whisper: 403 Forbidden")
 )
 
+// errASRFailed is an upload the server failed on twice with a 5xx of its
+// own (not a proxy's 502, 503 or 504): the window is lost, as to a dropped
+// connection, so a check short of windows because of it is tried again.
+var errASRFailed error = markErr("whisper: the server failed on the upload twice")
+
+// serverFailed says whether err is the server's own 5xx answer, and which.
+func serverFailed(err error) (int, bool) {
+	var se statusError
+	if errors.As(err, &se) && se.code >= 500 && se.code <= 599 {
+		return se.code, true
+	}
+	return 0, false
+}
+
 type markErr string
 
 func (e markErr) Error() string   { return string(e) }
@@ -271,6 +285,26 @@ func (w *Whisper) transcribe(ctx context.Context, hc *http.Client, path, lang st
 		return Transcript{}, fmt.Errorf("%w: language %q is not a language code", ErrASR, lang)
 	}
 	tr, retry, err := w.sendVAD(ctx, hc, path, lang)
+	if code, ok := serverFailed(err); ok {
+		// The server took the upload and failed on it (a crashed worker
+		// answers 500): sent once more after RetryWait, and a second
+		// failure counts as a lost window, never as one that heard nothing.
+		w.logf("%s: Whisper answered %d (%v); sending it again in %s", uploadName(ctx), code, err, w.RetryWait)
+		select {
+		case <-ctx.Done():
+			return Transcript{}, ctx.Err()
+		case <-time.After(w.RetryWait):
+		}
+		tr, _, err = w.sendVAD(ctx, hc, path, lang)
+		if code, ok := serverFailed(err); ok {
+			w.logf("%s: sent again, Whisper answered %d too", uploadName(ctx), code)
+			return Transcript{}, fmt.Errorf("%w (%v)", errASRFailed, err)
+		}
+		if err != nil && ctx.Err() == nil {
+			w.logf("%s: sent again, it failed: %v", uploadName(ctx), err)
+		}
+		return tr, err
+	}
 	if err == nil || !retry {
 		return tr, err
 	}
