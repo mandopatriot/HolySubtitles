@@ -186,8 +186,8 @@ given up. A subtitle that was checked and left alone is not tried again.
   median 0.16 seconds later than corrected Faster-Whisper, 7 of the 10
   between 0.13 and 0.19 seconds. Portuguese read 0.09 seconds; Korean and
   one quiet film read about 0.3. The plugin moves aligned words 0.15
-  seconds earlier. A server that marks diarized words `word_timing: align`
-  (not measured) is moved the same way.
+  seconds earlier. Diarized words a server marks `word_timing: align` (not
+  measured) are moved the same way.
 - **How the plugin tells.** It goes by the server's `word_timing` field when
   one is sent, answer by answer. For `mixed` (a Parakeet answer partly
   timed by its Whisper companion), each segment moves by its own mark.
