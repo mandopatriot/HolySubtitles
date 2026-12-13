@@ -129,7 +129,8 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		return err
 	}
 	// How the server timed its words is decided once for the check, from
-	// all its first windows, and applied to every window it hears later.
+	// all its first windows, and applied to every window it hears later;
+	// an answer that names its own word_timing goes by that (moveWords).
 	var trs []Transcript
 	for _, w := range wins {
 		if w.Err == nil && w.Tr.Words {

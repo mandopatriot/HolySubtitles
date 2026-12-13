@@ -40,6 +40,15 @@ const (
 	gridAlign = 0.15
 )
 
+// dtwLead is how far DTW words are moved: wordLeadSec, less what the
+// server says it already added (word_lead_corrected_sec), never below 0.
+func dtwLead(done *float64) float64 {
+	if done == nil {
+		return wordLeadSec
+	}
+	return wordLeadSec - min(max(*done, 0), wordLeadSec)
+}
+
 // wordTiming is how a check's word times are read: lead seconds are added
 // to each, and why says how that was decided, for the log.
 type wordTiming struct {
@@ -53,9 +62,12 @@ type wordTiming struct {
 // decideWordTiming decides, for all the answers of one check together, how
 // their words were timed and so how far to move them:
 //
-//  1. word_timing, when any answer sends it: "dtw" adds wordLeadSec less
-//     what word_lead_corrected_sec says was already added; anything else
-//     ("asr", "align") adds nothing.
+//  1. word_timing, when every answer sends it: "dtw" adds wordLeadSec less
+//     what word_lead_corrected_sec says was already added; "mixed" the
+//     same, to its dtw segments only (moveWords); "asr" and "align" add
+//     nothing. An unknown value is never kept (parseTranscript), so the
+//     steps below decide. Answers that send it are left out of the steps
+//     below when others don't.
 //  2. word_lead_corrected_sec alone means DTW words (only DTW servers send
 //     it): wordLeadSec less that. Its corrected times sit off the grid, so
 //     this comes before the grid.
@@ -66,11 +78,24 @@ type wordTiming struct {
 //     share between gridAlign and gridDTW, DTW is assumed.
 func decideWordTiming(trs []Transcript) wordTiming {
 	dtw := func(done *float64, why string) wordTiming {
-		lead := wordLeadSec
-		if done != nil {
-			lead -= min(max(*done, 0), wordLeadSec)
+		return wordTiming{lead: dtwLead(done), why: why, sure: true}
+	}
+	// An answer naming its own word_timing is moved by that (moveWords), so
+	// the decision is for the answers that don't: they are judged on their
+	// own. Only when every answer names one does the first name decide,
+	// for any later answer without one; there "mixed" counts as DTW, as
+	// the server's API reads a missing word_timing.
+	var unmarked []Transcript
+	var first *string
+	for _, tr := range trs {
+		if tr.WordTiming == nil || *tr.WordTiming == "" {
+			unmarked = append(unmarked, tr)
+		} else if first == nil {
+			first = tr.WordTiming
 		}
-		return wordTiming{lead: lead, why: why, sure: true}
+	}
+	if len(unmarked) > 0 {
+		trs = unmarked
 	}
 	var done *float64
 	for _, tr := range trs {
@@ -78,14 +103,14 @@ func decideWordTiming(trs []Transcript) wordTiming {
 			done = tr.LeadDone
 		}
 	}
-	for _, tr := range trs {
-		if tr.WordTiming == nil || *tr.WordTiming == "" {
-			continue
-		}
-		if *tr.WordTiming == "dtw" {
+	if first != nil && len(unmarked) == 0 {
+		switch *first {
+		case "dtw":
 			return dtw(done, "dtw by the server's word_timing")
+		case "mixed":
+			return dtw(done, "mixed by the server's word_timing (only its dtw segments move)")
 		}
-		return wordTiming{why: fmt.Sprintf("%s by the server's word_timing", *tr.WordTiming), sure: true}
+		return wordTiming{why: fmt.Sprintf("%s by the server's word_timing", *first), sure: true}
 	}
 	if done != nil {
 		return dtw(done, fmt.Sprintf("dtw by the server's word_lead_corrected_sec (%.2f s already added)", *done))
@@ -137,14 +162,37 @@ func decideWordTiming(trs []Transcript) wordTiming {
 	return wt
 }
 
-// moveWords returns tr with every word time lead seconds later; segment
-// times never move.
+// moveWords returns tr with its word times moved later; segment times
+// never move. An answer that names its own word_timing is moved by that:
+// "dtw" by dtwLead, "asr" and "align" not at all, and "mixed" only in the
+// segments marked "dtw" (a segment without a mark stays). A server can mix
+// within one check (Parakeet hands some language runs to its Whisper
+// companion), so each answer goes by its own. An answer without one is
+// moved by lead, the check's decision.
 func moveWords(tr Transcript, lead float64) Transcript {
-	if lead == 0 || !tr.Words {
+	if !tr.Words {
+		return tr
+	}
+	mixed := false
+	if tr.WordTiming != nil {
+		switch *tr.WordTiming {
+		case "dtw":
+			lead = dtwLead(tr.LeadDone)
+		case "mixed":
+			lead, mixed = dtwLead(tr.LeadDone), true
+		default:
+			lead = 0
+		}
+	}
+	if lead == 0 {
 		return tr
 	}
 	segs := make([]Segment, len(tr.Segments))
 	for i, s := range tr.Segments {
+		if mixed && s.WordTiming != "dtw" {
+			segs[i] = s
+			continue
+		}
 		ws := make([]Word, len(s.Words))
 		for j, w := range s.Words {
 			w.Start += lead

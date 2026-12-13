@@ -126,6 +126,11 @@ type Segment struct {
 	// engine sends them (nil otherwise). Only transcription reads them.
 	NoSpeechProb *float64 `json:"no_speech_prob"`
 	AvgLogprob   *float64 `json:"avg_logprob"`
+	// WordTiming is how this segment's words were timed ("dtw" or "asr"),
+	// sent per segment only in a "mixed" answer; "" otherwise. It is read
+	// from RawTiming leniently, so a wrong type never refuses the answer.
+	WordTiming string          `json:"-"`
+	RawTiming  json.RawMessage `json:"word_timing,omitempty"`
 }
 
 // Word is one word's timing within a segment, in seconds from the start of
@@ -147,8 +152,8 @@ type Transcript struct {
 	Segments    []Segment
 	Overruns    int  // segments dropped for running past the end of the audio
 	Words       bool // the segments carry word timings
-	// How the server says it timed the words (word_timing: "dtw", "asr" or
-	// "align"), and how much of DTW's early lead it already added back
+	// How the server says it timed the words (word_timing: "dtw", "asr",
+	// "align", or "mixed" with each segment's own in Segment.WordTiming), and how much of DTW's early lead it already added back
 	// (word_lead_corrected_sec); nil when not sent. decideWordTiming reads
 	// them. Word times are kept as the server sent them.
 	WordTiming *string  `json:",omitempty"`
@@ -532,10 +537,11 @@ func parseTranscript(body []byte) (Transcript, error) {
 	var kind *string
 	if json.Unmarshal(raw.WordTiming, &kind) == nil && kind != nil {
 		switch k := strings.ToLower(strings.TrimSpace(*kind)); k {
-		case "dtw", "asr", "align":
+		case "dtw", "asr", "align", "mixed":
 			tr.WordTiming = &k
 		}
 	}
+	mixed := tr.WordTiming != nil && *tr.WordTiming == "mixed"
 	kept := tr.Segments[:0]
 	nWords := 0
 	for i, s := range tr.Segments {
@@ -557,6 +563,15 @@ func parseTranscript(body []byte) (Transcript, error) {
 		if len(s.Text) > maxSegmentText {
 			s.Text = s.Text[:maxSegmentText]
 		}
+		// A segment's own word_timing counts only in a mixed answer, and
+		// only as "dtw" or "asr"; anything else is taken as not sent.
+		var st string
+		if mixed && json.Unmarshal(s.RawTiming, &st) == nil {
+			if st = strings.ToLower(strings.TrimSpace(st)); st == "dtw" || st == "asr" {
+				s.WordTiming = st
+			}
+		}
+		s.RawTiming = nil
 		if nWords += len(s.Words); nWords > maxWords {
 			return bad("over %d words", maxWords)
 		}
