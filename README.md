@@ -6,8 +6,8 @@ using your own Whisper server. It needs HolyArrs 1.3.23 or later.
 
 ## Highlights
 
-- **Subtitles from the audio.** Offers one subtitle per language spoken in
-  the video. HolyArrs marks it *Written from the audio* and prefers any
+- **Subtitles from the audio.** Offers one subtitle per wanted language
+  spoken in the video. HolyArrs marks it *Written from the audio* and prefers any
   subtitle made by a person.
 - **Sync.** Fixes a saved subtitle that is early, late, made for another
   frame rate, or made for another cut (with a different shift after a scene
@@ -31,6 +31,8 @@ using your own Whisper server. It needs HolyArrs 1.3.23 or later.
    the address `plugin://whisper-subtitles`.
 4. For a first sync run, turn on **Check only**: it logs what it would
    change and changes nothing.
+5. For the status page, approve **Can add pages and tools** when HolyArrs
+   asks.
 
 ## Compatibility
 
@@ -45,8 +47,8 @@ using your own Whisper server. It needs HolyArrs 1.3.23 or later.
 
 Word timings sync more precisely and write better-timed subtitles. The
 plugin corrects each engine's known lean in its word times; see
-[How it works](docs/HOW-IT-WORKS.md#timing-words-or-phrases). MKV and WebM
-files are read; other containers are skipped.
+[How it works](docs/HOW-IT-WORKS.md#timing-words-or-phrases). MKV, MK3D and
+WebM files are read; other containers are skipped.
 
 ## Settings you'll likely change
 

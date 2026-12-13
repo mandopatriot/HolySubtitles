@@ -28,8 +28,9 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   offered. Searching reads only the video's header and never calls Whisper.
 - **Untagged tracks.** A dialogue track with no language tag is offered once
   Whisper has heard which language it is. The first search for it asks for
-  a check and offers nothing for that track; the check runs after every
-  transcription and sync, sending 30-second pieces from the middle of the
+  a check and offers nothing for that track. The check waits until no
+  transcription or sync is waiting for the server, then sends 30-second
+  pieces from the middle of the
   video to the server's `/detect-language` one at a time (never more than 30
   seconds: Whisper Pro ASR's INTEL-WHISPER engine hangs on longer language
   checks). The first piece that names a language with a confidence of 0.9
@@ -44,10 +45,11 @@ and the site's **Downloads per day** caps how many subtitles it writes.
 - **How it is written.** When HolyArrs picks an offer, the plugin sends the
   track to Whisper in 90-second pieces (with 15 seconds more on each side, so
   speech across a cut is heard whole), always with the track's language. The
-  smallest track in that language is used, so a lossy track goes before a
-  lossless one. Pieces stop at 64 MiB, so a lossless track is sent in shorter
-  pieces. The SRT is built from Whisper's timed segments: at most two lines
-  of 42 characters and 7 seconds per line, split at word timings when the
+  smallest track in that language is used: by stated bitrate when every
+  such track states one, else a lossy codec before a lossless one, then
+  fewer channels. Pieces stop at 64 MiB, so a lossless track is sent in shorter
+  pieces. The SRT is built from Whisper's timed segments: each line at most
+  two rows of 42 characters and 7 seconds on screen, split at word timings when the
   server gives them. A line that must be split ends after the last sentence
   end that leaves it at least a third full, else after the last clause mark
   (comma, semicolon, colon or dash), else where the limits fall; its two
@@ -86,7 +88,8 @@ and the site's **Downloads per day** caps how many subtitles it writes.
 ## Sync
 
 When HolyArrs saves or upgrades a subtitle, the plugin cuts twelve 90 second
-pieces of the video's sound (away from the end credits), asks your Whisper
+pieces of the video's sound (one for a video of 90 seconds or less; away
+from the end credits), asks your Whisper
 server what is said and when, and matches that against the subtitle's lines.
 Where neighbouring pieces disagree and one side has too few pieces to tell,
 it listens to more (see below).

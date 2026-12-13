@@ -41,7 +41,7 @@ fit.
 | `the shift drifts steadily, ... a minute, as from a frame rate not tried, rather than changing at breaks` | A drift the plugin doesn't fix. |
 | `offset N ms is over HolyArrs's ... ms limit` | HolyArrs's Sync fix takes at most 10 minutes. |
 | `the fix would move N lines before the start` / `the breaks would move N lines before the start` | Often a subtitle with a recap the video lacks. |
-| `break N: ...` | A break between two parts couldn't be placed safely; see [Another cut](HOW-IT-WORKS.md#another-cut). |
+| `break N: ...` (such as `break N: no line near it was heard at both shifts`) | A break between two parts couldn't be placed safely, so nothing is sent; see [Another cut](HOW-IT-WORKS.md#another-cut). This differs from the `... worth checking by eye` line below, which comes with a break that was sent. |
 | `the line at ... was heard at ... but would move by ...` / `the line at ... was heard in the audio but would be left out at a break` | A heard line would end up wrong, so nothing is sent. |
 | `a person undid its Sync fix in HolyArrs (use HolyArrs's Sync fix to sync it by hand)` | HolyArrs's undo put it back; the plugin won't sync it on its own. |
 
@@ -69,8 +69,8 @@ Other sync lines:
 | `wrote N lines in K chunks; D segments dropped as not speech, F as filler at a piece edge` | Done. |
 | `resuming at chunk N of about M ...` / `all N chunks reused from before` | A restart picked up the finished pieces. |
 | `answered from a subtitle written before` | A finished subtitle was kept and served again. |
-| `no subtitle written: heard almost no speech` | A video over 20 minutes gave fewer than 10 lines. |
-| `no offer: the ... container is not supported yet (MKV and WebM are)` | Only MKV and WebM are read. |
+| `no subtitle written: heard almost no speech` | No lines were heard, or a video over 20 minutes gave fewer than 10. |
+| `no offer: the ... container is not supported yet (MKV and WebM are)` | Only MKV, MK3D and WebM are read. |
 | `no ... offer: the only dialogue track has no language tag` / `no ... offer yet from untagged track N: ...; it is being checked` | An untagged track is offered once a language check hears it. |
 | `no ... offer: the ... track runs at N kb/s, too large to send` | The track is too large per second for a 64 MiB piece. |
 | `language check of ..., track N: no language was sure enough ...; checked again after 7 days` | The language check heard no clear language. |

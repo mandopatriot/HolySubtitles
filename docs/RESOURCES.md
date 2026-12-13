@@ -23,16 +23,16 @@ subtitle (at most 8 MB, with its base64 copy while it is sent). A sync also
 keeps the words of each window it heard until it is done: the 12 usual
 windows, up to 12 more where pieces disagree, and the probes that place a
 break. A 90-second window of real speech is a few hundred words, about
-20 KB, so even 4 syncs at once (**Jobs at once**) keep a few MB. Only a
+20 KB, so even 4 syncs at once (**Sync jobs at once**) keep a few MB. Only a
 broken server answering with thousands of words per window could go past
 the cap; HolyArrs then stops the plugin and starts it again. The plugin
 keeps its own memory target at 256 MiB, below the cap, so it collects
 garbage well before reaching it.
 
-The processor figure is for one job at a time. With **Jobs at once** above
+The processor figure is for one job at a time. With **Sync jobs at once** above
 1, syncs share the one core while they read and match, so each takes a
-little longer; uploads to Whisper go one at a time either way. Processes
-counts threads, which Go adds while files are read.
+little longer; uploads to Whisper go one at a time either way. The
+Processes limit counts threads, which Go adds while files are read.
 
 The caps need cgroups v2 that HolyArrs may write to; in Docker's default
 setup they are not applied, and the log says so at start.

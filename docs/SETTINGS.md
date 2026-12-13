@@ -1,8 +1,9 @@
 # Settings
 
 Every setting on the plugin's settings sheet. Saving restarts the plugin.
-A value that is missing, unreadable or out of range falls back to its
-default, and the log says so at start.
+An empty setting uses its default. An unreadable or out-of-range value
+falls back to its default, and the log says so at start. In **Check these
+titles**, anything that isn't a title id is left out with a log line.
 
 | Setting | Key | Type | Default | Range |
 | --- | --- | --- | --- | --- |
@@ -62,8 +63,7 @@ See [Resources](RESOURCES.md) for what that costs.
 `check_titles`. Title ids, separated by commas (spaces and semicolons work
 too). Saving runs each listed title once, skipping the score threshold;
 every other rule still applies. A list is run once per saved text, so
-saving the same list again doesn't run it again. Anything that isn't a
-positive id is left out with a log line.
+saving the same list again doesn't run it again.
 
 ## Check only
 
@@ -73,8 +73,8 @@ run.
 
 ## Check subtitles this plugin synced again
 
-`recheck_synced`. Subtitles this plugin synced are checked once more, with
-the current rules: switching it on queues each one, and **Check these
+`recheck_synced`. Subtitles this plugin synced (the newest 5,000 it
+remembers) are checked once more, with the current rules: switching it on queues each one, and **Check these
 titles** includes them. Turn it on after updating the plugin to check what
 it synced before. Subtitles a person synced, or synced before 1.2.0, are
 never checked again. Details: [What it checks](HOW-IT-WORKS.md#what-it-checks).
