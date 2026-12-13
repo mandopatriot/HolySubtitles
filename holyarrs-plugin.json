@@ -15,7 +15,7 @@
     "Subtitles written from phrase timings can be up to half a second off.",
     "Open its status page from the plugin's card on the Plugins page: the Whisper server, the queue, recent syncs and transcriptions, and the data folder's size."
   ],
-  "whats_new": "A status page shows the Whisper server, the queue, recent syncs with their shifts and breaks, recent transcriptions and the data folder's size. It asks once for Can add pages and tools. The plugin also states its memory, CPU, process and open-file caps, within HolyArrs's defaults.",
+  "whats_new": "Word times from Faster-Whisper, openai-whisper and INTEL-WHISPER run about 0.17 s early and are now moved to the speech; WhisperX and Parakeet are left alone. Short lines without words no longer drop a check to phrase timings. whisper-asr-webservice servers work, and a failed window is tried again.",
   "licence": "AGPL-3.0",
   "category": "Subtitles",
   "repo": "https://github.com/mandopatriot/whisper-subtitles",

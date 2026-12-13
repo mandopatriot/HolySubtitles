@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -190,5 +191,58 @@ func TestManifestResources(t *testing.T) {
 	}
 	if m.Resources["memory_mib"] <= memoryTargetMiB {
 		t.Errorf("memory cap %d MiB is not above the runtime target %d MiB", m.Resources["memory_mib"], memoryTargetMiB)
+	}
+}
+
+// TestWhatsNewMovesOn keeps whats_new from going stale: whats_new must
+// differ from what every release tag of another version shipped, and from
+// the pull request's base (origin/main) when the change moves the version,
+// so the catalog never shows an older release's notes for a new one. It
+// reads git; outside a clone with tags it skips, except on GitHub, where
+// the test workflow fetches the whole history.
+func TestWhatsNewMovesOn(t *testing.T) {
+	var m struct {
+		Version  string `json:"version"`
+		WhatsNew string `json:"whats_new"`
+	}
+	b, err := os.ReadFile(filepath.Join(repoRoot, "holyarrs-plugin.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) ([]byte, error) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repoRoot
+		return cmd.Output()
+	}
+	out, err := git("tag", "--list", "*.*.*")
+	tags := strings.Fields(string(out))
+	if err != nil || len(tags) == 0 {
+		if os.Getenv("GITHUB_ACTIONS") == "true" {
+			t.Fatalf("no release tags to compare whats_new with (git: %v); the test workflow must fetch tags", err)
+		}
+		t.Skipf("no git clone with release tags here (%v)", err)
+	}
+	base := "origin/main"
+	if r := os.Getenv("GITHUB_BASE_REF"); r != "" {
+		base = "origin/" + r
+	}
+	for _, tag := range append(tags, base) {
+		b, err := git("show", tag+":holyarrs-plugin.json")
+		if err != nil {
+			continue // a tag from before the manifest lived in the root, or no base here
+		}
+		var old struct {
+			Version  string `json:"version"`
+			WhatsNew string `json:"whats_new"`
+		}
+		if json.Unmarshal(b, &old) != nil || old.Version == m.Version {
+			continue
+		}
+		if strings.TrimSpace(old.WhatsNew) == strings.TrimSpace(m.WhatsNew) {
+			t.Errorf("whats_new for %s is the text %s had (%s); rewrite it for this release", m.Version, old.Version, tag)
+		}
 	}
 }
