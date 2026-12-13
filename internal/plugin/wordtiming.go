@@ -62,11 +62,12 @@ type wordTiming struct {
 // decideWordTiming decides, for all the answers of one check together, how
 // their words were timed and so how far to move them:
 //
-//  1. word_timing, when any answer sends it: "dtw" adds wordLeadSec less
+//  1. word_timing, when every answer sends it: "dtw" adds wordLeadSec less
 //     what word_lead_corrected_sec says was already added; "mixed" the
 //     same, to its dtw segments only (moveWords); "asr" and "align" add
 //     nothing. An unknown value is never kept (parseTranscript), so the
-//     steps below decide.
+//     steps below decide. Answers that send it are left out of the steps
+//     below when others don't.
 //  2. word_lead_corrected_sec alone means DTW words (only DTW servers send
 //     it): wordLeadSec less that. Its corrected times sit off the grid, so
 //     this comes before the grid.
@@ -79,23 +80,37 @@ func decideWordTiming(trs []Transcript) wordTiming {
 	dtw := func(done *float64, why string) wordTiming {
 		return wordTiming{lead: dtwLead(done), why: why, sure: true}
 	}
+	// An answer naming its own word_timing is moved by that (moveWords), so
+	// the decision is for the answers that don't: they are judged on their
+	// own. Only when every answer names one does the first name decide,
+	// for any later answer without one; there "mixed" counts as DTW, as
+	// the server's API reads a missing word_timing.
+	var unmarked []Transcript
+	var first *string
+	for _, tr := range trs {
+		if tr.WordTiming == nil || *tr.WordTiming == "" {
+			unmarked = append(unmarked, tr)
+		} else if first == nil {
+			first = tr.WordTiming
+		}
+	}
+	if len(unmarked) > 0 {
+		trs = unmarked
+	}
 	var done *float64
 	for _, tr := range trs {
 		if tr.LeadDone != nil && done == nil {
 			done = tr.LeadDone
 		}
 	}
-	for _, tr := range trs {
-		if tr.WordTiming == nil || *tr.WordTiming == "" {
-			continue
-		}
-		switch *tr.WordTiming {
+	if first != nil && len(unmarked) == 0 {
+		switch *first {
 		case "dtw":
 			return dtw(done, "dtw by the server's word_timing")
 		case "mixed":
 			return dtw(done, "mixed by the server's word_timing (only its dtw segments move)")
 		}
-		return wordTiming{why: fmt.Sprintf("%s by the server's word_timing", *tr.WordTiming), sure: true}
+		return wordTiming{why: fmt.Sprintf("%s by the server's word_timing", *first), sure: true}
 	}
 	if done != nil {
 		return dtw(done, fmt.Sprintf("dtw by the server's word_lead_corrected_sec (%.2f s already added)", *done))

@@ -183,8 +183,9 @@ given up. A subtitle that was checked and left alone is not tried again.
 - **How the plugin tells.** It goes by the server's `word_timing` field when
   one is sent, answer by answer. For `mixed` (a Parakeet answer partly
   timed by its Whisper companion), only the segments marked `dtw` move.
-  Then it goes by `word_lead_corrected_sec` (only DTW servers send it).
-  Otherwise the words decide: WhisperX's `score` field means alignment;
+  Answers without the field share one decision per check, made from those
+  answers alone: first by `word_lead_corrected_sec` (only DTW servers send
+  it), otherwise by the words: WhisperX's `score` field means alignment;
   Parakeet's times usually move in 80 ms steps; DTW times usually fall on
   Whisper's 20 ms steps and aligned ones don't. When the words can't tell
   (too few, or a mix), DTW is assumed. The log says what it decided, once

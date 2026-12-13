@@ -72,6 +72,8 @@ func TestDecideWordTiming(t *testing.T) {
 		{"word_timing align beats the grid", []Transcript{withKind(onGrid, "align", nil)}, 0, "align by the server's word_timing"},
 		{"word_timing asr", []Transcript{withKind(onGrid, "asr", nil)}, 0, "asr by"},
 		{"word_timing mixed", []Transcript{withKind(offGrid, "mixed", nil)}, wordLeadSec, "mixed by the server's word_timing"},
+		{"answers without word_timing decide alone", []Transcript{withKind(onGrid, "mixed", nil), offGrid}, 0, "alignment by grid"},
+		{"a marked answer's grid doesn't count", []Transcript{withKind(offGrid, "asr", nil), onGrid}, wordLeadSec, "dtw by grid 100%"},
 		{"WhisperX scores", []Transcript{scored}, 0, "WhisperX's word scores"},
 		{"Parakeet's 80 ms steps", []Transcript{parakeet}, 0, "asr by 80 ms steps"},
 		{"a real Parakeet answer", []Transcript{fixture}, 0, "asr by 80 ms steps"},
@@ -182,7 +184,7 @@ func TestCheckMixedWordTiming(t *testing.T) {
 	}
 	al, _ := offset("asr", false)
 	dt, _ := offset("dtw", false)
-	allDTW, _ := offset("mixed", true)
+	allDTW, log := offset("mixed", true)
 	if d := dt - al; d < 150 || d > 190 {
 		t.Fatalf("asr %d ms, dtw %d ms: want about 170 apart", al, dt)
 	}
@@ -190,7 +192,6 @@ func TestCheckMixedWordTiming(t *testing.T) {
 	if allDTW <= al || allDTW >= dt {
 		t.Errorf("mixed, half dtw: %d ms; want between asr %d and dtw %d", allDTW, al, dt)
 	}
-	_, log := offset("mixed", true)
 	if !strings.Contains(log, "word timing: mixed by the server's word_timing (only its dtw segments move); word times moved +0.17 s") {
 		t.Errorf("log:\n%s", log)
 	}
