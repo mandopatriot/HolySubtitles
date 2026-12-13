@@ -1,0 +1,83 @@
+# Troubleshooting
+
+The plugin's log is on its card on the **Plugins** page (**Logs**). Each
+sync or written subtitle logs one result line, named by subtitle or file.
+Below, `...` stands for the parts that vary.
+
+## Start and connection
+
+| Log line | What it means | What to do |
+| --- | --- | --- |
+| `set the Whisper server address before subtitles can be checked or written` | **Whisper server address** is empty. | Set it (see [Settings](SETTINGS.md#whisper-server-address)). |
+| `setting ... is not ...; using ...` | A setting is out of range or unreadable, so its default is used. | Fix the value on the settings sheet. |
+| `... is not reachable: ...` / `... jobs wait and try when they run (add the server as one of your own hosts)` | The server can't be reached, often because HolyArrs's proxy doesn't allow it. | Add the server's name and port under **Also allow your own server**. |
+| `Whisper server ... is ready` | The server answered at start. | Nothing. |
+| `Whisper server went away (...); uploads wait, trying GET /asr every 30s` / `Whisper server is back after ...; uploads carry on` | The server stopped answering, then came back. Nothing failed in between. | See [When the Whisper server is away](HOW-IT-WORKS.md#when-the-whisper-server-is-away). |
+| `Whisper gave no answer in time; no uploads for ...` | The server took an upload and didn't answer: it is busy. Uploads pause for 5 minutes, doubling up to an hour. | Check the server's load; the plugin carries on by itself. |
+| `Whisper answered 5xx (...); sending it again in 15s` / `sent again, Whisper answered 5xx too` | The server failed on an upload (a crashed worker answers 500). It is sent once more; a second failure counts as a lost window. | Check the server's log for that upload. |
+| `the answer lacks segments or language; check that the server is Whisper Pro ASR or whisper-asr-webservice ...` | The server isn't one the plugin reads, or ignored `output=json`. | Use a [compatible server](../README.md#compatibility). |
+| `Whisper server ... refused vad_filter but took the request without it ...` | The server doesn't skip silence; uploads go on without that option until the plugin restarts. | Nothing, unless you expected it to. |
+| `HolyArrs refused the subtitle site hook (...); approve Write subtitles from the audio for this plugin` | HolyArrs doesn't let the plugin be a subtitle site yet. | Approve it on the Plugins page. |
+| `HolyArrs refused the status page (...); approve Add pages for this plugin to see it` | **Can add pages and tools** isn't approved. | Approve it on the Plugins page. |
+| `no Library folder is approved yet; approve the folders that hold your movies and shows` | No folders approved. | Approve them, read only. |
+| `... and ... are not both in ...; approve the Library folder that holds them` / `the video is in none of the plugin's folders` | The video or subtitle is in a folder the plugin can't read. | Approve that Library folder (`more_movies` or `more_shows` for a second one). |
+
+## Sync results
+
+A sync ends in one line: `synced ..., now subtitle N: every rule holds`,
+`check only, would send ...`, or `left alone: no sync (...): <reason>`. Each
+line ends with what the check saw: the timing (words or phrases), windows
+in the language, usable and agreeing windows, matched lines, spread and
+fit.
+
+| Reason | What it means |
+| --- | --- |
+| `already in sync (offset N ms is under 300 ms with words timings)` (or 1000 ms with phrases) | The subtitle is right within the minimum shift. Nothing to do. |
+| `only N of M usable windows agree on the offset (need ...)` | The pieces disagree. Often a noisy or music-heavy video, or a subtitle with many unmatched lines. |
+| `only N windows have K or more matched lines (need ...)` | Too few lines matched: quiet audio, a lot of music, or the wrong subtitle. |
+| `only N of M windows are in the subtitle's language ...` | The subtitle's language differs from the audio; it isn't checked. |
+| `only N% of matched lines fit the fix (need ...)` | One shift doesn't explain enough of the lines. |
+| `a frame-rate change needs N agreeing windows, has M` / `the frame-rate change improves the fit by only ...` | A frame-rate change looked possible but wasn't clear enough. |
+| `the shift drifts steadily, ... a minute, as from a frame rate not tried, rather than changing at breaks` | A drift the plugin doesn't fix. |
+| `offset N ms is over HolyArrs's ... ms limit` | HolyArrs's Sync fix takes at most 10 minutes. |
+| `the fix would move N lines before the start` / `the breaks would move N lines before the start` | Often a subtitle with a recap the video lacks. |
+| `break N: ...` | A break between two parts couldn't be placed safely; see [Another cut](HOW-IT-WORKS.md#another-cut). |
+| `the line at ... was heard at ... but would move by ...` / `the line at ... was heard in the audio but would be left out at a break` | A heard line would end up wrong, so nothing is sent. |
+| `a person undid its Sync fix in HolyArrs (use HolyArrs's Sync fix to sync it by hand)` | HolyArrs's undo put it back; the plugin won't sync it on its own. |
+
+Other sync lines:
+
+- `word timing: ...; word times moved +0.17 s` (or `-0.15 s`, `+0.00 s`):
+  how the server timed its words and how far they were moved. See [Timing:
+  words or phrases](HOW-IT-WORKS.md#timing-words-or-phrases).
+- `break N from ...: ... ms to ... ms (...; K lines between them
+  unconfirmed)`: one break sent. With 5 or more unconfirmed lines a second
+  line names the stretch, `... worth checking by eye`.
+- `N of M windows were lost (...)`: the connection or the server lost
+  windows and too few were left; the sync is tried again later, not left
+  alone.
+- `stopped at the time limit of ...`: see **Time limit per job** in
+  [Settings](SETTINGS.md#time-limit-per-job).
+- `waiting for the Whisper slot, held by ...`: another job is uploading;
+  only one piece goes to the server at a time.
+
+## Written subtitles
+
+| Log line | What it means |
+| --- | --- |
+| `queued to write from the audio (N waiting)` | HolyArrs picked the offer; it waits its turn. |
+| `wrote N lines in K chunks; D segments dropped as not speech, F as filler at a piece edge` | Done. |
+| `resuming at chunk N of about M ...` / `all N chunks reused from before` | A restart picked up the finished pieces. |
+| `answered from a subtitle written before` | A finished subtitle was kept and served again. |
+| `no subtitle written: heard almost no speech` | A video over 20 minutes gave fewer than 10 lines. |
+| `no offer: the ... container is not supported yet (MKV and WebM are)` | Only MKV and WebM are read. |
+| `no ... offer: the only dialogue track has no language tag` / `no ... offer yet from untagged track N: ...; it is being checked` | An untagged track is offered once a language check hears it. |
+| `no ... offer: the ... track runs at N kb/s, too large to send` | The track is too large per second for a 64 MiB piece. |
+| `language check of ..., track N: no language was sure enough ...; checked again after 7 days` | The language check heard no clear language. |
+
+## Still stuck
+
+Open an issue at
+[github.com/mandopatriot/whisper-subtitles](https://github.com/mandopatriot/whisper-subtitles/issues)
+with the plugin's log lines for that title. Check them first for anything
+you'd rather not share: some lines name the Whisper server's address.

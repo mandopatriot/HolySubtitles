@@ -1,0 +1,25 @@
+# Development
+
+## Layout
+
+Besides the README, licence, security policy, `llms.txt` and `docs/`, the
+root keeps only what HolyArrs's catalog reads or builds there:
+`holyarrs-plugin.json`, `go.mod`, the icon and a small `main.go`, which the
+catalog builds with `go build .`. The plugin itself is in
+`internal/plugin`, and the Matroska and WebM reader in `internal/media`.
+
+## Tests
+
+Run them with `go test ./...`. CI also runs `go vet` and `go test -race`,
+CodeQL and govulncheck on every pull request.
+
+Some tests need real files or a real Whisper server and skip without their
+environment, such as `WHISPER_SUBTITLES_LIB` (a test library, read only)
+with `WHISPER_SUBTITLES_PROTECT` (a folder the tests must never write into)
+and `WHISPER_SUBTITLES_ASR_URL`. The break sweep runs with
+`WHISPER_SUBTITLES_SWEEP=1 go test -v -run TestBreakSweep ./internal/plugin`.
+
+The manifest test checks `holyarrs-plugin.json` field by field, and that
+every setting is described in [SETTINGS.md](SETTINGS.md).
+`TestWhatsNewMovesOn` fails when a new version keeps an older release's
+`whats_new`.

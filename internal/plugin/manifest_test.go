@@ -180,7 +180,7 @@ func TestManifestResources(t *testing.T) {
 	}
 	want := map[string]int{"memory_mib": 384, "cpus": 1, "processes": 64, "open_files": 256}
 	if !reflect.DeepEqual(m.Resources, want) {
-		t.Errorf("resources = %v, want %v (and update the README's table)", m.Resources, want)
+		t.Errorf("resources = %v, want %v (and update the table in docs/RESOURCES.md)", m.Resources, want)
 	}
 	defaults := map[string]int{"memory_mib": 512, "cpus": 1, "processes": 256, "open_files": 1024}
 	bounds := map[string][2]int{"memory_mib": {64, 65536}, "cpus": {1, 64}, "processes": {16, 4096}, "open_files": {64, 65536}}
@@ -243,6 +243,33 @@ func TestWhatsNewMovesOn(t *testing.T) {
 		}
 		if strings.TrimSpace(old.WhatsNew) == strings.TrimSpace(m.WhatsNew) {
 			t.Errorf("whats_new for %s is the text %s had (%s); rewrite it for this release", m.Version, old.Version, tag)
+		}
+	}
+}
+
+// TestSettingsDocumented fails when a setting in holyarrs-plugin.json is not
+// described in docs/SETTINGS.md, by its key in backticks and its label.
+func TestSettingsDocumented(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(repoRoot, "holyarrs-plugin.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Settings []struct{ Key, Label string } `json:"settings"`
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := os.ReadFile(filepath.Join(repoRoot, "docs", "SETTINGS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Settings) == 0 {
+		t.Fatal("no settings in the manifest")
+	}
+	for _, s := range m.Settings {
+		if !bytes.Contains(doc, []byte("`"+s.Key+"`")) || !bytes.Contains(doc, []byte(s.Label)) {
+			t.Errorf("setting %s (%q) is not in docs/SETTINGS.md by its key and label", s.Key, s.Label)
 		}
 	}
 }
