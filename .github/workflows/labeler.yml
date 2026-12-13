@@ -1,10 +1,13 @@
 name: label pull requests
 
-# pull_request_target runs this file as it is on main, with a token that may
-# label pull requests from forks. It never checks out or runs the pull
-# request's code: the labeler only reads its list of changed files.
+# pull_request, not pull_request_target: GitHub restricts pull_request_target
+# on public repositories by default, so it never started here. A pull
+# request from a branch of this repository gets a token that may label it;
+# one from a fork gets a read-only token, so it isn't labeled automatically.
+# Nothing is checked out or run: the labeler only reads the list of changed
+# files.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions: {}
