@@ -375,7 +375,7 @@ func wordTimings(wins []WindowText, counts []bool) bool {
 }
 
 // shortWindow says whether every line a window heard has fewer than
-// fitMinTokens words, too few for anchorsFor to match.
+// fitMinTokens distinct tokens (tokens), too few for anchorsFor to match.
 func shortWindow(w WindowText) bool {
 	for _, s := range w.Tr.Segments {
 		if len(tokens(s.Text)) >= fitMinTokens {
