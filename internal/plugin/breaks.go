@@ -403,7 +403,7 @@ func (k *checker) confirmParts(ctx context.Context, who string, v video, t media
 				return w.Err
 			}
 			if n, first := lostWindows([]WindowText{w}); n > 0 {
-				return fmt.Errorf("%w: an extra window was lost to the connection (%v)", errCutOff, first)
+				return fmt.Errorf("%w: an extra window was lost (%v)", errCutOff, first)
 			}
 			var ds []float64
 			if w.Err == nil && heardIn(w, subLang) {
@@ -592,7 +592,7 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 				return nil, w.Err
 			}
 			if n, first := lostWindows([]WindowText{w}); n > 0 {
-				return nil, fmt.Errorf("%w: a probe window was lost to the connection (%v)", errCutOff, first)
+				return nil, fmt.Errorf("%w: a probe window was lost (%v)", errCutOff, first)
 			}
 			var na, nb int
 			var other []anchor
