@@ -111,8 +111,8 @@ func TestParseWords(t *testing.T) {
 	if !tr.Words || len(tr.Segments) != 4 || len(tr.Segments[0].Words) != 8 {
 		t.Fatalf("%+v", tr)
 	}
-	// Moved wordLeadSec later: the answer carries no word_lead_corrected_sec.
-	if w := tr.Segments[0].Words[0]; !near(w.Start, 17.388+wordLeadSec) || !near(w.End, 17.708+wordLeadSec) || w.Word != " alpha" {
+	// Kept as sent: how far to move them is decided per check.
+	if w := tr.Segments[0].Words[0]; w.Start != 17.388 || w.End != 17.708 || w.Word != " alpha" {
 		t.Errorf("first word %+v", w)
 	}
 	// The segment-only fixture has no words.
@@ -638,29 +638,21 @@ func TestReadyWebservice(t *testing.T) {
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 
-// Word times move wordLeadSec later, less what the server says it already
-// moved them (word_lead_corrected_sec); segment times never move.
-func TestWordLead(t *testing.T) {
-	for _, c := range []struct {
-		marker string
-		want   float64
-	}{
-		{"", wordLeadSec},
-		{`,"word_lead_corrected_sec":0.17`, 0},
-		{`,"word_lead_corrected_sec":0.1`, wordLeadSec - 0.1},
-		{`,"word_lead_corrected_sec":0.5`, 0},
-		{`,"word_lead_corrected_sec":-0.3`, wordLeadSec},
-		{`,"word_lead_corrected_sec":0`, wordLeadSec},
-	} {
-		tr, err := parseTranscript([]byte(`{"language":"en","language_probability":1,"video_duration_sec":90` + c.marker +
-			`,"segments":[{"start":10,"end":12,"text":"a b","words":[{"start":10,"end":10.5,"word":"a"},{"start":11,"end":11.8,"word":"b"}]}]}`))
-		if err != nil {
-			t.Fatalf("%q: %v", c.marker, err)
-		}
-		s := tr.Segments[0]
-		if s.Start != 10 || s.End != 12 || !near(s.Words[0].Start, 10+c.want) || !near(s.Words[1].End, 11.8+c.want) {
-			t.Errorf("%q: %+v, want words moved %v s", c.marker, s, c.want)
-		}
+// The answer's timing markers are kept for decideWordTiming, and its word
+// times are left as sent.
+func TestParseTimingMarkers(t *testing.T) {
+	tr, err := parseTranscript([]byte(`{"language":"en","language_probability":1,"video_duration_sec":90,"word_lead_corrected_sec":0.17,"word_timing":" DTW ",` +
+		`"segments":[{"start":10,"end":12,"text":"a b","words":[{"start":10.17,"end":10.5,"word":"a","score":0.9}]}]}`))
+	if err != nil || tr.LeadDone == nil || *tr.LeadDone != 0.17 || tr.WordTiming == nil || *tr.WordTiming != "dtw" {
+		t.Fatalf("%v, %+v", err, tr)
+	}
+	if w := tr.Segments[0].Words[0]; w.Start != 10.17 || w.Score == nil {
+		t.Errorf("word %+v", w)
+	}
+	// A marker of the wrong type is taken as not sent; the answer stands.
+	tr, err = parseTranscript([]byte(`{"language":"en","language_probability":1,"video_duration_sec":90,"word_lead_corrected_sec":"x","word_timing":7,"segments":[]}`))
+	if err != nil || tr.LeadDone != nil || tr.WordTiming != nil {
+		t.Errorf("bad markers: %v, %+v", err, tr)
 	}
 }
 

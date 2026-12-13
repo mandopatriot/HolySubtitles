@@ -253,6 +253,11 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 	var segs []tSeg
 	var dropped, fillers int
 	start, i, reused := int64(0), 0, 0
+	// The make's word timing, settled by the first chunk that can tell
+	// (decideWordTiming's sure) and kept from then on, so cues never jump
+	// partway through the subtitle. Chunks before it assume DTW.
+	var settled *wordTiming
+	lastTiming := ""
 	for start < dur {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -260,13 +265,17 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 		ch, ok := m.cache.chunk(id, i)
 		if ok && ch.Start == start {
 			reused++
+			if ch.Settled && settled == nil {
+				settled = &wordTiming{lead: ch.Lead, why: ch.Timing, sure: true}
+				lastTiming = ch.Timing
+			}
 		} else {
 			if reused > 0 && reused == i {
 				m.logf("%s, %s: resuming at chunk %d of about %d (%s); %d chunks reused from before",
 					name, k.Lang, i+1, (dur+m.piece()-1)/m.piece(), srtStamp(start), reused)
 			}
 			cctx := withUploadName(ctx, fmt.Sprintf("%s, %s, chunk %d at %s", name, k.Lang, i+1, srtStamp(start)))
-			ch, err = m.chunk(cctx, v, t, k.Lang, start, dur, segs)
+			ch, err = m.chunk(cctx, v, t, k.Lang, start, dur, segs, settled)
 			if err != nil {
 				return nil, fmt.Errorf("%s, %s, chunk %d at %s: %w", name, k.Lang, i+1, srtStamp(start), err)
 			}
@@ -275,6 +284,13 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 			}
 			for _, n := range ch.Notes {
 				m.logf("%s, %s, chunk %d: %s", name, k.Lang, i+1, n)
+			}
+			if ch.Timing != "" && ch.Timing != lastTiming {
+				m.logf("%s, %s, chunk %d: word timing: %s", name, k.Lang, i+1, ch.Timing)
+				lastTiming = ch.Timing
+			}
+			if ch.Settled && settled == nil {
+				settled = &wordTiming{lead: ch.Lead, why: ch.Timing, sure: true}
 			}
 		}
 		dropped += countNote(ch.Notes, droppedNote)
@@ -317,7 +333,7 @@ func countNote(notes []string, prefix string) int {
 
 // chunk cuts, sends and stitches the chunk owning speech from start. prev is
 // the speech kept so far, for the echo rule.
-func (m *maker) chunk(ctx context.Context, v video, t media.Track, lang string, start, dur int64, prev []tSeg) (chunkFile, error) {
+func (m *maker) chunk(ctx context.Context, v video, t media.Track, lang string, start, dur int64, prev []tSeg, settled *wordTiming) (chunkFile, error) {
 	from := max(0, start-chunkPadMs)
 	f, err := newWindowFile(m.dataDir)
 	if err != nil {
@@ -372,6 +388,24 @@ func (m *maker) chunk(ctx context.Context, v video, t media.Track, lang string, 
 		return chunkFile{}, err
 	}
 	m.queue.answered()
+	// The make's settled word timing, or this chunk's own if it can tell;
+	// until then DTW is assumed (decideWordTiming's default).
+	var timing string
+	var lead float64
+	sure := settled != nil
+	if tr.Words {
+		wt := decideWordTiming([]Transcript{tr})
+		if settled != nil {
+			wt = *settled
+		}
+		tr, lead, sure = moveWords(tr, wt.lead), wt.lead, wt.sure
+		timing = wt.why
+		if !strings.Contains(timing, "word times moved") {
+			timing = fmt.Sprintf("%s; word times moved %+.2f s", wt.why, wt.lead)
+		}
+	} else if settled != nil {
+		timing, lead = settled.why, settled.lead
+	}
 	lastEnd := int64(-1) // nothing kept yet
 	for _, s := range prev {
 		lastEnd = max(lastEnd, s.EndMs)
@@ -381,7 +415,7 @@ func (m *maker) chunk(ctx context.Context, v video, t media.Track, lang string, 
 	if last {
 		next = dur
 	}
-	ch := chunkFile{Start: start, Next: next, Segs: kept}
+	ch := chunkFile{Start: start, Next: next, Segs: kept, Timing: timing, Lead: lead, Settled: sure}
 	if dropped > 0 {
 		ch.Notes = append(ch.Notes, droppedNote+strconv.Itoa(dropped))
 	}

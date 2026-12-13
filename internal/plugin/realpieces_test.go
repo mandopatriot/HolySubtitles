@@ -131,7 +131,7 @@ func evalReference(t *testing.T, ctx context.Context, full, url, cache string) [
 	}
 	m := &maker{dataDir: t.TempDir(), asr: newWhisper(url), queue: newASRQueue(), logf: t.Logf, pieceMs: evalRefPc}
 	for start := int64(0); start < v.Duration(); {
-		cf, err := m.chunk(ctx, v, ch.Track, "en", start, v.Duration(), segs)
+		cf, err := m.chunk(ctx, v, ch.Track, "en", start, v.Duration(), segs, nil)
 		if err != nil {
 			t.Fatalf("reference at %d: %v", start, err)
 		}

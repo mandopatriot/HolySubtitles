@@ -128,6 +128,22 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	if err != nil {
 		return err
 	}
+	// How the server timed its words is decided once for the check, from
+	// all its first windows, and applied to every window it hears later.
+	var trs []Transcript
+	for _, w := range wins {
+		if w.Err == nil && w.Tr.Words {
+			trs = append(trs, w.Tr)
+		}
+	}
+	if len(trs) > 0 {
+		wt := decideWordTiming(trs)
+		k.logf("%s: word timing: %s; word times moved %+.2f s", c.String(), wt.why, wt.lead)
+		for i := range wins {
+			wins[i].Tr = moveWords(wins[i].Tr, wt.lead)
+		}
+		ctx = withWordLead(ctx, wt.lead)
+	}
 	if wins, err = k.refine(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins); err != nil {
 		return err
 	}
@@ -281,6 +297,9 @@ func (k *checker) window(ctx context.Context, who string, v video, t media.Track
 		k.logf("Whisper gave no answer in time; no uploads for %s: %v", k.queue.timedOut(), err)
 	case err == nil:
 		k.queue.answered()
+	}
+	if lead, ok := wordLeadFrom(ctx); ok && err == nil {
+		tr = moveWords(tr, lead)
 	}
 	return WindowText{BaseMs: win.BaseMs, Tr: tr, Err: err}
 }

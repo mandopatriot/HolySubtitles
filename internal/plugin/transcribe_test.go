@@ -39,6 +39,8 @@ type filmAV struct {
 	onCall func(n int) error
 	// extra adds segments to what Whisper hears in a window.
 	extra func(w media.Window) []Segment
+	// edit changes upload n's answer last.
+	edit func(n int, tr *Transcript)
 }
 
 func newFilmAV(dur int64) *filmAV {
@@ -65,7 +67,7 @@ func (f *filmAV) Extract(t media.Track, from, dur, max int64, w io.Writer) (medi
 func (f *filmAV) TranscribeChunk(ctx context.Context, path, lang string) (Transcript, error) {
 	f.mu.Lock()
 	f.calls++
-	n, win, hook, extra := f.calls, f.last, f.onCall, f.extra
+	n, win, hook, extra, edit := f.calls, f.last, f.onCall, f.extra, f.edit
 	f.langs = append(f.langs, lang)
 	f.names = append(f.names, uploadName(ctx))
 	f.mu.Unlock()
@@ -90,6 +92,10 @@ func (f *filmAV) TranscribeChunk(ctx context.Context, path, lang string) (Transc
 	}
 	if extra != nil {
 		tr.Segments = append(tr.Segments, extra(win)...)
+	}
+	tr.Words = len(tr.Segments) > 0
+	if edit != nil {
+		edit(n, &tr)
 	}
 	return tr, nil
 }
@@ -665,5 +671,64 @@ func TestMakeNamesUploads(t *testing.T) {
 	}
 	if len(r.av.names) != 3 || r.av.names[1] != "Film (2020).mkv, en, chunk 2 at 00:01:30,000" {
 		t.Errorf("names %q", r.av.names)
+	}
+}
+
+// A make settles its word timing on the first chunk that can tell and keeps
+// it, a resumed make included, so cues never jump 0.17 s partway through.
+// Chunk 1 has too few word times (DTW assumed), chunk 2 has aligned words
+// (off the 20 ms grid), and chunks 3 on have few words on the grid, which
+// alone would assume DTW again.
+func TestMakeSettlesWordTiming(t *testing.T) {
+	r := newMakeRig(t, 400_000)
+	few := func(tr *Transcript) { // one segment's words: 4 times, on the grid
+		for i := range tr.Segments {
+			if i > 0 {
+				tr.Segments[i].Words = nil
+			}
+		}
+	}
+	r.av.edit = func(n int, tr *Transcript) {
+		if n == 2 {
+			for i := range tr.Segments {
+				for j := range tr.Segments[i].Words {
+					tr.Segments[i].Words[j].Start += 0.007
+					tr.Segments[i].Words[j].End += 0.007
+				}
+			}
+			return
+		}
+		few(tr)
+	}
+	r.av.onCall = func(n int) error {
+		if n == 3 {
+			return fmt.Errorf("%w: cut off for the test", errASRLost)
+		}
+		return nil
+	}
+	if _, err := r.run(); err == nil {
+		t.Fatal("want the make cut off at chunk 3")
+	}
+	// The two chunks kept for the resume carry the decision.
+	id := madeID(r.req.FileID, r.req.Key)
+	for i, w := range []struct {
+		lead    float64
+		settled bool
+	}{{wordLeadSec, false}, {0, true}} {
+		ch, ok := r.m.cache.chunk(id, i)
+		if !ok || !near(ch.Lead, w.lead) || ch.Settled != w.settled {
+			t.Errorf("chunk %d (kept %t): lead %v settled %t; want %v %t (%s)", i+1, ok, ch.Lead, ch.Settled, w.lead, w.settled, ch.Timing)
+		}
+	}
+	// Resumed: chunks 3 on keep the alignment chunk 2 settled, so nothing
+	// new is logged for them (their own few words would say DTW).
+	r.av.onCall = nil
+	if _, err := r.run(); err != nil {
+		t.Fatal(err)
+	}
+	log := r.log.String()
+	if !strings.Contains(log, "chunk 1: word timing: dtw by default") || !strings.Contains(log, "chunk 2: word timing: alignment by grid 0%") ||
+		strings.Contains(log, "chunk 3: word timing") || strings.Contains(log, "chunk 4: word timing") {
+		t.Errorf("log:\n%s", log)
 	}
 }
