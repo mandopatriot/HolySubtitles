@@ -4,14 +4,14 @@
   "version": "1.4.3",
   "author": "mandopatriot",
   "description": "Writes subtitles from the video's audio and lines up saved subtitles with the speech, using your own Whisper server.",
-  "long_description": "Two jobs, one Whisper server of your own.\n\nSubtitles from the audio: as a subtitle site, it offers one subtitle per language spoken in the video, written from 90-second pieces of the audio. HolyArrs marks it Written from the audio and prefers any subtitle made by a person.\n\nSync: when HolyArrs saves or upgrades a subtitle, it listens to pieces of the sound and fixes a subtitle that is early, late, made for another frame rate, or made for another cut. When it isn't sure, it leaves the subtitle alone and logs why.\n\nIt never writes into your Library: every change goes through HolyArrs, so History shows it.",
+  "long_description": "Two jobs, one Whisper server of your own.\n\nSubtitles from the audio: as a subtitle site, it offers one subtitle per wanted language spoken in the video's dialogue tracks (never commentary or audio description), written from 90-second pieces. HolyArrs marks it Written from the audio and prefers any subtitle made by a person.\n\nSync: when HolyArrs saves or upgrades a subtitle, it listens to pieces of the sound and fixes a subtitle that is early, late, made for another frame rate, or made for another cut. When it isn't sure, it leaves the subtitle alone and logs why.\n\nIt never writes into your Library: every change goes through HolyArrs, so History shows it.",
   "how_it_works": [
     "Approve the Library folders with your movies and shows (read only).",
     "Set the Whisper server address and add the same name and port under Also allow your own server.",
     "For subtitles from the audio, add a subtitle site of kind Plugin with the address plugin://whisper-subtitles.",
     "For a first sync run, turn on Check only: it logs what it would change and changes nothing.",
     "With word timings (Faster-Whisper, WhisperX, or INTEL-WHISPER with word timestamps on), sync fixes offsets from 0.3 s; with phrases only, from 1 second.",
-    "Its status page on the plugin's card shows the Whisper server, the queue, and recent syncs and subtitles."
+    "Its status page on the plugin's card shows the Whisper server, the queue, and recent syncs and transcriptions."
   ],
   "whats_new": "Words timed by alignment (WhisperX), found from the server's field or the word times themselves, now move 0.15 s earlier, since they run late. A Parakeet answer partly timed by its Whisper companion moves only those Whisper segments. Subtitles made from aligned words are made again.",
   "licence": "AGPL-3.0",
@@ -35,13 +35,13 @@
     {"key": "asr_url", "label": "Whisper server address", "type": "text", "default": "", "help": "Such as http://whisper.example.lan:9000. Add the same name and port under Also allow your own server."},
     {"key": "transcribe", "label": "Write subtitles from the audio", "type": "toggle", "default": "true", "help": "Offers a subtitle for each language spoken in the video. Needs a subtitle site of kind Plugin at plugin://whisper-subtitles."},
     {"key": "sync", "label": "Line up saved subtitles", "type": "toggle", "default": "true", "help": "Checks each saved or upgraded subtitle against the speech and syncs it when sure."},
-    {"key": "threshold_episodes", "label": "Shows: skip subtitles scoring at or above", "type": "number", "default": 96, "help": "HolyArrs score out of 100. At or above this, a subtitle is trusted and never checked. 101 checks every subtitle."},
-    {"key": "threshold_movies", "label": "Movies: skip subtitles scoring at or above", "type": "number", "default": 86, "help": "HolyArrs score out of 100. At or above this, a subtitle is trusted and never checked. 101 checks every subtitle."},
+    {"key": "threshold_episodes", "label": "Shows: skip subtitles scoring at or above", "type": "number", "default": 96, "help": "HolyArrs score out of 100. At or above this, a subtitle is trusted and not checked on its own. 101 checks every subtitle."},
+    {"key": "threshold_movies", "label": "Movies: skip subtitles scoring at or above", "type": "number", "default": 86, "help": "HolyArrs score out of 100. At or above this, a subtitle is trusted and not checked on its own. 101 checks every subtitle."},
     {"key": "jobs", "label": "Sync jobs at once", "type": "number", "default": 1, "help": "1 to 4. Audio still goes to the server one piece at a time."},
     {"key": "job_timeout_minutes", "label": "Time limit per job (minutes)", "type": "number", "default": 180, "help": "1 to 1440. For one sync or one written subtitle."},
-    {"key": "check_titles", "label": "Check these titles", "type": "text", "default": "", "help": "Title ids, separated by commas. Saving checks them once, ignoring the score threshold."},
+    {"key": "check_titles", "label": "Check these titles", "type": "text", "default": "", "help": "Title ids, separated by commas. Saving checks their subtitles once, ignoring only the score threshold."},
     {"key": "check_only", "label": "Check only", "type": "toggle", "default": "false", "help": "Sync logs what it would change and changes nothing. Writing subtitles is not affected."},
-    {"key": "recheck_synced", "label": "Check subtitles this plugin synced again", "type": "toggle", "default": "false", "help": "Checks each subtitle this plugin synced once more; Check these titles includes them. Never ones a person synced, or synced before 1.2.0."}
+    {"key": "recheck_synced", "label": "Check subtitles this plugin synced again", "type": "toggle", "default": "false", "help": "Checks each subtitle this plugin synced once more; Check these titles includes them. Subtitles a person synced, or synced before 1.2.0, are never checked again."}
   ],
   "resources": {"memory_mib": 384, "cpus": 1, "processes": 64, "open_files": 256},
   "min_app_version": "1.3.23"
