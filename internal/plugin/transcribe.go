@@ -402,7 +402,9 @@ func (m *maker) chunk(ctx context.Context, v video, t media.Track, lang string, 
 		}
 		tr, lead, sure = moveWords(tr, wt.lead), wt.lead, wt.sure
 		timing = wt.why
-		if !strings.Contains(timing, "word times moved") {
+		// A mixed answer's reason already says how each mark moved (also
+		// when restored from a kept chunk); one figure would be wrong.
+		if !wt.perSegment && !strings.Contains(timing, " moved ") {
 			timing = fmt.Sprintf("%s; word times moved %+.2f s", wt.why, wt.lead)
 		}
 	} else if settled != nil {
