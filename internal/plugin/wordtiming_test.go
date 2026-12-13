@@ -71,6 +71,7 @@ func TestDecideWordTiming(t *testing.T) {
 		{"word_timing dtw with the marker", []Transcript{withKind(f12a, "dtw", ptr(0.17))}, 0, "dtw by the server's word_timing"},
 		{"word_timing align beats the grid", []Transcript{withKind(onGrid, "align", nil)}, 0, "align by the server's word_timing"},
 		{"word_timing asr", []Transcript{withKind(onGrid, "asr", nil)}, 0, "asr by"},
+		{"word_timing mixed", []Transcript{withKind(offGrid, "mixed", nil)}, wordLeadSec, "mixed by the server's word_timing"},
 		{"WhisperX scores", []Transcript{scored}, 0, "WhisperX's word scores"},
 		{"Parakeet's 80 ms steps", []Transcript{parakeet}, 0, "asr by 80 ms steps"},
 		{"a real Parakeet answer", []Transcript{fixture}, 0, "asr by 80 ms steps"},
@@ -106,6 +107,92 @@ func TestMoveWords(t *testing.T) {
 	}
 	if tr.Segments[0].Words[0].Start != 1 {
 		t.Error("moveWords changed its argument")
+	}
+}
+
+// An answer that names its word_timing is moved by that, whatever the
+// check decided; a mixed one only in its dtw segments.
+func TestMoveWordsByAnswer(t *testing.T) {
+	seg := func(from float64, kind string) Segment {
+		return Segment{Start: from, End: from + 2, Text: "x", WordTiming: kind,
+			Words: []Word{{Start: from, End: from + 0.3, Word: "w"}, {Start: from + 0.5, End: from + 0.8, Word: "w"}}}
+	}
+	at := func(tr Transcript, i int) float64 { return tr.Segments[i].Words[0].Start }
+	mixed := Transcript{Words: true, WordTiming: ptr("mixed"), Segments: []Segment{seg(1, "dtw"), seg(4, "asr"), seg(7, "")}}
+	got := moveWords(mixed, 0)
+	if !near(at(got, 0), 1+wordLeadSec) || !near(got.Segments[0].Words[1].End, 1.8+wordLeadSec) || at(got, 1) != 4 || at(got, 2) != 7 || got.Segments[0].Start != 1 {
+		t.Errorf("mixed: %+v", got.Segments)
+	}
+	if at(mixed, 0) != 1 {
+		t.Error("moveWords changed its argument")
+	}
+	done := mixed
+	done.LeadDone = ptr(0.1)
+	if got := moveWords(done, 0); !near(at(got, 0), 1+wordLeadSec-0.1) || at(got, 1) != 4 {
+		t.Errorf("mixed with word_lead_corrected_sec: %+v", got.Segments)
+	}
+	plain := Transcript{Words: true, Segments: []Segment{seg(1, "")}}
+	for _, c := range []struct {
+		kind string
+		lead float64 // the check's decision
+		want float64
+	}{
+		{"asr", wordLeadSec, 1},
+		{"align", wordLeadSec, 1},
+		{"dtw", 0, 1 + wordLeadSec},
+		{"", 0.05, 1.05}, // no word_timing: the check's lead
+	} {
+		tr := plain
+		if c.kind != "" {
+			tr.WordTiming = ptr(c.kind)
+		}
+		if got := at(moveWords(tr, c.lead), 0); !near(got, c.want) {
+			t.Errorf("word_timing %q, check lead %v: word at %v, want %v", c.kind, c.lead, got, c.want)
+		}
+	}
+}
+
+// A mixed answer from a check: only the companion's dtw segments move, so
+// the sync reads as if every word were timed right.
+func TestCheckMixedWordTiming(t *testing.T) {
+	cues := film(11, filmMs)
+	offset := func(kind string, split bool) (int64, string) {
+		av := newFakeAV(cues, 1, 2500)
+		for at, tr := range av.heard {
+			tr.WordTiming = ptr(kind)
+			segs := make([]Segment, len(tr.Segments))
+			copy(segs, tr.Segments)
+			for i := range segs {
+				switch {
+				case !split:
+				case i%2 == 0:
+					segs[i].WordTiming = "dtw"
+				default:
+					segs[i].WordTiming = "asr"
+				}
+			}
+			tr.Segments = segs
+			av.heard[at] = tr
+		}
+		r := newRig(t, av, cues)
+		if err := r.run(); err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		return r.syncBody(t).OffsetMS, r.log.String()
+	}
+	al, _ := offset("asr", false)
+	dt, _ := offset("dtw", false)
+	allDTW, _ := offset("mixed", true)
+	if d := dt - al; d < 150 || d > 190 {
+		t.Fatalf("asr %d ms, dtw %d ms: want about 170 apart", al, dt)
+	}
+	// Half the segments moved 0.17 s: the fit lands between the two.
+	if allDTW <= al || allDTW >= dt {
+		t.Errorf("mixed, half dtw: %d ms; want between asr %d and dtw %d", allDTW, al, dt)
+	}
+	_, log := offset("mixed", true)
+	if !strings.Contains(log, "word timing: mixed by the server's word_timing (only its dtw segments move); word times moved +0.17 s") {
+		t.Errorf("log:\n%s", log)
 	}
 }
 

@@ -657,11 +657,53 @@ func TestParseTimingMarkers(t *testing.T) {
 			t.Errorf("%s: %v, %+v", m, err, tr)
 		}
 	}
-	for _, k := range []string{"dtw", "ASR", " align "} {
+	for _, k := range []string{"dtw", "ASR", " align ", "Mixed"} {
 		tr, _ = parseTranscript([]byte(`{"language":"en","language_probability":1,"video_duration_sec":90,"word_timing":"` + k + `","segments":[]}`))
 		if tr.WordTiming == nil || *tr.WordTiming != strings.ToLower(strings.TrimSpace(k)) {
 			t.Errorf("word_timing %q: %+v", k, tr.WordTiming)
 		}
+	}
+}
+
+// A mixed answer keeps each segment's own word_timing ("dtw" or "asr");
+// any other value, a wrong type, or a per-segment value outside a mixed
+// answer is taken as not sent, and the answer stands.
+func TestParseMixedWordTiming(t *testing.T) {
+	seg := func(from int, timing string) string {
+		s := fmt.Sprintf(`{"start":%d,"end":%d,"text":"a b","words":[{"start":%d,"end":%d.5,"word":"a"}]`, from, from+2, from, from)
+		if timing != "" {
+			s += `,"word_timing":` + timing
+		}
+		return s + "}"
+	}
+	body := func(top string, segs ...string) []byte {
+		return []byte(`{"language":"en","language_probability":1,"video_duration_sec":90,"word_timing":` + top + `,"segments":[` + strings.Join(segs, ",") + `]}`)
+	}
+	tr, err := parseTranscript(body(`"mixed"`, seg(1, `"dtw"`), seg(4, `" ASR "`), seg(7, `"align"`), seg(10, `7`), seg(13, ``), seg(16, `null`)))
+	if err != nil || tr.WordTiming == nil || *tr.WordTiming != "mixed" || len(tr.Segments) != 6 {
+		t.Fatalf("%v, %+v", err, tr)
+	}
+	for i, want := range []string{"dtw", "asr", "", "", "", ""} {
+		if s := tr.Segments[i]; s.WordTiming != want || s.RawTiming != nil {
+			t.Errorf("segment %d: word_timing %q (raw %s), want %q", i, s.WordTiming, s.RawTiming, want)
+		}
+	}
+	tr, err = parseTranscript(body(`"asr"`, seg(1, `"dtw"`)))
+	if err != nil || tr.Segments[0].WordTiming != "" {
+		t.Errorf("per-segment value outside a mixed answer: %v, %+v", err, tr.Segments)
+	}
+	// An unknown top-level value is not kept, so the words decide: these
+	// on-grid words read as DTW.
+	var segs []string
+	for i := 0; i < 12; i++ {
+		segs = append(segs, seg(1+3*i, `"dtw"`))
+	}
+	tr, err = parseTranscript(body(`"ctc"`, segs...))
+	if err != nil || tr.WordTiming != nil || tr.Segments[0].WordTiming != "" {
+		t.Fatalf("unknown word_timing: %v, %+v", err, tr)
+	}
+	if wt := decideWordTiming([]Transcript{tr}); wt.lead != wordLeadSec || !strings.Contains(wt.why, "dtw by grid") {
+		t.Errorf("unknown word_timing decided %+v; want the grid's DTW", wt)
 	}
 }
 
