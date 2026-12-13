@@ -172,16 +172,21 @@ given up. A subtitle that was checked and left alone is not tried again.
   whisper-asr-webservice with `ASR_ENGINE=faster_whisper`), and so does
   Whisper Pro ASR's INTEL-WHISPER engine in builds that have
   `INTEL_WORD_TIMESTAMPS`, once it is set to `true`.
-- **Whisper's word times run early.** Whisper times words by lining its
-  attention up with the audio, which puts every word about 0.17 seconds
-  before it is spoken; on Faster-Whisper and INTEL-WHISPER alike a correct
-  subtitle read about 0.2 seconds late. The plugin moves every word time
-  0.17 seconds later, less what the server says it already did
-  (`word_lead_corrected_sec` in its answer), so a correct subtitle is left
-  alone and a late one is moved by the right amount. This applies to word
-  timings from any server. Engines that time words another way (Whisper Pro
-  ASR's PARAKEET or WHISPERX, for example) may not run early and don't send
-  that field today, so their words are moved too.
+- **Whisper's word times run early.** Whisper engines that time words by
+  lining their attention up with the audio (DTW: Faster-Whisper,
+  openai-whisper, Whisper Pro ASR's INTEL-WHISPER) put every word about 0.17
+  seconds before it is spoken. The plugin moves those words 0.17 seconds
+  later, less what the server says it already did
+  (`word_lead_corrected_sec`), so a correct subtitle is left alone and a late
+  one is moved by the right amount. Words timed another way (WhisperX's
+  alignment, Parakeet) are left as they are.
+- **How the plugin tells.** It goes by the server's `word_timing` field when
+  one is sent, then by `word_lead_corrected_sec` (only DTW servers send it).
+  Otherwise the words decide: WhisperX's `score` field means alignment;
+  Parakeet's times usually move in 80 ms steps; DTW times usually fall on
+  Whisper's 20 ms steps and aligned ones don't. When the words can't tell
+  (too few, or a mix), DTW is assumed. The log says what it decided, once
+  per check.
 - **Phrase timings are rougher.** Without word timings the plugin times
   whole phrases, which in testing were off by up to half a second per file.
   It then moves a subtitle only when it is off by 1 second or more, so a

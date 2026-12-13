@@ -61,14 +61,6 @@ func validLang(lang string) bool {
 	return true
 }
 
-// wordLeadSec is how early Whisper's word timings run. Whisper engines time
-// words by aligning attention to the audio (DTW), which puts every word about
-// 0.17 s before it is spoken: measured at 0.15 to 0.2 s on Faster-Whisper and
-// OpenVINO alike, against hand-timed subtitles. Every word time is moved this
-// much later, less what the server says it already moved them
-// (word_lead_corrected_sec), so a correct subtitle reads as correct.
-const wordLeadSec = 0.17
-
 // Limits on a Whisper answer.
 const (
 	maxASRBody     = 16 << 20
@@ -142,6 +134,9 @@ type Word struct {
 	Start float64 `json:"start"`
 	End   float64 `json:"end"`
 	Word  string  `json:"word"`
+	// Score is WhisperX's alignment score, sent in place of probability
+	// by servers that pass WhisperX's words on as they are.
+	Score *float64 `json:"score,omitempty"`
 }
 
 // Transcript is what Whisper heard in one window.
@@ -152,6 +147,12 @@ type Transcript struct {
 	Segments    []Segment
 	Overruns    int  // segments dropped for running past the end of the audio
 	Words       bool // the segments carry word timings
+	// How the server says it timed the words (word_timing: "dtw", "asr" or
+	// "align"), and how much of DTW's early lead it already added back
+	// (word_lead_corrected_sec); nil when not sent. decideWordTiming reads
+	// them. Word times are kept as the server sent them.
+	WordTiming *string  `json:",omitempty"`
+	LeadDone   *float64 `json:",omitempty"`
 }
 
 // overrunSlackSec is how far past the audio a segment may end and still be
@@ -472,7 +473,10 @@ func parseTranscript(body []byte) (Transcript, error) {
 		Length      *float64   `json:"duration"`
 		Segments    *[]Segment `json:"segments"`
 		Words       []Word     `json:"words"`
-		LeadDone    *float64   `json:"word_lead_corrected_sec"`
+		// Read leniently: a marker of the wrong type is taken as not sent,
+		// never as a reason to refuse the answer.
+		LeadDone   json.RawMessage `json:"word_lead_corrected_sec"`
+		WordTiming json.RawMessage `json:"word_timing"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return Transcript{}, fmt.Errorf("%w: the answer is not the expected JSON: %v", ErrASR, err)
@@ -519,9 +523,18 @@ func parseTranscript(body []byte) (Transcript, error) {
 	case len(tr.Language) > 16:
 		return bad("language %q", tr.Language)
 	}
-	lead := wordLeadSec
-	if v := raw.LeadDone; v != nil && finite(*v) {
-		lead -= min(max(*v, 0), wordLeadSec)
+	// A null, a non-number or an unknown word_timing is taken as not sent,
+	// so detection decides.
+	var done *float64
+	if json.Unmarshal(raw.LeadDone, &done) == nil && done != nil && finite(*done) {
+		tr.LeadDone = done
+	}
+	var kind *string
+	if json.Unmarshal(raw.WordTiming, &kind) == nil && kind != nil {
+		switch k := strings.ToLower(strings.TrimSpace(*kind)); k {
+		case "dtw", "asr", "align":
+			tr.WordTiming = &k
+		}
 	}
 	kept := tr.Segments[:0]
 	nWords := 0
@@ -558,8 +571,6 @@ func parseTranscript(body []byte) (Transcript, error) {
 			if len(wd.Word) > maxWordText {
 				wd.Word = wd.Word[:maxWordText]
 			}
-			wd.Start += lead
-			wd.End += lead
 			words = append(words, wd)
 		}
 		s.Words = words
