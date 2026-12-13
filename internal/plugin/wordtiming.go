@@ -22,9 +22,18 @@ const (
 	gridStepSec = 0.02
 	// gridTolSec allows for float rounding of a time on the grid.
 	gridTolSec = 0.001
-	// gridMinWords is how many word times a check needs before the grid
-	// decides; with fewer, words are taken as DTW.
-	gridMinWords = 20
+	// gridMinTimes is how many word times (a word's start and end count
+	// as two) a check needs before the grid decides; with fewer, words are
+	// taken as DTW.
+	gridMinTimes = 20
+	// asrStepSec is Parakeet's timestamp step. Its word times move in whole
+	// steps within a segment from an offset that changes between segments,
+	// so the gaps between them are measured, not the times: at least asrStep
+	// of the gaps (and asrMinGaps of them) on it means Parakeet. DTW gaps
+	// land on it about a quarter of the time, WhisperX's less.
+	asrStepSec = 0.08
+	asrStep    = 0.9
+	asrMinGaps = 20
 	// At or above gridDTW of word times on the grid, the words are DTW; at
 	// or below gridAlign, aligned; in between, DTW.
 	gridDTW   = 0.5
@@ -50,10 +59,11 @@ type wordTiming struct {
 //  2. word_lead_corrected_sec alone means DTW words (only DTW servers send
 //     it): wordLeadSec less that. Its corrected times sit off the grid, so
 //     this comes before the grid.
-//  3. Otherwise the word times say: DTW times fall on Whisper's 20 ms grid,
-//     aligned ones don't. With fewer than gridMinWords times, or a share
-//     between gridAlign and gridDTW, DTW is assumed. A word carrying
-//     WhisperX's score is aligned.
+//  3. Otherwise the word times say. A word carrying WhisperX's score is
+//     aligned. Parakeet's times move in 80 ms steps (asrStepSec), so gaps
+//     between them mostly fall on it. DTW times fall on Whisper's 20 ms
+//     grid, aligned ones don't. With fewer than gridMinTimes times, or a
+//     share between gridAlign and gridDTW, DTW is assumed.
 func decideWordTiming(trs []Transcript) wordTiming {
 	dtw := func(done *float64, why string) wordTiming {
 		lead := wordLeadSec
@@ -80,16 +90,26 @@ func decideWordTiming(trs []Transcript) wordTiming {
 	if done != nil {
 		return dtw(done, fmt.Sprintf("dtw by the server's word_lead_corrected_sec (%.2f s already added)", *done))
 	}
+	onStep := func(t, step float64) bool { return math.Abs(t/step-math.Round(t/step))*step <= gridTolSec }
 	on, n, scored := 0, 0, false
+	stepped, gaps := 0, 0
 	for _, tr := range trs {
 		for _, s := range tr.Segments {
+			prev := math.NaN()
 			for _, w := range s.Words {
 				scored = scored || w.Score != nil
 				for _, t := range []float64{w.Start, w.End} {
 					n++
-					if math.Abs(t/gridStepSec-math.Round(t/gridStepSec))*gridStepSec <= gridTolSec {
+					if onStep(t, gridStepSec) {
 						on++
 					}
+					if g := t - prev; g > gridTolSec {
+						gaps++
+						if onStep(g, asrStepSec) {
+							stepped++
+						}
+					}
+					prev = t
 				}
 			}
 		}
@@ -97,7 +117,10 @@ func decideWordTiming(trs []Transcript) wordTiming {
 	if scored {
 		return wordTiming{why: "alignment by WhisperX's word scores", sure: true}
 	}
-	if n < gridMinWords {
+	if gaps >= asrMinGaps && float64(stepped) >= asrStep*float64(gaps) {
+		return wordTiming{why: fmt.Sprintf("asr by 80 ms steps (%.0f%% of gaps)", 100*float64(stepped)/float64(gaps)), sure: true}
+	}
+	if n < gridMinTimes {
 		wt := dtw(nil, fmt.Sprintf("dtw by default (%d word times, too few to tell)", n))
 		wt.sure = false
 		return wt

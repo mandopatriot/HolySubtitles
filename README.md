@@ -182,7 +182,7 @@ given up. A subtitle that was checked and left alone is not tried again.
   alignment, Parakeet) are left as they are. The plugin goes by the server's
   `word_timing` field when it sends one, then by `word_lead_corrected_sec`,
   and otherwise by the word times themselves: DTW times fall on Whisper's
-  20 ms steps and aligned ones don't. The log says which it decided, once per
+  20 ms steps, Parakeet's move in 80 ms steps, and aligned ones do neither. The log says which it decided, once per
   check.
 - **Phrase timings are rougher.** Without word timings the plugin times
   whole phrases, which in testing were off by up to half a second per file.
