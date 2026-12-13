@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -110,7 +111,8 @@ func TestParseWords(t *testing.T) {
 	if !tr.Words || len(tr.Segments) != 4 || len(tr.Segments[0].Words) != 8 {
 		t.Fatalf("%+v", tr)
 	}
-	if w := tr.Segments[0].Words[0]; w.Start != 17.388 || w.End != 17.708 || w.Word != " alpha" {
+	// Moved wordLeadSec later: the answer carries no word_lead_corrected_sec.
+	if w := tr.Segments[0].Words[0]; !near(w.Start, 17.388+wordLeadSec) || !near(w.End, 17.708+wordLeadSec) || w.Word != " alpha" {
 		t.Errorf("first word %+v", w)
 	}
 	// The segment-only fixture has no words.
@@ -572,5 +574,86 @@ func TestTranscribeVADAfterDrop(t *testing.T) {
 	want := []string{asrQueryFor("en", true), asrQueryFor("en", true), asrQueryFor("en", false)}
 	if fmt.Sprint(got) != fmt.Sprint(want) || !w.noVAD.Load() {
 		t.Errorf("queries %v, noVAD %v; want %v and remembered", got, w.noVAD.Load(), want)
+	}
+}
+
+// whisper-asr-webservice answers: the language by name, duration in place of
+// video_duration_sec, no language_probability, and the words in one list.
+func TestParseWebserviceAnswer(t *testing.T) {
+	tr, err := parseTranscript(fixture(t, "whisper_asr_webservice.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.Language != "en" || tr.Probability != 1 || tr.Duration != 30 || len(tr.Segments) != 3 || !tr.Words {
+		t.Fatalf("%+v", tr)
+	}
+	for i, want := range []int{5, 7, 6} { // the stray word at 20 s is in no segment
+		if got := len(tr.Segments[i].Words); got != want {
+			t.Errorf("segment %d: %d words, want %d", i, got, want)
+		}
+	}
+	if tr.Segments[0].NoSpeechProb == nil || tr.Segments[0].AvgLogprob == nil {
+		t.Errorf("confidence lost: %+v", tr.Segments[0])
+	}
+	// No speech: nothing heard, so not sure of any language.
+	tr, err = parseTranscript([]byte(`{"language":"english","duration":30,"segments":[],"words":[]}`))
+	if err != nil || tr.Probability != 0 || tr.Language != "en" {
+		t.Errorf("silent window: %v, %+v", err, tr)
+	}
+	// No length at all: a segment past the window isn't dropped as an overrun.
+	tr, err = parseTranscript([]byte(`{"language":"pt","segments":[{"start":100,"end":200,"text":"a"}]}`))
+	if err != nil || tr.Overruns != 0 || len(tr.Segments) != 1 {
+		t.Errorf("no length: %v, %+v", err, tr)
+	}
+	// Words inside the segments win over a list beside them.
+	tr, err = parseTranscript([]byte(`{"language":"en","duration":10,"segments":[{"start":1,"end":2,"text":"a b","words":[{"word":"a","start":1,"end":1.5}]}],"words":[{"word":"x","start":1,"end":2},{"word":"y","start":1,"end":2}]}`))
+	if err != nil || len(tr.Segments[0].Words) != 1 || tr.Segments[0].Words[0].Word != "a" {
+		t.Errorf("both: %v, %+v", err, tr.Segments)
+	}
+	// An unknown language name is kept and matches no audio language.
+	if tr, err := parseTranscript([]byte(`{"language":"Klingon","segments":[]}`)); err != nil || tr.Language != "klingon" {
+		t.Errorf("unknown name: %v, %+v", err, tr)
+	}
+	if got := languageCode("Haitian Creole"); got != "ht" {
+		t.Errorf("haitian creole: %q", got)
+	}
+}
+
+func TestReadyWebservice(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, `{"detail":"Method Not Allowed"}`, http.StatusMethodNotAllowed)
+	}))
+	defer srv.Close()
+	if err := newWhisper(srv.URL).Ready(context.Background()); err != nil {
+		t.Errorf("405 allowing POST: %v", err)
+	}
+}
+
+func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+
+// Word times move wordLeadSec later, less what the server says it already
+// moved them (word_lead_corrected_sec); segment times never move.
+func TestWordLead(t *testing.T) {
+	for _, c := range []struct {
+		marker string
+		want   float64
+	}{
+		{"", wordLeadSec},
+		{`,"word_lead_corrected_sec":0.17`, 0},
+		{`,"word_lead_corrected_sec":0.1`, wordLeadSec - 0.1},
+		{`,"word_lead_corrected_sec":0.5`, 0},
+		{`,"word_lead_corrected_sec":-0.3`, wordLeadSec},
+		{`,"word_lead_corrected_sec":0`, wordLeadSec},
+	} {
+		tr, err := parseTranscript([]byte(`{"language":"en","language_probability":1,"video_duration_sec":90` + c.marker +
+			`,"segments":[{"start":10,"end":12,"text":"a b","words":[{"start":10,"end":10.5,"word":"a"},{"start":11,"end":11.8,"word":"b"}]}]}`))
+		if err != nil {
+			t.Fatalf("%q: %v", c.marker, err)
+		}
+		s := tr.Segments[0]
+		if s.Start != 10 || s.End != 12 || !near(s.Words[0].Start, 10+c.want) || !near(s.Words[1].End, 11.8+c.want) {
+			t.Errorf("%q: %+v, want words moved %v s", c.marker, s, c.want)
+		}
 	}
 }
