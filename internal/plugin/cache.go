@@ -74,11 +74,17 @@ func cleanTempFiles(dataDir string) {
 }
 
 // madeID names a make in the cache: the video's id and the offer's key,
-// which holds the track, the language and the video's size and time.
+// which holds the track, the language and the video's size and time, and
+// madeTiming. A change of madeTiming leaves the earlier finished subtitles
+// and chunks unused, to age out, so no subtitle mixes chunks timed two ways
+// or is served as it was timed before.
 func madeID(fileID int64, key string) string {
-	h := sha256.Sum256([]byte(strconv.FormatInt(fileID, 10) + "\x00" + key))
+	h := sha256.Sum256([]byte(strconv.FormatInt(fileID, 10) + "\x00" + key + "\x00" + madeTiming))
 	return hex.EncodeToString(h[:16])
 }
+
+// madeTiming names how word times are read (wordLeadSec since 1.4.1).
+const madeTiming = "word-lead-0.17"
 
 // madeMeta is the sidecar of a finished subtitle.
 type madeMeta struct {

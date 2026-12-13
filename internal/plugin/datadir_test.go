@@ -1,6 +1,8 @@
 package plugin
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -134,4 +136,13 @@ func TestCleanTempFiles(t *testing.T) {
 		}
 	}
 	cleanTempFiles(filepath.Join(dir, "missing")) // no data folder yet: nothing happens
+}
+
+// A make cached before word times were corrected (1.4.0 named it by the
+// video and the key only) is not found, so it is never served or resumed.
+func TestMadeIDTiming(t *testing.T) {
+	old := sha256.Sum256([]byte("7\x00v1:t2:en:100:5"))
+	if madeID(7, "v1:t2:en:100:5") == hex.EncodeToString(old[:16]) {
+		t.Error("madeID still names makes as before the word-lead correction")
+	}
 }
