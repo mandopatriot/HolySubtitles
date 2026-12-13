@@ -715,7 +715,7 @@ func TestMakeSettlesWordTiming(t *testing.T) {
 	for i, w := range []struct {
 		lead    float64
 		settled bool
-	}{{wordLeadSec, false}, {0, true}} {
+	}{{wordLeadSec, false}, {alignLeadSec, true}} {
 		ch, ok := r.m.cache.chunk(id, i)
 		if !ok || !near(ch.Lead, w.lead) || ch.Settled != w.settled {
 			t.Errorf("chunk %d (kept %t): lead %v settled %t; want %v %t (%s)", i+1, ok, ch.Lead, ch.Settled, w.lead, w.settled, ch.Timing)
