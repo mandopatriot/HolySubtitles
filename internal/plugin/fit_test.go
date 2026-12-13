@@ -361,6 +361,41 @@ func TestFitWordTimings(t *testing.T) {
 	if r := fitSubtitle(cues, "en", w); r.Timing != "phrases" || r.Sync {
 		t.Errorf("mixed windows: %s; want phrases and no sync", r)
 	}
+	// Nor does one that heard only lines too short to match, without words
+	// (a server answering "I'm sorry." with its segment alone): words, and
+	// the 900 ms offset is fixed. Angel Has Fallen, Saint Maud and Chernobyl
+	// fell back to phrases on such windows ("Roger.", "I'm sorry.").
+	for _, short := range [][]string{{"Roger."}, {"I'm sorry."}, {"Scandinavia", "Oh no."}} {
+		w = hearWords(cues, filmMs, 1, 900, "en", 14)
+		w[5].Tr.Words = false
+		w[5].Tr.Segments = nil
+		for j, txt := range short {
+			w[5].Tr.Segments = append(w[5].Tr.Segments, Segment{Start: float64(3 + 4*j), End: float64(4 + 4*j), Text: txt})
+		}
+		if r := fitSubtitle(cues, "en", w); r.Timing != "words" || !r.Sync || math.Abs(float64(r.OffsetMs)-900) > 30 {
+			t.Errorf("a window of short lines %q without words: %s; want words and a 900 ms sync", short, r)
+		}
+	}
+	// Two such windows and one silent: still words.
+	w = hearWords(cues, filmMs, 1, 900, "en", 14)
+	for _, i := range []int{2, 9} {
+		w[i].Tr.Words = false
+		w[i].Tr.Segments = []Segment{{Start: 5, End: 6, Text: "Roger."}}
+	}
+	w[6].Tr = Transcript{Language: "en", Probability: 0.98}
+	if r := fitSubtitle(cues, "en", w); r.Timing != "words" || !r.Sync {
+		t.Errorf("two short windows and a silent one: %s; want words and a sync", r)
+	}
+	// Only short windows without words heard anything: nothing is timed by
+	// words, and too little was heard to sync.
+	w = hearWords(cues, filmMs, 1, 900, "en", 14)
+	for i := range w {
+		w[i].Tr.Words = false
+		w[i].Tr.Segments = []Segment{{Start: 5, End: 6, Text: "Roger."}}
+	}
+	if r := fitSubtitle(cues, "en", w); r.Timing == "words" || r.Sync {
+		t.Errorf("only short windows: %s; want no word timing and no sync", r)
+	}
 	// A window with no speech doesn't decide the timing.
 	w = hearWords(cues, filmMs, 1, 900, "en", 14)
 	w[5].Tr = Transcript{Language: "en", Probability: 0.98}

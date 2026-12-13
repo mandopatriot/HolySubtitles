@@ -357,16 +357,32 @@ func share(anchors []anchor, b float64) float64 {
 }
 
 // wordTimings says whether anchors are timed by words: when every counting
-// window that heard speech has them; otherwise all are timed by phrases.
+// window that heard speech has them; otherwise all are timed by phrases. A
+// window without words whose lines are all too short to match a cue
+// (shortWindow) doesn't decide it: it gives no anchor either way, and
+// servers answer a window holding one short line ("I'm sorry.") with its
+// segment and no words.
 func wordTimings(wins []WindowText, counts []bool) bool {
 	words, heardAny := true, false
 	for i, w := range wins {
-		if counts[i] && len(w.Tr.Segments) > 0 {
-			heardAny = true
-			words = words && w.Tr.Words
+		if !counts[i] || len(w.Tr.Segments) == 0 || !w.Tr.Words && shortWindow(w) {
+			continue
 		}
+		heardAny = true
+		words = words && w.Tr.Words
 	}
 	return words && heardAny
+}
+
+// shortWindow says whether every line a window heard has fewer than
+// fitMinTokens words, too few for anchorsFor to match.
+func shortWindow(w WindowText) bool {
+	for _, s := range w.Tr.Segments {
+		if len(tokens(s.Text)) >= fitMinTokens {
+			return false
+		}
+	}
+	return true
 }
 
 // fitSubtitle decides whether and how to sync cues in subLang to the speech
