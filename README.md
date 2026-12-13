@@ -178,11 +178,19 @@ given up. A subtitle that was checked and left alone is not tried again.
   seconds before it is spoken. The plugin moves those words 0.17 seconds
   later, less what the server says it already did
   (`word_lead_corrected_sec`), so a correct subtitle is left alone and a late
-  one is moved by the right amount. Words timed another way (WhisperX's
-  alignment, Parakeet) are left as they are.
+  one is moved by the right amount. Parakeet's own word times are left as
+  they are.
+- **WhisperX's word times run late.** WhisperX lines its words up with a
+  separate alignment model, which puts them late. On 10 subtitles
+  (whisper-asr-webservice with `ASR_ENGINE=whisperx`, large-v3) they read a
+  median 0.16 seconds later than corrected Faster-Whisper, 7 of the 10
+  between 0.13 and 0.19 seconds. Portuguese read 0.09 seconds; Korean and
+  one quiet film read about 0.3. The plugin moves aligned words 0.15
+  seconds earlier. Whisper Pro ASR's own alignment (`word_timing: align`,
+  sent with `diarize=true`) wasn't measured and is moved the same way.
 - **How the plugin tells.** It goes by the server's `word_timing` field when
   one is sent, answer by answer. For `mixed` (a Parakeet answer partly
-  timed by its Whisper companion), only the segments marked `dtw` move.
+  timed by its Whisper companion), each segment moves by its own mark.
   Answers without the field share one decision per check, made from those
   answers alone: first by `word_lead_corrected_sec` (only DTW servers send
   it), otherwise by the words: WhisperX's `score` field means alignment;

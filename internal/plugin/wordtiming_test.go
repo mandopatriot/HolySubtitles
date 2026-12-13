@@ -64,17 +64,17 @@ func TestDecideWordTiming(t *testing.T) {
 		why  string
 	}{
 		{"DTW words on the grid", []Transcript{onGrid}, wordLeadSec, "dtw by grid 100%"},
-		{"aligned words off it", []Transcript{offGrid}, 0, "alignment by grid"},
+		{"aligned words off it", []Transcript{offGrid}, alignLeadSec, "alignment by grid"},
 		{"F12a: marker and off-grid words", []Transcript{f12a}, 0, "dtw by the server's word_lead_corrected_sec"},
 		{"a partial marker", []Transcript{onGrid, func() Transcript { a := onGrid; a.LeadDone = ptr(0.1); return a }()}, wordLeadSec - 0.1, "word_lead_corrected_sec"},
 		{"word_timing dtw, no marker", []Transcript{withKind(offGrid, "dtw", nil)}, wordLeadSec, "dtw by the server's word_timing"},
 		{"word_timing dtw with the marker", []Transcript{withKind(f12a, "dtw", ptr(0.17))}, 0, "dtw by the server's word_timing"},
-		{"word_timing align beats the grid", []Transcript{withKind(onGrid, "align", nil)}, 0, "align by the server's word_timing"},
+		{"word_timing align beats the grid", []Transcript{withKind(onGrid, "align", nil)}, alignLeadSec, "align by the server's word_timing"},
 		{"word_timing asr", []Transcript{withKind(onGrid, "asr", nil)}, 0, "asr by"},
 		{"word_timing mixed", []Transcript{withKind(offGrid, "mixed", nil)}, wordLeadSec, "mixed by the server's word_timing"},
-		{"answers without word_timing decide alone", []Transcript{withKind(onGrid, "mixed", nil), offGrid}, 0, "alignment by grid"},
+		{"answers without word_timing decide alone", []Transcript{withKind(onGrid, "mixed", nil), offGrid}, alignLeadSec, "alignment by grid"},
 		{"a marked answer's grid doesn't count", []Transcript{withKind(offGrid, "asr", nil), onGrid}, wordLeadSec, "dtw by grid 100%"},
-		{"WhisperX scores", []Transcript{scored}, 0, "WhisperX's word scores"},
+		{"WhisperX scores", []Transcript{scored}, alignLeadSec, "WhisperX's word scores"},
 		{"Parakeet's 80 ms steps", []Transcript{parakeet}, 0, "asr by 80 ms steps"},
 		{"a real Parakeet answer", []Transcript{fixture}, 0, "asr by 80 ms steps"},
 		{"too few words: DTW", []Transcript{answer(5, 1.171, 0.337, 0.04)}, wordLeadSec, "too few"},
@@ -87,6 +87,25 @@ func TestDecideWordTiming(t *testing.T) {
 			t.Errorf("%s: %+v; want lead %v and %q", c.name, got, c.lead, c.why)
 		}
 	}
+	// whisper.cpp-style token times on a 10 ms grid: about half fall on the
+	// 20 ms grid, so they never read as alignment (moved earlier); they
+	// read as DTW, by the grid or by default.
+	tenMs := Transcript{Language: "en", Probability: 1, Duration: 120, Words: true}
+	r := lcg(7)
+	for k := 0; k < 6; k++ {
+		s := Segment{Start: float64(10 * k), End: float64(10*k + 8), Text: "x"}
+		at := float64(10 * k)
+		for i := 0; i < 8; i++ {
+			at += 0.01 * float64(10+int(r.next()%40))
+			end := at + 0.01*float64(5+int(r.next()%30))
+			s.Words = append(s.Words, Word{Start: math.Round(at*100) / 100, End: math.Round(end*100) / 100, Word: "w"})
+			at = end
+		}
+		tenMs.Segments = append(tenMs.Segments, s)
+	}
+	if got := decideWordTiming([]Transcript{tenMs}); got.lead != wordLeadSec || strings.Contains(got.why, "alignment") {
+		t.Errorf("10 ms token times: %+v; want DTW", got)
+	}
 	// The check's windows are pooled: five aligned windows of 3 words each
 	// decide together (30 times), where one alone has too few.
 	var pool []Transcript
@@ -96,7 +115,7 @@ func TestDecideWordTiming(t *testing.T) {
 	if got := decideWordTiming(pool[:1]); got.lead != wordLeadSec {
 		t.Errorf("one small window: %+v; want DTW by default", got)
 	}
-	if got := decideWordTiming(pool); got.lead != 0 || !strings.Contains(got.why, "alignment by grid") {
+	if got := decideWordTiming(pool); got.lead != alignLeadSec || !strings.Contains(got.why, "alignment by grid") {
 		t.Errorf("five small windows pooled: %+v; want alignment", got)
 	}
 }
@@ -133,6 +152,12 @@ func TestMoveWordsByAnswer(t *testing.T) {
 	if got := moveWords(done, 0); !near(at(got, 0), 1+wordLeadSec-0.1) || at(got, 1) != 4 {
 		t.Errorf("mixed with word_lead_corrected_sec: %+v", got.Segments)
 	}
+	// A mixed answer's align segments move earlier, never before 0.
+	withAlign := Transcript{Words: true, WordTiming: ptr("mixed"), Segments: []Segment{seg(0.05, "align"), seg(4, "align"), seg(7, "dtw")}}
+	got = moveWords(withAlign, 0)
+	if w := got.Segments[0].Words[0]; w.Start != 0 || !near(w.End, 0.2) || !near(at(got, 1), 4+alignLeadSec) || !near(at(got, 2), 7+wordLeadSec) {
+		t.Errorf("mixed with align: %+v", got.Segments)
+	}
 	plain := Transcript{Words: true, Segments: []Segment{seg(1, "")}}
 	for _, c := range []struct {
 		kind string
@@ -140,7 +165,7 @@ func TestMoveWordsByAnswer(t *testing.T) {
 		want float64
 	}{
 		{"asr", wordLeadSec, 1},
-		{"align", wordLeadSec, 1},
+		{"align", wordLeadSec, 1 + alignLeadSec},
 		{"dtw", 0, 1 + wordLeadSec},
 		{"", 0.05, 1.05}, // no word_timing: the check's lead
 	} {
@@ -192,14 +217,14 @@ func TestCheckMixedWordTiming(t *testing.T) {
 	if allDTW <= al || allDTW >= dt {
 		t.Errorf("mixed, half dtw: %d ms; want between asr %d and dtw %d", allDTW, al, dt)
 	}
-	if !strings.Contains(log, "word timing: mixed by the server's word_timing (only its dtw segments move); word times moved +0.17 s") {
+	if !strings.Contains(log, "word timing: mixed by the server's word_timing: dtw segments moved +0.17 s, align ones -0.15 s, asr ones not at all\n") {
 		t.Errorf("log:\n%s", log)
 	}
 }
 
 // The check decides once from its windows, logs it, and reads every window
-// that way, extra ones included: words marked aligned are not moved, so the
-// same audio syncs 170 ms differently than as DTW.
+// that way, extra ones included: the same audio syncs 170 ms later as DTW
+// than as asr, and 150 ms earlier as aligned.
 func TestCheckWordTiming(t *testing.T) {
 	cues := film(11, filmMs)
 	offset := func(kind string) (int64, string) {
@@ -214,14 +239,67 @@ func TestCheckWordTiming(t *testing.T) {
 		}
 		return r.syncBody(t).OffsetMS, r.log.String()
 	}
+	as, _ := offset("asr")
 	al, alLog := offset("align")
 	dt, dtLog := offset("dtw")
-	if d := dt - al; d < 150 || d > 190 {
-		t.Errorf("align %d ms, dtw %d ms: %d apart, want about 170", al, dt, d)
+	if d := dt - as; d < 150 || d > 190 {
+		t.Errorf("asr %d ms, dtw %d ms: %d apart, want about 170", as, dt, d)
 	}
-	if !strings.Contains(alLog, "word timing: align by the server's word_timing; word times moved +0.00 s") ||
+	if d := as - al; d < 130 || d > 170 {
+		t.Errorf("align %d ms, asr %d ms: %d apart, want about 150", al, as, d)
+	}
+	if !strings.Contains(alLog, "word timing: align by the server's word_timing; word times moved -0.15 s") ||
 		!strings.Contains(dtLog, "word timing: dtw by the server's word_timing; word times moved +0.17 s") ||
 		strings.Count(dtLog, "word timing:") != 1 {
 		t.Errorf("logs:\n%s\n%s", alLog, dtLog)
+	}
+}
+
+// The Pitt on WhisperX: a correct subtitle whose aligned words read 0.33 s
+// late was moved +330 ms before the correction. Read 0.15 s earlier it is
+// within the 300 ms floor and left alone, whether the server says "align"
+// or the words carry WhisperX's scores; a subtitle 0.6 s off is still
+// fixed.
+func TestCheckAlignLeanPitt(t *testing.T) {
+	cues := film(11, filmMs)
+	run := func(lateMs float64, how string) (*checkRig, error) {
+		av := newFakeAV(cues, 1, lateMs)
+		for at, tr := range av.heard {
+			tr.WordTiming = nil
+			segs := make([]Segment, len(tr.Segments))
+			copy(segs, tr.Segments)
+			for i := range segs {
+				ws := make([]Word, len(segs[i].Words))
+				copy(ws, segs[i].Words)
+				for j := range ws {
+					if how == "score" {
+						ws[j].Score = ptr(0.9)
+					}
+				}
+				segs[i].Words = ws
+			}
+			tr.Segments = segs
+			if how == "align" {
+				tr.WordTiming = ptr("align")
+			}
+			av.heard[at] = tr
+		}
+		r := newRig(t, av, cues)
+		return r, r.run()
+	}
+	for _, how := range []string{"align", "score"} {
+		r, err := run(330, how)
+		r.noSync(t)
+		if err == nil || !strings.Contains(err.Error(), "offset +180 ms): already in sync") || !strings.Contains(r.log.String(), "word times moved -0.15 s") {
+			t.Errorf("%s: %v; log:\n%s", how, err, r.log)
+		}
+		// 0.6 s late, plus the lean: fixed to within the lean left over.
+		r, err = run(930, how)
+		if err != nil {
+			t.Fatalf("%s, 0.93 s late: %v", how, err)
+		}
+		if off := r.syncBody(t).OffsetMS; off < 730 || off > 830 {
+			t.Errorf("%s: 0.93 s late read %d ms; want about 780", how, off)
+		}
 	}
 }

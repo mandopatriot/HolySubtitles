@@ -126,7 +126,8 @@ type Segment struct {
 	// engine sends them (nil otherwise). Only transcription reads them.
 	NoSpeechProb *float64 `json:"no_speech_prob"`
 	AvgLogprob   *float64 `json:"avg_logprob"`
-	// WordTiming is how this segment's words were timed ("dtw" or "asr"),
+	// WordTiming is how this segment's words were timed ("dtw", "asr" or
+	// "align"),
 	// sent per segment only in a "mixed" answer; "" otherwise. It is read
 	// from RawTiming leniently, so a wrong type never refuses the answer.
 	WordTiming string          `json:"-"`
@@ -564,10 +565,11 @@ func parseTranscript(body []byte) (Transcript, error) {
 			s.Text = s.Text[:maxSegmentText]
 		}
 		// A segment's own word_timing counts only in a mixed answer, and
-		// only as "dtw" or "asr"; anything else is taken as not sent.
+		// only as "dtw", "asr" or "align" (the server sends the first two
+		// today); anything else is taken as not sent.
 		var st string
 		if mixed && json.Unmarshal(s.RawTiming, &st) == nil {
-			if st = strings.ToLower(strings.TrimSpace(st)); st == "dtw" || st == "asr" {
+			if st = strings.ToLower(strings.TrimSpace(st)); st == "dtw" || st == "asr" || st == "align" {
 				s.WordTiming = st
 			}
 		}

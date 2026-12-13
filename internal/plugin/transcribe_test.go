@@ -715,7 +715,7 @@ func TestMakeSettlesWordTiming(t *testing.T) {
 	for i, w := range []struct {
 		lead    float64
 		settled bool
-	}{{wordLeadSec, false}, {0, true}} {
+	}{{wordLeadSec, false}, {alignLeadSec, true}} {
 		ch, ok := r.m.cache.chunk(id, i)
 		if !ok || !near(ch.Lead, w.lead) || ch.Settled != w.settled {
 			t.Errorf("chunk %d (kept %t): lead %v settled %t; want %v %t (%s)", i+1, ok, ch.Lead, ch.Settled, w.lead, w.settled, ch.Timing)
@@ -741,6 +741,26 @@ func TestMakeSettlesWordTiming(t *testing.T) {
 	log := r.log.String()
 	if !strings.Contains(log, "chunk 1: word timing: dtw by default") || !strings.Contains(log, "chunk 2: word timing: alignment by grid 0%") ||
 		strings.Contains(log, "chunk 3: word timing") || strings.Contains(log, "chunk 4: word timing") {
+		t.Errorf("log:\n%s", log)
+	}
+}
+
+// A make from mixed answers logs each mark's move, never one figure for
+// every word.
+func TestMakeMixedWordTiming(t *testing.T) {
+	r := newMakeRig(t, 200_000)
+	r.av.edit = func(n int, tr *Transcript) {
+		tr.WordTiming = ptr("mixed")
+		for i := range tr.Segments {
+			tr.Segments[i].WordTiming = []string{"dtw", "align", "asr"}[i%3]
+		}
+	}
+	if _, err := r.run(); err != nil {
+		t.Fatal(err)
+	}
+	log := r.log.String()
+	if !strings.Contains(log, "chunk 1: word timing: mixed by the server's word_timing: dtw segments moved +0.17 s, align ones -0.15 s, asr ones not at all\n") ||
+		strings.Contains(log, "word times moved") {
 		t.Errorf("log:\n%s", log)
 	}
 }

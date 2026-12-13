@@ -683,7 +683,7 @@ func TestParseMixedWordTiming(t *testing.T) {
 	if err != nil || tr.WordTiming == nil || *tr.WordTiming != "mixed" || len(tr.Segments) != 6 {
 		t.Fatalf("%v, %+v", err, tr)
 	}
-	for i, want := range []string{"dtw", "asr", "", "", "", ""} {
+	for i, want := range []string{"dtw", "asr", "align", "", "", ""} {
 		if s := tr.Segments[i]; s.WordTiming != want || s.RawTiming != nil {
 			t.Errorf("segment %d: word_timing %q (raw %s), want %q", i, s.WordTiming, s.RawTiming, want)
 		}

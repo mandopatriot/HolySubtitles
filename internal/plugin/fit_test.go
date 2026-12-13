@@ -103,6 +103,13 @@ func hearAs(cues []Cue, lengthMs int64, k, b float64, lang string, seed uint64, 
 // lacks).
 func hearWindow(cues []Cue, base int64, place func(ms int64) (float64, bool), lang string, r *lcg, words bool) WindowText {
 	w := WindowText{BaseMs: base, Tr: Transcript{Language: lang, Probability: 0.98, Duration: 90, Words: words}}
+	if words {
+		// The words are placed exactly where they are said, so they are
+		// marked as timed by the model itself ("asr"), which nothing moves.
+		// Unmarked, their off-grid times would read as WhisperX alignment
+		// and move alignLeadSec earlier.
+		w.Tr.WordTiming = ptr("asr")
+	}
 	for ci := 0; ci < len(cues); ci++ {
 		v, ok := place(cues[ci].StartMs)
 		if !ok {

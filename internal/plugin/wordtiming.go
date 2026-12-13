@@ -10,10 +10,18 @@ import (
 // words by lining attention up with the audio (DTW: faster-whisper,
 // openai-whisper, OpenVINO's INTEL-WHISPER) put every word about 0.17 s
 // before it is spoken: measured at 0.15 to 0.2 s on Faster-Whisper and
-// OpenVINO alike, against hand-timed subtitles. Words timed another way
-// (WhisperX's wav2vec2 alignment, Parakeet's own timestamps) don't run
-// early and are left as they are.
+// OpenVINO alike, against hand-timed subtitles. Parakeet's own timestamps
+// don't run early and are left as they are.
 const wordLeadSec = 0.17
+
+// alignLeadSec is how aligned word times are moved: WhisperX's wav2vec2
+// alignment puts words late. On 10 subtitles (stock whisper-asr-webservice,
+// large-v3) it read a median 0.16 s later than corrected Faster-Whisper,
+// 7 of them 0.13 to 0.19 s; Portuguese 0.09 s, Korean and one quiet film
+// about 0.3 s. 0.15 s sits a little under the median, so the low end stays
+// near zero. Whisper Pro ASR's own alignment (diarize=true) was not
+// measured and is assumed to lean the same way.
+const alignLeadSec = -0.15
 
 // Thresholds for telling DTW words from aligned ones when the server says
 // neither (decideWordTiming).
@@ -54,6 +62,9 @@ func dtwLead(done *float64) float64 {
 type wordTiming struct {
 	lead float64
 	why  string
+	// perSegment is set for a mixed answer: its segments move by their own
+	// marks, as why says, and lead serves only answers without a mark.
+	perSegment bool
 	// sure is false when DTW was only assumed (too few word times, or an
 	// unclear share): a make keeps looking at later chunks then.
 	sure bool
@@ -64,10 +75,11 @@ type wordTiming struct {
 //
 //  1. word_timing, when every answer sends it: "dtw" adds wordLeadSec less
 //     what word_lead_corrected_sec says was already added; "mixed" the
-//     same, to its dtw segments only (moveWords); "asr" and "align" add
-//     nothing. An unknown value is never kept (parseTranscript), so the
-//     steps below decide. Answers that send it are left out of the steps
-//     below when others don't.
+//     same, to its dtw segments only (moveWords); "align" adds
+//     alignLeadSec (moves words earlier); "asr" adds nothing. An unknown
+//     value is never kept (parseTranscript), so the steps below decide.
+//     Answers that send it are left out of the steps below when others
+//     don't.
 //  2. word_lead_corrected_sec alone means DTW words (only DTW servers send
 //     it): wordLeadSec less that. Its corrected times sit off the grid, so
 //     this comes before the grid.
@@ -108,7 +120,11 @@ func decideWordTiming(trs []Transcript) wordTiming {
 		case "dtw":
 			return dtw(done, "dtw by the server's word_timing")
 		case "mixed":
-			return dtw(done, "mixed by the server's word_timing (only its dtw segments move)")
+			wt := dtw(done, fmt.Sprintf("mixed by the server's word_timing: dtw segments moved %+.2f s, align ones %+.2f s, asr ones not at all", dtwLead(done), alignLeadSec))
+			wt.perSegment = true
+			return wt
+		case "align":
+			return wordTiming{lead: alignLeadSec, why: "align by the server's word_timing", sure: true}
 		}
 		return wordTiming{why: fmt.Sprintf("%s by the server's word_timing", *first), sure: true}
 	}
@@ -140,7 +156,7 @@ func decideWordTiming(trs []Transcript) wordTiming {
 		}
 	}
 	if scored {
-		return wordTiming{why: "alignment by WhisperX's word scores", sure: true}
+		return wordTiming{lead: alignLeadSec, why: "alignment by WhisperX's word scores", sure: true}
 	}
 	if gaps >= asrMinGaps && float64(stepped) >= asrStep*float64(gaps) {
 		return wordTiming{why: fmt.Sprintf("asr by 80 ms steps (%.0f%% of gaps)", 100*float64(stepped)/float64(gaps)), sure: true}
@@ -153,7 +169,7 @@ func decideWordTiming(trs []Transcript) wordTiming {
 	share := float64(on) / float64(n)
 	switch {
 	case share <= gridAlign:
-		return wordTiming{why: fmt.Sprintf("alignment by grid %.0f%%", 100*share), sure: true}
+		return wordTiming{lead: alignLeadSec, why: fmt.Sprintf("alignment by grid %.0f%%", 100*share), sure: true}
 	case share >= gridDTW:
 		return dtw(nil, fmt.Sprintf("dtw by grid %.0f%%", 100*share))
 	}
@@ -162,10 +178,11 @@ func decideWordTiming(trs []Transcript) wordTiming {
 	return wt
 }
 
-// moveWords returns tr with its word times moved later; segment times
-// never move. An answer that names its own word_timing is moved by that:
-// "dtw" by dtwLead, "asr" and "align" not at all, and "mixed" only in the
-// segments marked "dtw" (a segment without a mark stays). A server can mix
+// moveWords returns tr with its word times moved (later for DTW, earlier
+// for alignment, never before 0); segment times never move. An answer that
+// names its own word_timing is moved by that: "dtw" by dtwLead, "align" by
+// alignLeadSec, "asr" not at all, and "mixed" segment by segment by each
+// one's own mark (a segment without one stays). A server can mix
 // within one check (Parakeet hands some language runs to its Whisper
 // companion), so each answer goes by its own. An answer without one is
 // moved by lead, the check's decision.
@@ -178,25 +195,38 @@ func moveWords(tr Transcript, lead float64) Transcript {
 		switch *tr.WordTiming {
 		case "dtw":
 			lead = dtwLead(tr.LeadDone)
+		case "align":
+			lead = alignLeadSec
 		case "mixed":
-			lead, mixed = dtwLead(tr.LeadDone), true
+			mixed = true
 		default:
 			lead = 0
 		}
 	}
-	if lead == 0 {
+	if lead == 0 && !mixed {
 		return tr
 	}
 	segs := make([]Segment, len(tr.Segments))
 	for i, s := range tr.Segments {
-		if mixed && s.WordTiming != "dtw" {
+		l := lead
+		if mixed {
+			switch s.WordTiming {
+			case "dtw":
+				l = dtwLead(tr.LeadDone)
+			case "align":
+				l = alignLeadSec
+			default:
+				l = 0
+			}
+		}
+		if l == 0 {
 			segs[i] = s
 			continue
 		}
 		ws := make([]Word, len(s.Words))
 		for j, w := range s.Words {
-			w.Start += lead
-			w.End += lead
+			w.Start = max(0, w.Start+l)
+			w.End = max(w.Start, w.End+l)
 			ws[j] = w
 		}
 		s.Words = ws
