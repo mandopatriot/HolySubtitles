@@ -139,7 +139,11 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	}
 	if len(trs) > 0 {
 		wt := decideWordTiming(trs)
-		k.logf("%s: word timing: %s; word times moved %+.2f s", c.String(), wt.why, wt.lead)
+		if wt.perSegment {
+			k.logf("%s: word timing: %s", c.String(), wt.why)
+		} else {
+			k.logf("%s: word timing: %s; word times moved %+.2f s", c.String(), wt.why, wt.lead)
+		}
 		for i := range wins {
 			wins[i].Tr = moveWords(wins[i].Tr, wt.lead)
 		}

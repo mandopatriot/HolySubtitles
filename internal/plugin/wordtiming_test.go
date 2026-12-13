@@ -217,7 +217,7 @@ func TestCheckMixedWordTiming(t *testing.T) {
 	if allDTW <= al || allDTW >= dt {
 		t.Errorf("mixed, half dtw: %d ms; want between asr %d and dtw %d", allDTW, al, dt)
 	}
-	if !strings.Contains(log, "word timing: mixed by the server's word_timing (only its dtw and align segments move); word times moved +0.17 s") {
+	if !strings.Contains(log, "word timing: mixed by the server's word_timing: dtw segments moved +0.17 s, align ones -0.15 s, asr ones not at all\n") {
 		t.Errorf("log:\n%s", log)
 	}
 }

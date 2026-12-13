@@ -62,6 +62,9 @@ func dtwLead(done *float64) float64 {
 type wordTiming struct {
 	lead float64
 	why  string
+	// perSegment is set for a mixed answer: its segments move by their own
+	// marks, as why says, and lead serves only answers without a mark.
+	perSegment bool
 	// sure is false when DTW was only assumed (too few word times, or an
 	// unclear share): a make keeps looking at later chunks then.
 	sure bool
@@ -117,7 +120,9 @@ func decideWordTiming(trs []Transcript) wordTiming {
 		case "dtw":
 			return dtw(done, "dtw by the server's word_timing")
 		case "mixed":
-			return dtw(done, "mixed by the server's word_timing (only its dtw and align segments move)")
+			wt := dtw(done, fmt.Sprintf("mixed by the server's word_timing: dtw segments moved %+.2f s, align ones %+.2f s, asr ones not at all", dtwLead(done), alignLeadSec))
+			wt.perSegment = true
+			return wt
 		case "align":
 			return wordTiming{lead: alignLeadSec, why: "align by the server's word_timing", sure: true}
 		}
