@@ -179,11 +179,14 @@ given up. A subtitle that was checked and left alone is not tried again.
   later, less what the server says it already did
   (`word_lead_corrected_sec`), so a correct subtitle is left alone and a late
   one is moved by the right amount. Words timed another way (WhisperX's
-  alignment, Parakeet) are left as they are. The plugin goes by the server's
-  `word_timing` field when it sends one, then by `word_lead_corrected_sec`,
-  and otherwise by the word times themselves: DTW times fall on Whisper's
-  20 ms steps, Parakeet's move in 80 ms steps, and aligned ones do neither. The log says which it decided, once per
-  check.
+  alignment, Parakeet) are left as they are.
+- **How the plugin tells.** It goes by the server's `word_timing` field when
+  one is sent, then by `word_lead_corrected_sec` (only DTW servers send it).
+  Otherwise the words decide: WhisperX's `score` field means alignment;
+  Parakeet's times usually move in 80 ms steps; DTW times usually fall on
+  Whisper's 20 ms steps and aligned ones don't. When the words can't tell
+  (too few, or a mix), DTW is assumed. The log says what it decided, once
+  per check.
 - **Phrase timings are rougher.** Without word timings the plugin times
   whole phrases, which in testing were off by up to half a second per file.
   It then moves a subtitle only when it is off by 1 second or more, so a

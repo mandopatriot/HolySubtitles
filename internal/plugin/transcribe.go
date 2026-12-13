@@ -254,8 +254,10 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 	var dropped, fillers int
 	start, i, reused := int64(0), 0, 0
 	// The make's word timing, settled by the first chunk that can tell
-	// (decideWordTiming's sure) and kept from then on, so cues never jump
-	// partway through the subtitle. Chunks before it assume DTW.
+	// (decideWordTiming's sure) and kept from then on, a resumed make
+	// included. Chunks before it assume DTW, so when the settled timing is
+	// not DTW, cues shift once at that chunk. That is usually the first
+	// chunk with speech, and never later chunks flipping back and forth.
 	var settled *wordTiming
 	lastTiming := ""
 	for start < dur {

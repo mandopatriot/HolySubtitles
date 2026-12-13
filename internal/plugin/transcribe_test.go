@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -723,8 +724,19 @@ func TestMakeSettlesWordTiming(t *testing.T) {
 	// Resumed: chunks 3 on keep the alignment chunk 2 settled, so nothing
 	// new is logged for them (their own few words would say DTW).
 	r.av.onCall = nil
-	if _, err := r.run(); err != nil {
+	resumed, err := r.run()
+	if err != nil {
 		t.Fatal(err)
+	}
+	// The same answers made in one go give the same subtitle.
+	whole := newMakeRig(t, 400_000)
+	whole.av.edit = r.av.edit
+	once, err := whole.run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(resumed, once) {
+		t.Errorf("resumed make differs from one made in one go:\n%s\n---\n%s", resumed, once)
 	}
 	log := r.log.String()
 	if !strings.Contains(log, "chunk 1: word timing: dtw by default") || !strings.Contains(log, "chunk 2: word timing: alignment by grid 0%") ||

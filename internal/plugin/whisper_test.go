@@ -649,10 +649,19 @@ func TestParseTimingMarkers(t *testing.T) {
 	if w := tr.Segments[0].Words[0]; w.Start != 10.17 || w.Score == nil {
 		t.Errorf("word %+v", w)
 	}
-	// A marker of the wrong type is taken as not sent; the answer stands.
-	tr, err = parseTranscript([]byte(`{"language":"en","language_probability":1,"video_duration_sec":90,"word_lead_corrected_sec":"x","word_timing":7,"segments":[]}`))
-	if err != nil || tr.LeadDone != nil || tr.WordTiming != nil {
-		t.Errorf("bad markers: %v, %+v", err, tr)
+	// A marker of the wrong type, a null, or an unknown word_timing is taken
+	// as not sent; the answer stands.
+	for _, m := range []string{`"word_lead_corrected_sec":"x","word_timing":7`, `"word_lead_corrected_sec":null,"word_timing":null`, `"word_timing":"bogus"`} {
+		tr, err = parseTranscript([]byte(`{"language":"en","language_probability":1,"video_duration_sec":90,` + m + `,"segments":[]}`))
+		if err != nil || tr.LeadDone != nil || tr.WordTiming != nil {
+			t.Errorf("%s: %v, %+v", m, err, tr)
+		}
+	}
+	for _, k := range []string{"dtw", "ASR", " align "} {
+		tr, _ = parseTranscript([]byte(`{"language":"en","language_probability":1,"video_duration_sec":90,"word_timing":"` + k + `","segments":[]}`))
+		if tr.WordTiming == nil || *tr.WordTiming != strings.ToLower(strings.TrimSpace(k)) {
+			t.Errorf("word_timing %q: %+v", k, tr.WordTiming)
+		}
 	}
 }
 

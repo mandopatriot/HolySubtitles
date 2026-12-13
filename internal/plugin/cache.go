@@ -84,7 +84,8 @@ func madeID(fileID int64, key string) string {
 }
 
 // madeTiming names how word times are read: wordLeadSec for every answer
-// in 1.4.1, decided per chunk by decideWordTiming since 1.4.2.
+// in 1.4.1; since 1.4.2 decided once per make by decideWordTiming, on the
+// first chunk that can tell, and kept for the rest.
 const madeTiming = "word-timing-2"
 
 // madeMeta is the sidecar of a finished subtitle.
@@ -158,9 +159,10 @@ type chunkFile struct {
 	Segs  []tSeg   `json:"segs"`
 	Notes []string `json:"notes,omitempty"`
 	// How the chunk's word times were read (decideWordTiming): the reason
-	// for the log ("" without words), the seconds added, and whether the
-	// make's decision was settled by then. A settled decision is kept for
-	// the rest of the make, a resumed one included.
+	// for the log, the seconds added, and whether the make's decision was
+	// settled by then. Timing is "" only for a chunk without word times
+	// before anything is settled. A settled decision is kept for the rest
+	// of the make, a resumed one included.
 	Timing  string  `json:"timing,omitempty"`
 	Lead    float64 `json:"lead,omitempty"`
 	Settled bool    `json:"settled,omitempty"`

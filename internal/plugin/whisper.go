@@ -523,14 +523,18 @@ func parseTranscript(body []byte) (Transcript, error) {
 	case len(tr.Language) > 16:
 		return bad("language %q", tr.Language)
 	}
-	var done float64
-	if json.Unmarshal(raw.LeadDone, &done) == nil && finite(done) {
-		tr.LeadDone = &done
+	// A null, a non-number or an unknown word_timing is taken as not sent,
+	// so detection decides.
+	var done *float64
+	if json.Unmarshal(raw.LeadDone, &done) == nil && done != nil && finite(*done) {
+		tr.LeadDone = done
 	}
-	var kind string
-	if json.Unmarshal(raw.WordTiming, &kind) == nil && kind != "" && len(kind) <= 16 {
-		kind = strings.ToLower(strings.TrimSpace(kind))
-		tr.WordTiming = &kind
+	var kind *string
+	if json.Unmarshal(raw.WordTiming, &kind) == nil && kind != nil {
+		switch k := strings.ToLower(strings.TrimSpace(*kind)); k {
+		case "dtw", "asr", "align":
+			tr.WordTiming = &k
+		}
 	}
 	kept := tr.Segments[:0]
 	nWords := 0
