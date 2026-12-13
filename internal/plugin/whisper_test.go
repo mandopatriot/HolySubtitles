@@ -614,8 +614,10 @@ func TestParseWebserviceAnswer(t *testing.T) {
 	if tr, err := parseTranscript([]byte(`{"language":"Klingon","segments":[]}`)); err != nil || tr.Language != "klingon" {
 		t.Errorf("unknown name: %v, %+v", err, tr)
 	}
-	if got := languageCode("Haitian Creole"); got != "ht" {
-		t.Errorf("haitian creole: %q", got)
+	for name, want := range map[string]string{"Haitian Creole": "ht", "myanmar": "my", "Burmese": "my", "en": "en"} {
+		if got := languageCode(name); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
 	}
 }
 

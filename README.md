@@ -178,7 +178,10 @@ given up. A subtitle that was checked and left alone is not tried again.
   subtitle read about 0.2 seconds late. The plugin moves every word time
   0.17 seconds later, less what the server says it already did
   (`word_lead_corrected_sec` in its answer), so a correct subtitle is left
-  alone and a late one is moved by the right amount.
+  alone and a late one is moved by the right amount. This applies to word
+  timings from any server. Engines that time words another way (Whisper Pro
+  ASR's PARAKEET or WHISPERX, for example) may not run early and don't send
+  that field today, so their words are moved too.
 - **Phrase timings are rougher.** Without word timings the plugin times
   whole phrases, which in testing were off by up to half a second per file.
   It then moves a subtitle only when it is off by 1 second or more, so a

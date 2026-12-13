@@ -588,7 +588,8 @@ func languageCode(l string) string {
 	return l
 }
 
-// whisperLanguages is Whisper's own list of language names and codes.
+// whisperLanguages is Whisper's own list of language names and codes, with
+// the other names it takes for them.
 var whisperLanguages = map[string]string{
 	"english": "en", "chinese": "zh", "german": "de", "spanish": "es", "russian": "ru", "korean": "ko",
 	"french": "fr", "japanese": "ja", "portuguese": "pt", "turkish": "tr", "polish": "pl", "catalan": "ca",
@@ -607,6 +608,10 @@ var whisperLanguages = map[string]string{
 	"maltese": "mt", "sanskrit": "sa", "luxembourgish": "lb", "myanmar": "my", "tibetan": "bo", "tagalog": "tl",
 	"malagasy": "mg", "assamese": "as", "tatar": "tt", "hawaiian": "haw", "lingala": "ln", "hausa": "ha",
 	"bashkir": "ba", "javanese": "jw", "sundanese": "su", "cantonese": "yue",
+	// Other names Whisper takes for the same codes.
+	"burmese": "my", "valencian": "ca", "flemish": "nl", "haitian": "ht", "letzeburgesch": "lb",
+	"pushto": "ps", "panjabi": "pa", "moldavian": "ro", "moldovan": "ro", "sinhalese": "si",
+	"castilian": "es", "mandarin": "zh",
 }
 
 // windowFile is a temporary .mka in the plugin's data folder, the only
