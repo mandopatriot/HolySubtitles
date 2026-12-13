@@ -19,8 +19,8 @@ const wordLeadSec = 0.17
 // large-v3) it read a median 0.16 s later than corrected Faster-Whisper,
 // 7 of them 0.13 to 0.19 s; Portuguese 0.09 s, Korean and one quiet film
 // about 0.3 s. 0.15 s sits a little under the median, so the low end stays
-// near zero. Whisper Pro ASR's own alignment (diarize=true) was not
-// measured and is assumed to lean the same way.
+// near zero. Diarized words a server marks word_timing "align" were not
+// measured and are assumed to lean the same way.
 const alignLeadSec = -0.15
 
 // Thresholds for telling DTW words from aligned ones when the server says
