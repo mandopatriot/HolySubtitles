@@ -679,7 +679,7 @@ func TestTranscribeServerFailedTwice(t *testing.T) {
 	if n, _ := lostWindows([]WindowText{{Err: err}}); n != 1 {
 		t.Errorf("lostWindows counts %d, want 1", n)
 	}
-	if len(logs) != 2 || !strings.Contains(logs[0], "window 3 of 12") || !strings.Contains(logs[0], "500") || !strings.Contains(logs[1], "500 too") {
+	if len(logs) != 2 || !strings.Contains(logs[0], "window 3 of 12") || !strings.Contains(logs[0], "500") || !strings.Contains(logs[1], "window 3 of 12") || !strings.Contains(logs[1], "500 too") {
 		t.Errorf("logs %q", logs)
 	}
 }
