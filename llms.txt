@@ -1,0 +1,17 @@
+# Whisper Subtitles
+
+> A HolyArrs plugin (Go) that writes subtitles from a video's audio and lines up saved subtitles with the speech, using the owner's own Whisper server (Whisper Pro ASR or whisper-asr-webservice). It acts only through HolyArrs: a subtitle site for written subtitles, and HolyArrs's Sync fix for timing. Licence AGPL-3.0.
+
+## Docs
+
+- [README](https://github.com/mandopatriot/whisper-subtitles/blob/main/README.md): what it does, quick setup, compatible servers and engines, the main settings.
+- [How it works](https://github.com/mandopatriot/whisper-subtitles/blob/main/docs/HOW-IT-WORKS.md): how subtitles are written (offers, untagged tracks, line building, silence and filler rules, restarts), sync (windows, frame rates, another cut and breaks), word versus phrase timing and each engine's correction, which subtitles are checked, an away or busy server, the status page.
+- [Settings](https://github.com/mandopatriot/whisper-subtitles/blob/main/docs/SETTINGS.md): every setting with its key, default and range.
+- [Troubleshooting](https://github.com/mandopatriot/whisper-subtitles/blob/main/docs/TROUBLESHOOTING.md): log lines, sync reasons and what to do.
+- [Resources](https://github.com/mandopatriot/whisper-subtitles/blob/main/docs/RESOURCES.md): memory, CPU, process and file caps, with measured peaks.
+- [Development](https://github.com/mandopatriot/whisper-subtitles/blob/main/docs/DEVELOPMENT.md): code layout and tests.
+
+## Optional
+
+- [Manifest](https://github.com/mandopatriot/whisper-subtitles/blob/main/holyarrs-plugin.json): the plugin's permissions, settings and in-app text.
+- [Releases](https://github.com/mandopatriot/whisper-subtitles/releases): changes per version.
