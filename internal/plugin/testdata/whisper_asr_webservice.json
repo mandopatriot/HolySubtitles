@@ -1,0 +1,10 @@
+{"task":"transcribe","language":"english","duration":30.0,"text":" Put the kettle on, please. I will be there in a minute. Where did you leave the keys?",
+"segments":[
+{"id":1,"seek":0,"start":0.0,"end":2.4,"text":" Put the kettle on, please.","tokens":[50365,4935],"temperature":0.0,"avg_logprob":-0.21,"compression_ratio":1.2,"no_speech_prob":0.01},
+{"id":2,"seek":0,"start":3.1,"end":5.6,"text":" I will be there in a minute.","tokens":[50520,286],"temperature":0.0,"avg_logprob":-0.18,"compression_ratio":1.2,"no_speech_prob":0.01},
+{"id":3,"seek":0,"start":7.0,"end":9.2,"text":" Where did you leave the keys?","tokens":[50715,2305],"temperature":0.0,"avg_logprob":-0.25,"compression_ratio":1.2,"no_speech_prob":0.02}],
+"words":[
+{"word":" Put","start":0.0,"end":0.3,"probability":0.9},{"word":" the","start":0.3,"end":0.45,"probability":0.9},{"word":" kettle","start":0.45,"end":0.9,"probability":0.9},{"word":" on,","start":0.9,"end":1.2,"probability":0.9},{"word":" please.","start":1.2,"end":2.4,"probability":0.9},
+{"word":" I","start":3.1,"end":3.3,"probability":0.9},{"word":" will","start":3.3,"end":3.6,"probability":0.9},{"word":" be","start":3.6,"end":3.8,"probability":0.9},{"word":" there","start":3.8,"end":4.2,"probability":0.9},{"word":" in","start":4.2,"end":4.4,"probability":0.9},{"word":" a","start":4.4,"end":4.5,"probability":0.9},{"word":" minute.","start":4.5,"end":5.6,"probability":0.9},
+{"word":" Where","start":7.0,"end":7.3,"probability":0.9},{"word":" did","start":7.3,"end":7.5,"probability":0.9},{"word":" you","start":7.5,"end":7.7,"probability":0.9},{"word":" leave","start":7.7,"end":8.1,"probability":0.9},{"word":" the","start":8.1,"end":8.3,"probability":0.9},{"word":" keys?","start":8.3,"end":9.2,"probability":0.9},
+{"word":" stray","start":20.0,"end":20.4,"probability":0.2}]}

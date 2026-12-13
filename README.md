@@ -3,7 +3,9 @@
 A [HolyArrs](https://github.com/HolyArrs/HolyArrs) plugin that writes
 subtitles from the video's audio and lines up saved subtitles with the
 speech, using your own [Whisper Pro ASR](https://github.com/ventura8/Whisper-Pro-ASR)
-server.
+server. Servers built on
+[whisper-asr-webservice](https://github.com/ahmetoner/whisper-asr-webservice)
+work too.
 
 It does two jobs with one Whisper server, and only one piece of audio goes
 to the server at a time. Writing a subtitle goes before syncing one.
@@ -164,16 +166,27 @@ given up. A subtitle that was checked and left alone is not tried again.
 
 ### Timing: words or phrases
 
-- **Word timings give precise sync.** Whisper Pro ASR engines based on
-  Faster-Whisper return a time for every word, and the plugin then fixes
-  offsets from 0.3 seconds up.
-- **Phrase timings are rougher.** Whisper Pro ASR's INTEL-WHISPER engine
-  returns phrase timings only unless `INTEL_WORD_TIMESTAMPS=true` is set,
-  and in testing those were off by up to half a second per file. With phrase
-  timings, the plugin moves a subtitle only when it is off by 1 second or
-  more, so a subtitle that is already right is never moved by the server's
-  own error. Subtitles written from phrase timings can be up to half a second
-  off too.
+- **Word timings give precise sync.** When the server returns a time for
+  every word, the plugin fixes offsets from 0.3 seconds up. Servers built on
+  Faster-Whisper return them (Whisper Pro ASR's FASTER-WHISPER engine,
+  whisper-asr-webservice with `ASR_ENGINE=faster_whisper`), and so does
+  Whisper Pro ASR's INTEL-WHISPER engine in builds that have
+  `INTEL_WORD_TIMESTAMPS`, once it is set to `true`.
+- **Whisper's word times run early.** Whisper times words by lining its
+  attention up with the audio, which puts every word about 0.17 seconds
+  before it is spoken; on Faster-Whisper and INTEL-WHISPER alike a correct
+  subtitle read about 0.2 seconds late. The plugin moves every word time
+  0.17 seconds later, less what the server says it already did
+  (`word_lead_corrected_sec` in its answer), so a correct subtitle is left
+  alone and a late one is moved by the right amount. This applies to word
+  timings from any server. Engines that time words another way (Whisper Pro
+  ASR's PARAKEET or WHISPERX, for example) may not run early and don't send
+  that field today, so their words are moved too.
+- **Phrase timings are rougher.** Without word timings the plugin times
+  whole phrases, which in testing were off by up to half a second per file.
+  It then moves a subtitle only when it is off by 1 second or more, so a
+  subtitle that is already right is never moved by the server's own error.
+  Subtitles written from phrase timings can be up to half a second off too.
 
 The plugin asks for word timings on every call and uses them whenever the
 server sends them.

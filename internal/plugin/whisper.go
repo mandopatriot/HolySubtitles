@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -59,6 +60,14 @@ func validLang(lang string) bool {
 	}
 	return true
 }
+
+// wordLeadSec is how early Whisper's word timings run. Whisper engines time
+// words by aligning attention to the audio (DTW), which puts every word about
+// 0.17 s before it is spoken: measured at 0.15 to 0.2 s on Faster-Whisper and
+// OpenVINO alike, against hand-timed subtitles. Every word time is moved this
+// much later, less what the server says it already moved them
+// (word_lead_corrected_sec), so a correct subtitle reads as correct.
+const wordLeadSec = 0.17
 
 // Limits on a Whisper answer.
 const (
@@ -211,7 +220,8 @@ func (w *Whisper) logf(f string, a ...any) {
 	}
 }
 
-// Ready checks GET /asr, which answers "ready".
+// Ready checks GET /asr, which answers "ready" (Whisper Pro ASR) or 405
+// allowing POST (whisper-asr-webservice).
 func (w *Whisper) Ready(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -225,6 +235,10 @@ func (w *Whisper) Ready(ctx context.Context) error {
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	// whisper-asr-webservice answers GET /asr with 405, allowing POST only.
+	if resp.StatusCode == http.StatusMethodNotAllowed && strings.Contains(strings.ToUpper(resp.Header.Get("Allow")), "POST") {
+		return nil
+	}
 	if resp.StatusCode != http.StatusOK || !strings.Contains(strings.ToLower(string(b)), "ready") {
 		return fmt.Errorf("%w: %s/asr answered %d %q", ErrASR, w.Base, resp.StatusCode, strings.TrimSpace(string(b)))
 	}
@@ -410,21 +424,54 @@ func multipartFrame(boundary, filename string) (head, tail string, err error) {
 	return head, tail, nil
 }
 
-// parseTranscript reads and checks an /asr?output=json answer.
+// parseTranscript reads and checks an /asr?output=json answer. Whisper Pro
+// ASR sends the language code with language_probability and
+// video_duration_sec, and words inside each segment. Servers built on
+// whisper-asr-webservice send the language's name, the audio's length as
+// duration, no language probability, and the words in one list beside the
+// segments; those answers are read the same way (see stockAnswer).
 func parseTranscript(body []byte) (Transcript, error) {
 	var raw struct {
 		Language    *string    `json:"language"`
 		Probability *float64   `json:"language_probability"`
 		Duration    *float64   `json:"video_duration_sec"`
+		Length      *float64   `json:"duration"`
 		Segments    *[]Segment `json:"segments"`
+		Words       []Word     `json:"words"`
+		LeadDone    *float64   `json:"word_lead_corrected_sec"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return Transcript{}, fmt.Errorf("%w: the answer is not the expected JSON: %v", ErrASR, err)
 	}
-	if raw.Segments == nil || raw.Language == nil || raw.Probability == nil || raw.Duration == nil {
-		return Transcript{}, fmt.Errorf("%w: the answer lacks segments, language, language_probability or video_duration_sec; check that the server is Whisper Pro ASR and output=json is honoured", ErrASR)
+	if raw.Segments == nil || raw.Language == nil {
+		return Transcript{}, fmt.Errorf("%w: the answer lacks segments or language; check that the server is Whisper Pro ASR or whisper-asr-webservice and output=json is honoured", ErrASR)
 	}
-	tr := Transcript{Language: strings.TrimSpace(*raw.Language), Probability: *raw.Probability, Duration: *raw.Duration, Segments: *raw.Segments}
+	tr := Transcript{Language: languageCode(*raw.Language), Segments: *raw.Segments}
+	// Without a length, no segment counts as running past the audio.
+	durKnown := true
+	switch {
+	case raw.Duration != nil:
+		tr.Duration = *raw.Duration
+	case raw.Length != nil:
+		tr.Duration = *raw.Length
+	default:
+		durKnown = false
+	}
+	switch {
+	case raw.Probability != nil:
+		tr.Probability = *raw.Probability
+	case len(tr.Segments) > 0:
+		// Not sent. Whisper Pro ASR answers 1 whenever it heard speech in
+		// the language asked for and 0 when it heard none, so the same is
+		// read here; the language must still match to count.
+		tr.Probability = 1
+	}
+	if len(raw.Words) > maxWords {
+		return Transcript{}, fmt.Errorf("%w: over %d words", ErrASR, maxWords)
+	}
+	if len(raw.Words) > 0 && !anyWords(tr.Segments) {
+		tr.Segments = wordsIntoSegments(tr.Segments, raw.Words)
+	}
 	bad := func(f string, a ...any) (Transcript, error) {
 		return Transcript{}, fmt.Errorf("%w: %s", ErrASR, fmt.Sprintf(f, a...))
 	}
@@ -432,11 +479,15 @@ func parseTranscript(body []byte) (Transcript, error) {
 	case !finite(tr.Probability) || tr.Probability < 0 || tr.Probability > 1:
 		return bad("language_probability %v is not 0 to 1", tr.Probability)
 	case !finite(tr.Duration) || tr.Duration < 0 || tr.Duration > 24*3600:
-		return bad("video_duration_sec %v", tr.Duration)
+		return bad("audio length %v s", tr.Duration)
 	case len(tr.Segments) > maxSegments:
 		return bad("%d segments, over %d", len(tr.Segments), maxSegments)
 	case len(tr.Language) > 16:
 		return bad("language %q", tr.Language)
+	}
+	lead := wordLeadSec
+	if v := raw.LeadDone; v != nil && finite(*v) {
+		lead -= min(max(*v, 0), wordLeadSec)
 	}
 	kept := tr.Segments[:0]
 	nWords := 0
@@ -452,7 +503,7 @@ func parseTranscript(body []byte) (Transcript, error) {
 		if p := s.AvgLogprob; p != nil && (!finite(*p) || *p > 0) {
 			s.AvgLogprob = nil
 		}
-		if s.End > tr.Duration+overrunSlackSec {
+		if durKnown && s.End > tr.Duration+overrunSlackSec {
 			tr.Overruns++
 			continue
 		}
@@ -473,6 +524,8 @@ func parseTranscript(body []byte) (Transcript, error) {
 			if len(wd.Word) > maxWordText {
 				wd.Word = wd.Word[:maxWordText]
 			}
+			wd.Start += lead
+			wd.End += lead
 			words = append(words, wd)
 		}
 		s.Words = words
@@ -486,6 +539,80 @@ func parseTranscript(body []byte) (Transcript, error) {
 }
 
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
+
+func anyWords(segs []Segment) bool {
+	for _, s := range segs {
+		if len(s.Words) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// wordsIntoSegments gives each word of a list sent beside the segments
+// (whisper-asr-webservice) to the segment its middle falls in, so the
+// answer reads as if the words came inside them. A word in no segment is
+// left out, as parseTranscript leaves out a word outside its own segment.
+func wordsIntoSegments(segs []Segment, words []Word) []Segment {
+	out := make([]Segment, len(segs))
+	copy(out, segs)
+	order := make([]int, len(out))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(a, b int) bool { return out[order[a]].Start < out[order[b]].Start })
+	for _, wd := range words {
+		mid := (wd.Start + wd.End) / 2
+		// The last segment starting at or before the middle, then the one
+		// before it, in case two overlap.
+		j := sort.Search(len(order), func(k int) bool { return out[order[k]].Start > mid }) - 1
+		for k := j; k >= 0 && k >= j-1; k-- {
+			if s := &out[order[k]]; mid <= s.End {
+				s.Words = append(s.Words, wd)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// languageCode turns the language an answer names into its code. Whisper
+// Pro ASR sends the code; whisper-asr-webservice sends Whisper's English
+// name for it ("english"). A name not in Whisper's list is kept as sent,
+// lower-cased, and matches no audio language.
+func languageCode(l string) string {
+	l = strings.ToLower(strings.TrimSpace(l))
+	if c, ok := whisperLanguages[l]; ok {
+		return c
+	}
+	return l
+}
+
+// whisperLanguages is Whisper's own list of language names and codes, with
+// the other names it takes for them.
+var whisperLanguages = map[string]string{
+	"english": "en", "chinese": "zh", "german": "de", "spanish": "es", "russian": "ru", "korean": "ko",
+	"french": "fr", "japanese": "ja", "portuguese": "pt", "turkish": "tr", "polish": "pl", "catalan": "ca",
+	"dutch": "nl", "arabic": "ar", "swedish": "sv", "italian": "it", "indonesian": "id", "hindi": "hi",
+	"finnish": "fi", "vietnamese": "vi", "hebrew": "he", "ukrainian": "uk", "greek": "el", "malay": "ms",
+	"czech": "cs", "romanian": "ro", "danish": "da", "hungarian": "hu", "tamil": "ta", "norwegian": "no",
+	"thai": "th", "urdu": "ur", "croatian": "hr", "bulgarian": "bg", "lithuanian": "lt", "latin": "la",
+	"maori": "mi", "malayalam": "ml", "welsh": "cy", "slovak": "sk", "telugu": "te", "persian": "fa",
+	"latvian": "lv", "bengali": "bn", "serbian": "sr", "azerbaijani": "az", "slovenian": "sl", "kannada": "kn",
+	"estonian": "et", "macedonian": "mk", "breton": "br", "basque": "eu", "icelandic": "is", "armenian": "hy",
+	"nepali": "ne", "mongolian": "mn", "bosnian": "bs", "kazakh": "kk", "albanian": "sq", "swahili": "sw",
+	"galician": "gl", "marathi": "mr", "punjabi": "pa", "sinhala": "si", "khmer": "km", "shona": "sn",
+	"yoruba": "yo", "somali": "so", "afrikaans": "af", "occitan": "oc", "georgian": "ka", "belarusian": "be",
+	"tajik": "tg", "sindhi": "sd", "gujarati": "gu", "amharic": "am", "yiddish": "yi", "lao": "lo",
+	"uzbek": "uz", "faroese": "fo", "haitian creole": "ht", "pashto": "ps", "turkmen": "tk", "nynorsk": "nn",
+	"maltese": "mt", "sanskrit": "sa", "luxembourgish": "lb", "myanmar": "my", "tibetan": "bo", "tagalog": "tl",
+	"malagasy": "mg", "assamese": "as", "tatar": "tt", "hawaiian": "haw", "lingala": "ln", "hausa": "ha",
+	"bashkir": "ba", "javanese": "jw", "sundanese": "su", "cantonese": "yue",
+	// Other names Whisper takes for the same codes.
+	"burmese": "my", "valencian": "ca", "flemish": "nl", "haitian": "ht", "letzeburgesch": "lb",
+	"pushto": "ps", "panjabi": "pa", "moldavian": "ro", "moldovan": "ro", "sinhalese": "si",
+	"castilian": "es", "mandarin": "zh",
+}
 
 // windowFile is a temporary .mka in the plugin's data folder, the only
 // place it may write.
