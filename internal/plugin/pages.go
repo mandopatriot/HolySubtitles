@@ -8,27 +8,76 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
 // The status page (pages.add). HolyArrs shows it in a sandboxed frame with
 // no network of its own and asks the plugin for each file through the pages
-// hook. HolyArrs serves plugin page files with Cross-Origin-Resource-Policy
-// same-origin, and the frame's origin is opaque, so a script, style or
-// picture the page loads from its own address is blocked: only the page
-// itself arrives. So the status is written into status.html each time it is
-// asked for, and the page reloads itself to refresh.
+// hook. It comes in two forms built from the same pieces in page/:
+//
+//   - status.html loads status.css and status.js as their own files and then
+//     status-data.js every 15 s for the newest status. HolyArrs 1.4.0 and
+//     newer serve plugin page files with Cross-Origin-Resource-Policy
+//     cross-origin and Access-Control-Allow-Origin *, so the frame, whose
+//     origin is opaque, can load them.
+//   - status-inline.html holds its style and script, for older HolyArrs,
+//     whose same-origin policy blocks every file the page loads. The status
+//     is written into it, and it reloads itself to refresh.
+//
+// status.html sends the frame to status-inline.html when HolyArrs gives it
+// no theme in its address (1.4.0 added both) or status.js fails to load.
 const (
-	pagesHookPath = "/api/v1/plugin-hooks/pages"
-	statusPageID  = "status"
-	statusHTML    = "status.html"
-	statusPageMax = 1 << 20
-	// statusMark is where status.html takes the status.
-	statusMark = "<!--whisper-status-->"
+	pagesHookPath  = "/api/v1/plugin-hooks/pages"
+	statusPageID   = "status"
+	statusHTML     = "status.html"
+	statusInline   = "status-inline.html"
+	statusCSS      = "status.css"
+	statusJS       = "status.js"
+	statusDataJS   = "status-data.js"
+	statusPageMax  = 1 << 20
+	statusMark     = "<!--whisper-status-->" // where a page takes the status
+	statusHeadMark = "<!--whisper-head-->"
+	statusTailMark = "<!--whisper-script-->"
+	typeHTML       = "text/html"
+	typeJS         = "text/javascript"
 )
 
-//go:embed page/status.html
-var statusPage []byte
+var (
+	//go:embed page/status.html
+	statusShell []byte
+	//go:embed page/head.js
+	statusHead string
+	//go:embed page/status.css
+	statusStyle []byte
+	//go:embed page/status.js
+	statusScript []byte
+)
+
+// toInline sends the frame to status-inline.html, keeping its address's
+// ?theme and # parts.
+const toInline = "location.replace('" + statusInline + "' + location.search + location.hash)"
+
+var (
+	// statusPage loads its style and script as files (HolyArrs 1.4.0+).
+	statusPage = fillShell(
+		"<script>"+statusHead+"</script>\n"+
+			"<script>if (!window.whisperPage.themed) "+toInline+"; else document.documentElement.className = 'loading';\n"+
+			"window.whisperFallback = function () { "+toInline+"; };</script>\n"+
+			"<style>.loading body { visibility: hidden; }</style>\n"+
+			`<link rel="stylesheet" href="`+statusCSS+`">`,
+		`<script src="`+statusJS+`" onerror="whisperFallback()"></script>`)
+	// statusInlinePage holds them, for older HolyArrs.
+	statusInlinePage = fillShell(
+		"<script>"+statusHead+"</script>\n<style>\n"+string(statusStyle)+"</style>",
+		"<script>window.whisperInline = true;</script>\n<script>\n"+string(statusScript)+"</script>")
+)
+
+// fillShell puts head and tail into the shell; the status mark stays.
+func fillShell(head, tail string) []byte {
+	s := strings.Replace(string(statusShell), statusHeadMark, head, 1)
+	return []byte(strings.Replace(s, statusTailMark, tail, 1))
+}
 
 // pagesDecl is what the plugin declares: one page.
 var pagesDecl = []map[string]string{{"id": statusPageID, "title": "Whisper Subtitles", "file": statusHTML}}
@@ -56,10 +105,17 @@ func newPageServer(ha *HolyArrs, status func() any, logf func(string, ...any)) *
 
 // file answers one ask for path.
 func (p *pageServer) file(path string) pageFile {
-	if path != statusHTML {
+	switch path {
+	case statusCSS:
+		return pageFile{Status: http.StatusOK, Type: "text/css", Body: statusStyle}
+	case statusJS:
+		return pageFile{Status: http.StatusOK, Type: typeJS, Body: statusScript}
+	case statusHTML, statusInline, statusDataJS:
+	default:
 		return pageFile{Status: http.StatusNotFound}
 	}
-	// json.Marshal escapes <, > and &, so the data can't end the script.
+	// json.Marshal escapes <, >, &, U+2028 and U+2029, so the data can't end
+	// the script or break the line it is on.
 	b, err := json.Marshal(p.status())
 	if err == nil && len(b) > statusPageMax {
 		err = fmt.Errorf("the status is %d bytes, over %d", len(b), statusPageMax)
@@ -68,8 +124,19 @@ func (p *pageServer) file(path string) pageFile {
 		p.logf("status page: %v", err)
 		return pageFile{Status: http.StatusInternalServerError}
 	}
+	switch path {
+	case statusDataJS:
+		return pageFile{Status: http.StatusOK, Type: typeJS, Body: append(append([]byte("whisperStatusArrived("), b...), ");\n"...)}
+	case statusInline:
+		return pageFile{Status: http.StatusOK, Type: typeHTML, Body: withStatus(statusInlinePage, b)}
+	}
+	return pageFile{Status: http.StatusOK, Type: typeHTML, Body: withStatus(statusPage, b)}
+}
+
+// withStatus writes the status b into page.
+func withStatus(page, b []byte) []byte {
 	data := append(append([]byte("<script>window.whisperStatus = "), b...), ";</script>"...)
-	return pageFile{Status: http.StatusOK, Type: "text/html", Body: bytes.Replace(statusPage, []byte(statusMark), data, 1)}
+	return bytes.Replace(page, []byte(statusMark), data, 1)
 }
 
 // run declares the page and answers asks until ctx ends. Without pages.add

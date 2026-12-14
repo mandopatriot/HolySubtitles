@@ -1,0 +1,230 @@
+(function () {
+  'use strict';
+  // The status page's script. The plugin serves it two ways:
+  //
+  // - As its own file (status.html loads status.js and status.css), on
+  //   HolyArrs 1.4.0 and newer, which let a plugin page load its own files.
+  //   The status then comes from status-data.js every 15 s, without
+  //   reloading the page, and each sync row opens its title in HolyArrs.
+  // - Inside status-inline.html, on older HolyArrs, which block every file a
+  //   page loads (status.html sends the page there). The status is written
+  //   into the page, so the page reloads itself every 15 s.
+  //
+  // The page's address lasts 10 minutes from when it was opened (head.js
+  // keeps that in the address's # part); it stops a little before.
+  var page = window.whisperPage || { opened: Date.now() };
+  var inline = !!window.whisperInline;
+  var every = 15000, stopAfter = 9.5 * 60 * 1000, timer = 0, asks = 0;
+  var $ = function (id) { return document.getElementById(id); };
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+  function clear(e) { while (e.firstChild) e.removeChild(e.firstChild); }
+  function ago(unix, now) {
+    var s = Math.max(0, now - unix);
+    if (s < 45) return 'just now';
+    if (s < 3600) return Math.round(s / 60) + ' min ago';
+    if (s < 86400) return Math.round(s / 3600) + ' h ago';
+    return Math.round(s / 86400) + ' d ago';
+  }
+  function span(secs) {
+    secs = Math.max(0, Math.round(secs));
+    if (secs < 60) return secs + ' s';
+    if (secs < 3600) return Math.floor(secs / 60) + ' min ' + (secs % 60 ? (secs % 60) + ' s' : '');
+    return Math.floor(secs / 3600) + ' h ' + Math.floor((secs % 3600) / 60) + ' min';
+  }
+  function when(unix) { try { return new Date(unix * 1000).toLocaleString(); } catch (e) { return ''; } }
+  function shift(ms) {
+    var s = (ms / 1000).toFixed(Math.abs(ms) < 10000 ? 2 : 1);
+    return (ms > 0 ? '+' : ms < 0 ? '−' : '') + s.replace('-', '') + ' s';
+  }
+  function fps(x) { return (Math.round(x * 1000) / 1000).toString(); }
+  function bytes(n) {
+    if (n < 1024) return n + ' B';
+    var u = ['KB', 'MB', 'GB'], i = -1;
+    do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+    return (n < 10 ? n.toFixed(1) : Math.round(n)) + ' ' + u[i];
+  }
+  function pill(text, cls) { return el('span', 'pill ' + cls, text); }
+  function meta(parts) {
+    var m = el('div', 'meta');
+    parts.forEach(function (p) {
+      if (p === null || p === undefined || p === '') return;
+      if (Array.isArray(p)) { var s = el('span'); s.appendChild(el('span', 'num', p[0])); s.appendChild(document.createTextNode(' ' + p[1])); m.appendChild(s); }
+      else m.appendChild(el('span', '', p));
+    });
+    return m;
+  }
+  // openTitle asks HolyArrs to open a title's page in the Library. HolyArrs
+  // opens it only from a click, and answers {id, status}, which needs nothing
+  // from the page.
+  function openTitle(id) {
+    window.parent.postMessage({ id: 'whisper-' + (++asks), open: '/library/' + id }, '*');
+  }
+  // fileName is a row's file name: a button opening its title where
+  // HolyArrs can do that (1.4.0 and newer), else plain text.
+  function fileName(file, titleID) {
+    var name;
+    if (!inline && titleID > 0) {
+      name = el('button', 'name go', file);
+      name.type = 'button';
+      name.setAttribute('data-key', titleID + '/' + file);
+      name.addEventListener('click', function () { openTitle(titleID); });
+    } else {
+      name = el('div', 'name', file);
+    }
+    name.title = file;
+    return name;
+  }
+
+  var outcomeCls = { 'synced': 'ok', 'would sync': 'info', 'left alone': 'off', 'failed': 'fail', 'written': 'ok' };
+  var outcomeWord = { 'synced': 'Synced', 'would sync': 'Would sync', 'left alone': 'Left alone', 'failed': 'Failed', 'written': 'Written' };
+
+  function renderServer(d) {
+    var s = d.server || {}, st = $('server-state'), det = $('server-detail');
+    clear(st); det.textContent = '';
+    var words = { up: ['Up', 'ok'], busy: ['Busy', 'wait'], away: ['Away', 'fail'], unset: ['Not set', 'off'] };
+    var w = words[s.state] || ['Unknown', 'off'];
+    st.appendChild(pill(w[0], w[1]));
+    var doing = { writing: 'Writing a subtitle', syncing: 'Syncing a subtitle', checking: 'Checking a language' };
+    var bits = [];
+    if (s.state === 'unset') bits.push('Set the Whisper server address in this plugin’s settings.');
+    if (s.state === 'away' && s.since) bits.push('Unreachable for ' + span(d.now - s.since) + '. Uploads wait for it, checking every 30 s while one is waiting.');
+    if (s.state === 'busy' && s.until) bits.push('It didn’t answer in time. Uploads pause for ' + span(s.until - d.now) + ' more.');
+    if (s.state === 'up') bits.push(s.doing ? doing[s.doing] + ' now.' : 'Idle.');
+    det.textContent = bits.join(' ');
+    var chips = $('settings'); clear(chips);
+    var set = d.settings || {};
+    chips.appendChild(el('span', 'chip', 'Line up saved subtitles: ' + (set.sync ? 'on' : 'off')));
+    chips.appendChild(el('span', 'chip', 'Write subtitles from the audio: ' + (set.transcribe ? 'on' : 'off')));
+    if (set.check_only) chips.appendChild(el('span', 'chip', 'Check only'));
+    if (set.recheck_synced) chips.appendChild(el('span', 'chip', 'Checking its syncs again'));
+    if (d.build) chips.appendChild(el('span', 'chip', 'Build ' + d.build.slice(0, 7)));
+  }
+
+  function renderQueue(d) {
+    var q = d.queue || {};
+    $('q-syncs').textContent = q.syncs_waiting || 0;
+    $('q-syncing').textContent = q.syncs_running || 0;
+    $('q-makes').textContent = (q.makes_waiting || 0) + (q.making ? 1 : 0);
+    $('q-checks').textContent = q.checks_waiting || 0;
+    var now = $('q-now'); clear(now);
+    if (q.making) {
+      now.appendChild(el('span', 'muted', 'Writing now: '));
+      now.appendChild(el('span', '', q.making.file + ' (' + q.making.language + ')'));
+    }
+    var up = q.uploads_waiting || {}, names = { writing: 'for a subtitle', syncing: 'for a sync', checking: 'for a language check' }, w = [];
+    Object.keys(up).forEach(function (k) { w.push(up[k] + ' ' + (names[k] || k)); });
+    if (w.length) {
+      if (now.firstChild) now.appendChild(el('br'));
+      now.appendChild(el('span', 'muted', 'Uploads waiting for the server: ' + w.join(', ')));
+    }
+  }
+
+  function renderSyncs(d) {
+    // Rows are built again on each update; a title button that had the
+    // keyboard focus gets it back.
+    var had = document.activeElement, key = had && had.getAttribute && had.getAttribute('data-key');
+    var ul = $('syncs'); clear(ul);
+    var xs = d.syncs || [];
+    if (!xs.length) { ul.appendChild(el('li', 'empty', 'No subtitle has been checked yet.')); return; }
+    xs.forEach(function (x) {
+      var li = el('li');
+      li.appendChild(fileName(x.file, x.title_id));
+      li.appendChild(pill(outcomeWord[x.outcome] || x.outcome, outcomeCls[x.outcome] || 'off'));
+      var parts = [ago(x.at, d.now), 'Title ' + x.title_id, x.language];
+      if (x.outcome === 'synced' || x.outcome === 'would sync') {
+        parts.push([shift(x.offset_ms || 0), 'shift']);
+        if (x.from_fps && x.to_fps) parts.push([fps(x.from_fps) + ' → ' + fps(x.to_fps), 'fps']);
+        if (x.breaks) parts.push([x.breaks, x.breaks === 1 ? 'break' : 'breaks']);
+        if (x.breaks) parts.push([x.unconfirmed || 0, 'unconfirmed ' + ((x.unconfirmed || 0) === 1 ? 'line' : 'lines') + ' at a break']);
+      }
+      var m = meta(parts); m.title = when(x.at); li.appendChild(m);
+      if (x.breaks && x.unconfirmed >= 5) li.appendChild(el('div', 'note wait', 'Worth checking by eye: where the shift changes among those lines is a guess.'));
+      if (x.note) li.appendChild(el('div', 'note', x.note));
+      ul.appendChild(li);
+    });
+    if (key) {
+      var again = Array.prototype.filter.call(ul.querySelectorAll('.go'), function (b) { return b.getAttribute('data-key') === key; })[0];
+      if (again) again.focus();
+    }
+  }
+
+  function renderMakes(d) {
+    var ul = $('makes'); clear(ul);
+    var xs = d.makes || [];
+    if (!xs.length) { ul.appendChild(el('li', 'empty', 'No subtitle has been written from the audio yet.')); return; }
+    xs.forEach(function (x) {
+      var li = el('li');
+      li.appendChild(fileName(x.file, 0));
+      li.appendChild(pill(outcomeWord[x.outcome] || x.outcome, outcomeCls[x.outcome] || 'off'));
+      var parts = [ago(x.at, d.now), x.language];
+      if (x.cues) parts.push([x.cues, 'lines']);
+      parts.push('took ' + span(x.seconds || 0));
+      var m = meta(parts); m.title = when(x.at); li.appendChild(m);
+      if (x.note) li.appendChild(el('div', 'note', x.note));
+      ul.appendChild(li);
+    });
+  }
+
+  function renderData(d) {
+    var data = d.data || { total: 0, parts: [] };
+    $('data-total').textContent = (data.total_approx ? 'At least ' : '') + bytes(data.total || 0);
+    var box = $('data-parts'); clear(box);
+    var top = Math.max.apply(null, (data.parts || []).map(function (p) { return p.bytes; }).concat([1]));
+    (data.parts || []).forEach(function (p) {
+      var b = el('div', 'bar');
+      b.appendChild(el('span', '', p.name));
+      b.appendChild(el('span', '', (p.approx ? 'at least ' : '') + bytes(p.bytes)));
+      var t = el('div', 'track'), i = el('i');
+      i.style.width = Math.round(100 * p.bytes / top) + '%';
+      t.appendChild(i); b.appendChild(t); box.appendChild(b);
+    });
+  }
+
+  function render(d) {
+    if (!d || typeof d !== 'object') return;
+    $('content').hidden = false;
+    renderServer(d); renderQueue(d); renderSyncs(d); renderMakes(d); renderData(d);
+    $('updated').textContent = 'Updated ' + new Date(d.now * 1000).toLocaleTimeString();
+  }
+
+  function ended() { $('ended').hidden = false; }
+
+  // status-data.js calls this with the newest status.
+  window.whisperStatusArrived = function (d) { render(d); };
+
+  // fetchData loads status-data.js once. A failed load (the plugin
+  // restarting, say) is tried again on the next tick; the page stops when
+  // its address ends.
+  function fetchData() {
+    var s = document.createElement('script');
+    s.addEventListener('load', function () { s.remove(); schedule(); });
+    s.addEventListener('error', function () { s.remove(); schedule(); });
+    s.setAttribute('src', 'status-data.js');
+    document.body.appendChild(s);
+  }
+
+  function refresh() {
+    timer = 0;
+    if (Date.now() - page.opened > stopAfter) { ended(); return; }
+    if (document.visibilityState === 'hidden') return; // visibilitychange starts it again
+    if (inline) location.reload();
+    else fetchData();
+  }
+  function schedule() {
+    if (timer || document.visibilityState === 'hidden') return;
+    timer = setTimeout(refresh, every);
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') schedule();
+  });
+  document.documentElement.classList.remove('loading');
+  render(window.whisperStatus);
+  if (!window.whisperStatus) $('updated').textContent = 'No status came with the page.';
+  schedule();
+})();

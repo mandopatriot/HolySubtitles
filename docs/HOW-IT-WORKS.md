@@ -263,7 +263,8 @@ few windows to decide: it is not counted as left alone.
 ## Status page
 
 Open the plugin's card on the **Plugins** page to see its status page.
-Only the owner can open it, and it is read only. It shows:
+Only the owner can open it, unless the owner lets admins or everyone in
+(HolyArrs 1.4.0 and newer), and it is read only. It shows:
 
 - **The Whisper server:** up, busy (it didn't answer an upload in time, and
   uploads pause for a while) or away (it can't be reached, and the plugin
@@ -274,7 +275,9 @@ Only the owner can open it, and it is read only. It shows:
 - **Recent syncs:** the newest 50, each with its outcome (synced, would sync
   with **Check only** on, left alone and why, or failed), the shift, any
   frame-rate change, the breaks, and the most lines unconfirmed at any one
-  break. Five or more are flagged as worth checking by eye.
+  break. Five or more are flagged as worth checking by eye. On HolyArrs
+  1.4.0 and newer, selecting a subtitle's name opens its title in the
+  Library.
 - **Recent transcriptions:** the newest 50, with how many lines each got
   and how long it took, or why it failed.
 - **The data folder:** its size, and how much each part takes. A part, or
@@ -284,8 +287,15 @@ Only the owner can open it, and it is read only. It shows:
 It names files only: no folder, server address or token, and messages
 pass through a filter that takes those out first. The page loads its data
 again every 15 seconds while it is open, for 10 minutes; after that,
-open it again. It follows your device's light or dark setting, since
-HolyArrs doesn't tell plugin pages its own.
+open it again.
+
+On HolyArrs 1.4.0 and newer the page wears the theme you picked in
+HolyArrs, light or dark, its colours and font, and changes with it. It
+loads its style and script as files of its own and updates in place. Older
+versions block a plugin page's own files, so there the page carries
+everything in itself, reloads to update, and follows your device's light
+or dark setting. It does the same on 1.4.0 and newer if its script file
+fails to load.
 
 Version 1.4.0 added the page, so updating to it asks once for **Can add
 pages and tools** (`pages.add`). HolyArrs keeps the plugin stopped until
