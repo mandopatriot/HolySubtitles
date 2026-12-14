@@ -72,14 +72,47 @@ func checkRow(r SubRow, kind string, set Settings, manual bool, ours map[int64]b
 	if manual {
 		return nil
 	}
-	limit := set.ThresholdMovies
-	if kind == "episode" {
+	limit, which := set.ThresholdMovies, kind
+	switch {
+	case kind == "episode":
 		limit = set.ThresholdEpisodes
+	case scoreScale(r.ScoreParts) == scale14:
+		limit, which = set.ThresholdMovies14, "movie (HolyArrs 1.4 scoring)"
 	}
 	if r.Score != nil && *r.Score >= limit {
-		return rule("its score %d is at or above the %s threshold %d", *r.Score, kind, limit)
+		return rule("its score %d is at or above the %s threshold %d", *r.Score, which, limit)
 	}
 	return nil
+}
+
+// Which HolyArrs scoring made a score.
+const (
+	scaleOld = iota // before 1.4.0, or not known
+	scale14         // 1.4.0 and newer
+)
+
+// oldOnlyParts are parts only HolyArrs before 1.4.0 scored.
+var oldOnlyParts = map[string]bool{"codec": true, "audio": true, "trusted": true}
+
+// scoreScale tells which scoring made a score from its parts. HolyArrs
+// 1.4.0 (#2125) gives each part a state, drops the codec, audio and trusted
+// parts, and weighs a movie's source and edition over its size, so a movie
+// from the same group and source now scores 96 where it scored 83 before.
+// Episodes moved by 2 points at most, so they keep one threshold. Parts
+// that say neither, or none at all, count as the old scoring, whose
+// threshold is the owner's own.
+func scoreScale(parts []ScorePart) int {
+	stated := false
+	for _, p := range parts {
+		if oldOnlyParts[p.Name] {
+			return scaleOld
+		}
+		stated = stated || p.State != ""
+	}
+	if stated {
+		return scale14
+	}
+	return scaleOld
 }
 
 // errUndone is the rule for a subtitle a person put back with HolyArrs's

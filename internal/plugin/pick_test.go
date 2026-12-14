@@ -3,6 +3,7 @@ package plugin
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -32,7 +33,7 @@ func titleFiles(t *testing.T) []FileView {
 }
 
 func defaults() Settings {
-	return Settings{ThresholdEpisodes: 96, ThresholdMovies: 86, Jobs: 1, JobTimeoutMinutes: 180, Transcribe: true, Sync: true}
+	return Settings{ThresholdEpisodes: 96, ThresholdMovies: 86, ThresholdMovies14: 97, Jobs: 1, JobTimeoutMinutes: 180, Transcribe: true, Sync: true}
 }
 
 func TestDecodeTitleSubtitles(t *testing.T) {
@@ -174,5 +175,144 @@ func TestPickForRetry(t *testing.T) {
 	}
 	if j.wholeTitle() || !(Job{TitleID: 42, Manual: true}).wholeTitle() {
 		t.Error("wholeTitle")
+	}
+}
+
+// scored builds a row the way HolyArrs scored it. parts is "name:points"
+// for each part that gave points; the rest of that scoring's parts gave
+// none. HolyArrs 1.4.0 gives every part a state.
+func scored(kind string, new14 bool, total int, parts string) func(*SubRow) {
+	all := map[[2]bool][]string{
+		{false, false}: {"name", "year", "group", "source", "resolution", "codec", "audio", "edition", "as_wished", "trusted", "sync"},
+		{false, true}:  {"name", "year", "season", "episode", "group", "source", "resolution", "codec", "as_wished", "trusted", "sync"},
+		{true, false}:  {"name", "year", "group", "source", "resolution", "edition", "as_wished", "sync"},
+		{true, true}:   {"name", "year", "season", "episode", "group", "source", "as_wished", "sync"},
+	}[[2]bool{new14, kind == "episode"}]
+	got := map[string]int{}
+	for _, f := range strings.Fields(parts) {
+		name, pts, _ := strings.Cut(f, ":")
+		n, _ := strconv.Atoi(pts)
+		got[name] = n
+	}
+	half := 3 // an unknown frame rate: half the sync part
+	if kind == "episode" {
+		half = 1
+	}
+	return func(r *SubRow) {
+		r.Score = &total
+		r.ScoreParts = nil
+		if _, ok := got["hash"]; ok && new14 {
+			r.ScoreParts = append(r.ScoreParts, ScorePart{Name: "hash", Matched: true, State: "match"})
+		}
+		for _, name := range all {
+			p := ScorePart{Name: name, Points: got[name], Matched: got[name] > 0}
+			if new14 {
+				switch {
+				case name == "sync" && p.Points == half:
+					p.Matched, p.State = false, "unknown"
+				case p.Matched:
+					p.State = "match"
+				default:
+					p.State = "mismatch"
+				}
+			}
+			r.ScoreParts = append(r.ScoreParts, p)
+		}
+	}
+}
+
+// The same 18 subtitles scored by HolyArrs 1.3.32 and by 1.4.0 (their own
+// ScoreCandidate, on the testlib's Secret Invasion S01E02 WEBRip-1080p x265
+// RMTEAM and 300 Rise of an Empire WEBRip-2160p x265 MgB). With the default
+// thresholds the plugin checks the same subtitles on both, except hash
+// matches, which 1.4.0 marks as made for this very file.
+func TestThresholdByScoring(t *testing.T) {
+	set := defaults()
+	cases := []struct {
+		name  string
+		kind  string
+		new14 bool
+		total int
+		parts string
+		skip  bool
+	}{
+		{"M1 by id only, 1.3", "movie", false, 53, "name:34 year:16 as_wished:3", false},
+		{"M1 by id only, 1.4", "movie", true, 56, "name:34 year:16 as_wished:3 sync:3", false},
+		{"M2 same group, other source, 1.3", "movie", false, 73, "name:34 year:16 group:20 as_wished:3", false},
+		{"M2 same group, other source, 1.4", "movie", true, 82, "name:34 year:16 group:20 edition:6 as_wished:3 sync:3", false},
+		{"M3 other group and source, fps right, 1.3", "movie", false, 54, "name:34 year:16 as_wished:3 sync:1", false},
+		{"M3 other group and source, fps right, 1.4", "movie", true, 65, "name:34 year:16 edition:6 as_wished:3 sync:6", false},
+		{"M4 same release, no fps, 1.3", "movie", false, 92, "name:34 year:16 group:20 source:10 resolution:5 codec:4 as_wished:3", true},
+		{"M4 same release, no fps, 1.4", "movie", true, 97, "name:34 year:16 group:20 source:14 resolution:1 edition:6 as_wished:3 sync:3", true},
+		{"M5 same release, fps right, 1.3", "movie", false, 93, "name:34 year:16 group:20 source:10 resolution:5 codec:4 as_wished:3 sync:1", true},
+		{"M5 same release, fps right, 1.4", "movie", true, 100, "name:34 year:16 group:20 source:14 resolution:1 edition:6 as_wished:3 sync:6", true},
+		{"M6 same group and source, 1080p x264, 1.3", "movie", false, 83, "name:34 year:16 group:20 source:10 as_wished:3", false},
+		{"M6 same group and source, 1080p x264, 1.4", "movie", true, 96, "name:34 year:16 group:20 source:14 edition:6 as_wished:3 sync:3", false},
+		{"M7 extended cut, fps 25, 1.3", "movie", false, 53, "name:34 year:16 as_wished:3", false},
+		{"M7 extended cut, fps 25, 1.4", "movie", true, 53, "name:34 year:16 as_wished:3", false},
+		{"M8 trusted WEB-DL, 1.3", "movie", false, 55, "name:34 year:16 as_wished:3 trusted:2", false},
+		{"M8 trusted WEB-DL, 1.4", "movie", true, 62, "name:34 year:16 edition:6 as_wished:3 sync:3", false},
+		{"M9 other group, same source, 1.3", "movie", false, 73, "name:34 year:16 source:10 resolution:5 codec:4 as_wished:3 sync:1", false},
+		{"M9 other group, same source, 1.4", "movie", true, 80, "name:34 year:16 source:14 resolution:1 edition:6 as_wished:3 sync:6", false},
+		{"M10 hash match, 1.3", "movie", false, 53, "name:34 year:16 as_wished:3", false},
+		{"M10 hash match, 1.4", "movie", true, 100, "hash name:34 year:16 group:20 source:14 resolution:1 edition:6 as_wished:3 sync:6", true},
+		{"E1 by id only, 1.3", "episode", false, 90, "name:46 year:22 season:10 episode:10 as_wished:2", false},
+		{"E1 by id only, 1.4", "episode", true, 91, "name:46 year:22 season:10 episode:10 as_wished:2 sync:1", false},
+		{"E2 by id, fps right, 1.3", "episode", false, 91, "name:46 year:22 season:10 episode:10 as_wished:2 sync:1", false},
+		{"E2 by id, fps right, 1.4", "episode", true, 92, "name:46 year:22 season:10 episode:10 as_wished:2 sync:2", false},
+		{"E3 other group WEB, 1.3", "episode", false, 92, "name:46 year:22 season:10 episode:10 resolution:1 as_wished:2 sync:1", false},
+		{"E3 other group WEB, 1.4", "episode", true, 92, "name:46 year:22 season:10 episode:10 as_wished:2 sync:2", false},
+		{"E4 same group and source, no fps, 1.3", "episode", false, 98, "name:46 year:22 season:10 episode:10 group:4 source:2 resolution:1 codec:1 as_wished:2", true},
+		{"E4 same group and source, no fps, 1.4", "episode", true, 99, "name:46 year:22 season:10 episode:10 group:4 source:4 as_wished:2 sync:1", true},
+		{"E5 same group and source, fps right, 1.3", "episode", false, 99, "name:46 year:22 season:10 episode:10 group:4 source:2 resolution:1 codec:1 as_wished:2 sync:1", true},
+		{"E5 same group and source, fps right, 1.4", "episode", true, 100, "name:46 year:22 season:10 episode:10 group:4 source:4 as_wished:2 sync:2", true},
+		{"E6 720p, fps 25, 1.3", "episode", false, 92, "name:46 year:22 season:10 episode:10 source:2 as_wished:2", false},
+		{"E6 720p, fps 25, 1.4", "episode", true, 94, "name:46 year:22 season:10 episode:10 source:4 as_wished:2", false},
+		{"E7 trusted, 1.3", "episode", false, 93, "name:46 year:22 season:10 episode:10 resolution:1 as_wished:2 trusted:1 sync:1", false},
+		{"E7 trusted, 1.4", "episode", true, 92, "name:46 year:22 season:10 episode:10 as_wished:2 sync:2", false},
+		{"E8 hash match, 1.3", "episode", false, 90, "name:46 year:22 season:10 episode:10 as_wished:2", false},
+		{"E8 hash match, 1.4", "episode", true, 100, "hash name:46 year:22 season:10 episode:10 group:4 source:4 as_wished:2 sync:2", true},
+	}
+	for _, c := range cases {
+		r := row(scored(c.kind, c.new14, c.total, c.parts))
+		sum := 0
+		for _, p := range r.ScoreParts {
+			sum += p.Points
+		}
+		if sum != c.total {
+			t.Fatalf("%s: parts sum to %d, not %d", c.name, sum, c.total)
+		}
+		if got := scoreScale(r.ScoreParts) == scale14; got != c.new14 {
+			t.Errorf("%s: read as 1.4 scoring %t", c.name, got)
+		}
+		err := checkRow(r, c.kind, set, false, nil)
+		if skip := errors.Is(err, errRule); skip != c.skip {
+			t.Errorf("%s (score %d): skipped %t (%v), want %t", c.name, c.total, skip, err, c.skip)
+		}
+	}
+	// Why movies need their own threshold for 1.4 scores: the old 86 would
+	// skip M6, a release of another size that 1.3 had checked.
+	set.ThresholdMovies14 = defThresholdMovies
+	if err := checkRow(row(scored("movie", true, 96, "name:34 year:16 group:20 source:14 edition:6 as_wished:3 sync:3")), "movie", set, false, nil); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "HolyArrs 1.4 scoring") {
+		t.Errorf("M6 on 1.4 scoring with 86: %v", err)
+	}
+}
+
+func TestScoreScale(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		parts []ScorePart
+		want  int
+	}{
+		{"none", nil, scaleOld},
+		{"no states", []ScorePart{{Name: "name", Points: 34, Matched: true}}, scaleOld},
+		{"states", []ScorePart{{Name: "name", Points: 34, Matched: true, State: "match"}, {Name: "sync", Points: 3, State: "unknown"}}, scale14},
+		{"a codec part is old even with a state", []ScorePart{{Name: "codec", State: "match"}, {Name: "name", State: "match"}}, scaleOld},
+		{"trusted is old", []ScorePart{{Name: "trusted"}}, scaleOld},
+		{"hash alone", []ScorePart{{Name: "hash", Matched: true, State: "match"}}, scale14},
+	} {
+		if got := scoreScale(c.parts); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
+		}
 	}
 }

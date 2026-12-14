@@ -16,7 +16,7 @@ func TestSettingsDefaults(t *testing.T) {
 	if len(warn) != 0 {
 		t.Errorf("warnings %v", warn)
 	}
-	want := Settings{ThresholdEpisodes: 96, ThresholdMovies: 86, Jobs: 1, JobTimeoutMinutes: 180, Transcribe: true, Sync: true}
+	want := Settings{ThresholdEpisodes: 96, ThresholdMovies: 86, ThresholdMovies14: 97, Jobs: 1, JobTimeoutMinutes: 180, Transcribe: true, Sync: true}
 	if !reflect.DeepEqual(s, want) {
 		t.Errorf("got %+v, want %+v", s, want)
 	}
@@ -67,6 +67,8 @@ func TestSettingsEdges(t *testing.T) {
 	}{
 		{"THRESHOLD_EPISODES", "0", func(s Settings) int { return s.ThresholdEpisodes }, 0},
 		{"THRESHOLD_MOVIES", "101", func(s Settings) int { return s.ThresholdMovies }, 101},
+		{"THRESHOLD_MOVIES_V14", "0", func(s Settings) int { return s.ThresholdMovies14 }, 0},
+		{"THRESHOLD_MOVIES_V14", "101", func(s Settings) int { return s.ThresholdMovies14 }, 101},
 		{"JOBS", "1", func(s Settings) int { return s.Jobs }, 1},
 		{"JOBS", "4.0", func(s Settings) int { return s.Jobs }, 4},
 		{"JOB_TIMEOUT_MINUTES", "1", func(s Settings) int { return s.JobTimeoutMinutes }, 1},

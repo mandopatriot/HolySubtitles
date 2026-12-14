@@ -104,6 +104,7 @@ func TestManifest(t *testing.T) {
 		{"transcribe", "toggle", strconv.Quote(strconv.FormatBool(defTranscribe))},
 		{"sync", "toggle", strconv.Quote(strconv.FormatBool(defSync))},
 		{"threshold_episodes", "number", strconv.Itoa(defThresholdEpisodes)},
+		{"threshold_movies_v14", "number", strconv.Itoa(defThresholdMovies14)},
 		{"threshold_movies", "number", strconv.Itoa(defThresholdMovies)},
 		{"jobs", "number", strconv.Itoa(defJobs)},
 		{"job_timeout_minutes", "number", strconv.Itoa(defJobTimeoutMinutes)},
@@ -150,8 +151,8 @@ func TestManifest(t *testing.T) {
 		t.Errorf("how_it_works says 1 second; fitMinShiftPhrasesMs is %d", fitMinShiftPhrasesMs)
 	}
 	// The numbers CLAUDE.local.md fixes.
-	if defThresholdEpisodes != 96 || defThresholdMovies != 86 || defJobs != 1 || defJobTimeoutMinutes != 180 || !defTranscribe || !defSync {
-		t.Error("defaults must be 96, 86, 1 job, 180 minutes, and both jobs on")
+	if defThresholdEpisodes != 96 || defThresholdMovies != 86 || defThresholdMovies14 != 97 || defJobs != 1 || defJobTimeoutMinutes != 180 || !defTranscribe || !defSync {
+		t.Error("defaults must be 96, 86 (97 on HolyArrs 1.4 scores), 1 job, 180 minutes, and both jobs on")
 	}
 	// The site is explained: the Plugin site address and its pieces.
 	site := false

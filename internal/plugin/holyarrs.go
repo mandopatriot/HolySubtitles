@@ -38,23 +38,36 @@ func newHolyArrs(target, token string) (*HolyArrs, error) {
 // (subtitles.Subtitle). Its id comes from an embedded struct without a JSON
 // tag, so it arrives as "ID"; JSON field names match without case.
 type SubRow struct {
-	ID              int64          `json:"id"`
-	FileID          int64          `json:"file_id"`
-	Language        string         `json:"language"`
-	Forced          bool           `json:"forced"`
-	HearingImpaired bool           `json:"hearing_impaired"`
-	Place           string         `json:"place"`
-	RelativePath    *string        `json:"relative_path"`
-	Score           *int           `json:"score"`
-	Origin          string         `json:"origin"`
-	State           string         `json:"state"`
-	Sync            map[string]any `json:"sync"`
+	ID              int64   `json:"id"`
+	FileID          int64   `json:"file_id"`
+	Language        string  `json:"language"`
+	Forced          bool    `json:"forced"`
+	HearingImpaired bool    `json:"hearing_impaired"`
+	Place           string  `json:"place"`
+	RelativePath    *string `json:"relative_path"`
+	Score           *int    `json:"score"`
+	// ScoreParts are the parts behind Score; they tell which HolyArrs
+	// scoring made it (see scoreScale).
+	ScoreParts []ScorePart    `json:"score_parts"`
+	Origin     string         `json:"origin"`
+	State      string         `json:"state"`
+	Sync       map[string]any `json:"sync"`
 	// Made says a machine wrote the file, such as "transcribed" for one
 	// written from the audio by a plugin subtitle site; nil for a person's.
 	Made *string `json:"made"`
 	// SiteKey names the subtitle on its site. A Sync fix and HolyArrs's undo
 	// of it both copy it, so it tells a put-back row from a new download.
 	SiteKey *string `json:"site_key"`
+}
+
+// ScorePart is one line of a subtitle's score (subtitles.Part).
+type ScorePart struct {
+	Name    string `json:"name"`
+	Points  int    `json:"points"`
+	Matched bool   `json:"matched"`
+	// State is "match", "mismatch" or "unknown". HolyArrs 1.4.0 added it;
+	// parts saved before have none.
+	State string `json:"state"`
 }
 
 // FileView is one video file of a title with its subtitles (subtitles.FileView).
