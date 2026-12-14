@@ -11,8 +11,8 @@ titles**, anything that isn't a title id is left out with a log line.
 | Write subtitles from the audio | `transcribe` | Toggle | On | |
 | Line up saved subtitles | `sync` | Toggle | On | |
 | Shows: skip subtitles scoring at or above | `threshold_episodes` | Number | 96 | 0 to 101 |
-| Movies: skip subtitles scoring at or above | `threshold_movies_v14` | Number | 97 | 0 to 101 |
-| Movies scored before 1.4: skip at or above | `threshold_movies` | Number | 86 | 0 to 101 |
+| Movies (HolyArrs 1.4+ scores) | `threshold_movies_v14` | Number | 97 | 0 to 101 |
+| Movies (scores from before 1.4) | `threshold_movies` | Number | 86 | 0 to 101 |
 | Sync jobs at once | `jobs` | Number | 1 | 1 to 4 |
 | Time limit per job (minutes) | `job_timeout_minutes` | Number | 180 | 1 to 1440 |
 | Check these titles | `check_titles` | Text | (empty) | Title ids |
@@ -56,9 +56,9 @@ over its size. Episodes moved by 2 points at most, so one threshold serves
 both. Movies moved more: a subtitle from the same group and source at
 another size went from 83 to 96, so 86 would now skip it. The plugin tells
 the two apart from the score's parts (1.4.0 gives each a state and has no
-codec part) and uses **Movies: skip subtitles scoring at or above** (97)
-for 1.4.0's scores and **Movies scored before 1.4: skip at or above** (86)
-for older ones, which HolyArrs keeps as they were.
+codec part) and uses **Movies (HolyArrs 1.4+ scores)** (97) for 1.4.0's
+scores and **Movies (scores from before 1.4)** (86) for older ones, which
+HolyArrs keeps as they were.
 
 With the defaults, both scorings leave the same movies alone: the same
 release with or without a known frame rate (92 or 93 before, 97 or 100
