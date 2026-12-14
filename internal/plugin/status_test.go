@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -109,23 +111,27 @@ func TestSyncEntryFor(t *testing.T) {
 	}
 }
 
-// readStatusPage reads the status written into status.html back into a
-// statusData.
+// readStatusPage reads the status written into status.html or
+// status-inline.html back into a statusData.
 func readStatusPage(t *testing.T, f pageFile) statusData {
 	t.Helper()
 	if f.Status != http.StatusOK || f.Type != "text/html" {
-		t.Fatalf("status.html answered %d %s", f.Status, f.Type)
+		t.Fatalf("the page answered %d %s", f.Status, f.Type)
 	}
-	s := string(f.Body)
-	const open = "<script>window.whisperStatus = "
+	return readStatus(t, string(f.Body), "<script>window.whisperStatus = ", ";</script>")
+}
+
+// readStatus reads the status between open and end in s.
+func readStatus(t *testing.T, s, open, end string) statusData {
+	t.Helper()
 	i := strings.Index(s, open)
 	if i < 0 || strings.Contains(s, statusMark) || strings.Count(s, open) != 1 {
-		t.Fatalf("status.html has no status in it, or the mark is left: %q", clip(s, 200))
+		t.Fatalf("no status in it, or the mark is left: %q", clip(s, 200))
 	}
 	rest := s[i+len(open):]
-	j := strings.Index(rest, ";</script>")
+	j := strings.Index(rest, end)
 	if j < 0 {
-		t.Fatal("the status script doesn't end")
+		t.Fatal("the status doesn't end")
 	}
 	var d statusData
 	if err := json.Unmarshal([]byte(rest[:j]), &d); err != nil {
@@ -136,30 +142,86 @@ func readStatusPage(t *testing.T, f pageFile) statusData {
 
 func TestPageFiles(t *testing.T) {
 	p := newPageServer(nil, func() any {
-		return statusData{Now: 5, Syncs: []syncEntry{{File: "</script><b>x</b>", Note: "a & b"}}}
+		return statusData{Now: 5, Syncs: []syncEntry{{File: "</script><b>x</b>\u2028", Note: "a & b"}}}
 	}, t.Logf)
-	f := p.file(statusHTML)
-	if strings.Count(string(f.Body), "</script>") != strings.Count(string(statusPage), "</script>")+1 || bytes.Contains(f.Body, []byte("<b>")) {
-		t.Errorf("status.html holds raw markup from the data")
+	for _, name := range []string{statusHTML, statusInline} {
+		f := p.file(name)
+		page := statusPage
+		if name == statusInline {
+			page = statusInlinePage
+		}
+		if strings.Count(string(f.Body), "</script>") != strings.Count(string(page), "</script>")+1 || bytes.Contains(f.Body, []byte("<b>")) {
+			t.Errorf("%s holds raw markup from the data", name)
+		}
+		if d := readStatusPage(t, f); d.Now != 5 || d.Syncs[0].File != "</script><b>x</b>\u2028" || d.Syncs[0].Note != "a & b" {
+			t.Errorf("%s read back %+v", name, d)
+		}
+		for _, mark := range []string{statusHeadMark, statusTailMark} {
+			if bytes.Contains(f.Body, []byte(mark)) {
+				t.Errorf("%s keeps %s", name, mark)
+			}
+		}
+		// Both pick the theme before the first paint.
+		if !bytes.Contains(f.Body, []byte(statusHead)) || bytes.Index(f.Body, []byte(statusHead)) > bytes.Index(f.Body, []byte("<body>")) {
+			t.Errorf("%s has no head.js in its head", name)
+		}
 	}
-	if d := readStatusPage(t, f); d.Now != 5 || d.Syncs[0].File != "</script><b>x</b>" || d.Syncs[0].Note != "a & b" {
-		t.Errorf("read back %+v", d)
+	f := p.file(statusDataJS)
+	if f.Status != http.StatusOK || f.Type != "text/javascript" || bytes.ContainsAny(f.Body, "<>&\u2028") {
+		t.Errorf("status-data.js: %d %s %q", f.Status, f.Type, f.Body)
 	}
-	if !bytes.Contains(statusPage, []byte(statusMark)) {
+	if d := readStatus(t, string(f.Body), "whisperStatusArrived(", ");\n"); d.Now != 5 || d.Syncs[0].File != "</script><b>x</b>\u2028" {
+		t.Errorf("status-data.js read back %+v", d)
+	}
+	if f := p.file(statusCSS); f.Status != http.StatusOK || f.Type != "text/css" || !bytes.Equal(f.Body, statusStyle) {
+		t.Errorf("status.css: %d %s", f.Status, f.Type)
+	}
+	if f := p.file(statusJS); f.Status != http.StatusOK || f.Type != "text/javascript" || !bytes.Equal(f.Body, statusScript) {
+		t.Errorf("status.js: %d %s", f.Status, f.Type)
+	}
+	if !bytes.Contains(statusShell, []byte(statusMark)) {
 		t.Error("status.html has no place for the status")
 	}
-	for _, bad := range []string{"", "status.js", "status.html/", "../status.html", "/status.html", "x/status.html", "secret.json", "status.json"} {
+	for _, bad := range []string{"", "status.html/", "../status.html", "/status.html", "x/status.html", "secret.json", "status.json", "head.js", "page/status.js", "STATUS.JS"} {
 		if f := p.file(bad); f.Status != http.StatusNotFound || len(f.Body) != 0 {
 			t.Errorf("%q answered %d", bad, f.Status)
 		}
 	}
-	// The page renders data with textContent only, and loads no other file:
-	// HolyArrs's Cross-Origin-Resource-Policy blocks them in its frame.
-	page := string(statusPage)
-	for _, risky := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "fetch(", "XMLHttpRequest", "src=", ".src", "href=", "url("} {
-		if strings.Contains(page, risky) {
-			t.Errorf("status.html uses %s", risky)
+}
+
+// The page renders data with textContent only. status.html loads only its
+// own two files; status-inline.html, for HolyArrs before 1.4.0, whose
+// Cross-Origin-Resource-Policy blocks them, loads none.
+func TestPageLoads(t *testing.T) {
+	code := statusHead + string(statusScript)
+	for _, risky := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "fetch(", "XMLHttpRequest", "href=", "url(", ".src", "src="} {
+		if strings.Contains(code, risky) {
+			t.Errorf("the page's script uses %s", risky)
 		}
+	}
+	if strings.Contains(string(statusStyle), "url(") || strings.Contains(string(statusStyle), "@import") {
+		t.Error("status.css loads a file")
+	}
+	loads := regexp.MustCompile(`(?:src|href)="([^"]*)"|setAttribute\('src', '([^']*)'\)`)
+	got := func(page string) (out []string) {
+		for _, m := range loads.FindAllStringSubmatch(page, -1) {
+			out = append(out, m[1]+m[2])
+		}
+		return out
+	}
+	if l := got(string(statusPage) + string(statusScript)); !slices.Equal(l, []string{statusCSS, statusJS, statusDataJS}) {
+		t.Errorf("status.html loads %q", l)
+	}
+	if l := got(string(statusInlinePage)); !slices.Equal(l, []string{statusDataJS}) {
+		// status.js names status-data.js but loads it only outside the inline page.
+		t.Errorf("status-inline.html loads %q", l)
+	}
+	if !strings.Contains(string(statusInlinePage), "window.whisperInline = true") || !strings.Contains(string(statusInlinePage), string(statusScript)) || !strings.Contains(string(statusInlinePage), string(statusStyle)) {
+		t.Error("status-inline.html doesn't hold its style and script")
+	}
+	// The title links open only Library pages, by number.
+	if !strings.Contains(string(statusScript), "open: '/library/' + id") {
+		t.Error("status.js opens no Library page")
 	}
 }
 
@@ -251,7 +313,7 @@ func TestPageServerHook(t *testing.T) {
 	if got := f.ask("j1", statusHTML); readStatusPage(t, got).Now != 42 {
 		t.Errorf("status.html: %+v", got)
 	}
-	if got := f.ask("j2", "status.js"); got.Status != 404 {
+	if got := f.ask("j2", "status.js"); got.Status != 200 || !bytes.Equal(got.Body, statusScript) {
 		t.Errorf("status.js answered %d", got.Status)
 	}
 	if got := f.ask("j3", "../../state.json"); got.Status != 404 {
