@@ -52,8 +52,9 @@ HolyArrs 1.4.0 changed how it scores. It now counts a subtitle the site
 found by the video file's hash as matching every release detail, gives half
 the frame-rate points when the site doesn't say the frame rate, drops the
 codecs and the uploader's trust, and weighs a movie's source and edition
-over its size. Episodes moved by 2 points at most, so one threshold serves
-both. Movies moved more: a subtitle from the same group and source at
+over its size. Apart from hash matches, which rose to 100 and are now
+skipped as made for that very file, episodes moved by 2 points at most, so
+one threshold serves both. Movies moved more: a subtitle from the same group and source at
 another size went from 83 to 96, so 86 would now skip it. The plugin tells
 the two apart from the score's parts (1.4.0 gives each a state and has no
 codec part) and uses **Movies (HolyArrs 1.4+ scores)** (97) for 1.4.0's

@@ -98,7 +98,8 @@ var oldOnlyParts = map[string]bool{"codec": true, "audio": true, "trusted": true
 // 1.4.0 (#2125) gives each part a state, drops the codec, audio and trusted
 // parts, and weighs a movie's source and edition over its size, so a movie
 // from the same group and source now scores 96 where it scored 83 before.
-// Episodes moved by 2 points at most, so they keep one threshold. Parts
+// Apart from hash matches (now 100), episodes moved by 2 points at most, so
+// they keep one threshold. Parts
 // that say neither, or none at all, count as the old scoring, whose
 // threshold is the owner's own.
 func scoreScale(parts []ScorePart) int {
