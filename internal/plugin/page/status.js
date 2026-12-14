@@ -35,7 +35,7 @@
     secs = Math.max(0, Math.round(secs));
     if (secs < 60) return secs + ' s';
     if (secs < 3600) return Math.floor(secs / 60) + ' min ' + (secs % 60 ? (secs % 60) + ' s' : '');
-    return Math.floor(secs / 3600) + ' h ' + Math.round((secs % 3600) / 60) + ' min';
+    return Math.floor(secs / 3600) + ' h ' + Math.floor((secs % 3600) / 60) + ' min';
   }
   function when(unix) { try { return new Date(unix * 1000).toLocaleString(); } catch (e) { return ''; } }
   function shift(ms) {
@@ -72,6 +72,7 @@
     if (!inline && titleID > 0) {
       name = el('button', 'name go', file);
       name.type = 'button';
+      name.setAttribute('data-key', titleID + '/' + file);
       name.addEventListener('click', function () { openTitle(titleID); });
     } else {
       name = el('div', 'name', file);
@@ -125,6 +126,9 @@
   }
 
   function renderSyncs(d) {
+    // Rows are built again on each update; a title button that had the
+    // keyboard focus gets it back.
+    var had = document.activeElement, key = had && had.getAttribute && had.getAttribute('data-key');
     var ul = $('syncs'); clear(ul);
     var xs = d.syncs || [];
     if (!xs.length) { ul.appendChild(el('li', 'empty', 'No subtitle has been checked yet.')); return; }
@@ -144,6 +148,10 @@
       if (x.note) li.appendChild(el('div', 'note', x.note));
       ul.appendChild(li);
     });
+    if (key) {
+      var again = Array.prototype.filter.call(ul.querySelectorAll('.go'), function (b) { return b.getAttribute('data-key') === key; })[0];
+      if (again) again.focus();
+    }
   }
 
   function renderMakes(d) {
@@ -190,12 +198,13 @@
   // status-data.js calls this with the newest status.
   window.whisperStatusArrived = function (d) { render(d); };
 
-  // fetchData loads status-data.js once. A failed load means the page's
-  // address has ended (or the plugin is gone): the page stops.
+  // fetchData loads status-data.js once. A failed load (the plugin
+  // restarting, say) is tried again on the next tick; the page stops when
+  // its address ends.
   function fetchData() {
     var s = document.createElement('script');
     s.addEventListener('load', function () { s.remove(); schedule(); });
-    s.addEventListener('error', function () { s.remove(); ended(); });
+    s.addEventListener('error', function () { s.remove(); schedule(); });
     s.setAttribute('src', 'status-data.js');
     document.body.appendChild(s);
   }

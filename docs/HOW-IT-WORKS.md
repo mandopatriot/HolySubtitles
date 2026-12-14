@@ -294,7 +294,8 @@ HolyArrs, light or dark, its colours and font, and changes with it. It
 loads its style and script as files of its own and updates in place. Older
 versions block a plugin page's own files, so there the page carries
 everything in itself, reloads to update, and follows your device's light
-or dark setting.
+or dark setting. It does the same on 1.4.0 and newer if its script file
+fails to load.
 
 Version 1.4.0 added the page, so updating to it asks once for **Can add
 pages and tools** (`pages.add`). HolyArrs keeps the plugin stopped until

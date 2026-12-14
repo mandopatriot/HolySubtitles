@@ -1,7 +1,9 @@
 /* HolyArrs's own colours (lib/core/tokens.css). HolyArrs 1.4.0 and newer
    set the --ha-* variables to the theme picked there; the values after them
    are the default theme's, for older versions. The look follows data-theme,
-   which head.js sets from what HolyArrs says, else the device's setting. */
+   which head.js sets from what HolyArrs says. With no theme from HolyArrs
+   there is no data-theme, and the prefers-color-scheme rule below follows
+   the device. */
 :root {
   --surface-1: var(--ha-surface, #ffffff); --surface-2: var(--ha-surface-2, #f2f2f4); --surface-3: var(--ha-surface-3, #e9e9ec);
   --text: var(--ha-text, #1d1d1f); --text-muted: var(--ha-text-muted, #6e6e73); --line: var(--ha-line, rgb(0 0 0 / 8%));
