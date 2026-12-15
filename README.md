@@ -54,7 +54,8 @@ restarts (see [How it works](docs/HOW-IT-WORKS.md#subtitles-written-from-the-aud
 Subtitles it writes often start early: its lines run back to back, so a
 line after a pause starts in the silence before it. On one episode, 30% of
 the lines it wrote started more than half a second early. Its timing for
-sync is close enough to fix offsets from 0.5 s.
+sync is close enough to fix offsets from 0.5 s, when every piece of a check
+came from subgen.
 Word timings sync more precisely and write better-timed subtitles. The
 plugin corrects each engine's known lean in its word times; see
 [How it works](docs/HOW-IT-WORKS.md#timing-words-or-phrases). MKV, MK3D and
