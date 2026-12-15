@@ -48,8 +48,9 @@ using your own Whisper server. It needs HolyArrs 1.3.23 or later.
 | whisper-asr-webservice | `openai_whisper` | Words (not tested) | 0.3 s |
 | [subgen](https://github.com/McCloudS/subgen) | `faster-whisper`, `whispercpp` | Phrases | 1 s (to be measured) |
 
-subgen sends no word times and no language confidence, so untagged audio
-tracks aren't offered with it. Word timings sync more precisely and write
+subgen sends no word times and no language confidence: after its first
+language answer, untagged audio tracks aren't offered until the plugin
+restarts (see [How it works](docs/HOW-IT-WORKS.md#subtitles-written-from-the-audio)). Word timings sync more precisely and write
 better-timed subtitles. The
 plugin corrects each engine's known lean in its word times; see
 [How it works](docs/HOW-IT-WORKS.md#timing-words-or-phrases). MKV, MK3D and

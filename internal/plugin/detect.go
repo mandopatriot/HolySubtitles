@@ -128,11 +128,17 @@ func (d *langDetector) result(k detectKey) (detection, bool) {
 // (Whisper.DetectOff, for subgen).
 type detectOff interface{ DetectOff() bool }
 
+// off says the server gives no usable language checks.
+func (d *langDetector) off() bool {
+	o, ok := d.asr.(detectOff)
+	return ok && o.DetectOff()
+}
+
 // ask queues a check of k unless one is waiting or running, or the server
 // gives no confidence. It never blocks: with detectMaxQueued waiting, the
 // next search asks again.
 func (d *langDetector) ask(k detectKey, full string, t media.Track) {
-	if o, ok := d.asr.(detectOff); ok && o.DetectOff() {
+	if d.off() {
 		return // Whisper.DetectLanguage logged why, once
 	}
 	d.mu.Lock()
@@ -349,6 +355,8 @@ func (d *langDetector) saveLocked() {
 func (d *langDetector) untaggedLanguage(k detectKey, tracks []media.Track) (lang string, known bool, why string) {
 	r, ok := d.result(k)
 	switch {
+	case !ok && d.off():
+		return "", true, "the Whisper server names languages with no confidence (subgen), so untagged tracks can't be checked until the plugin restarts"
 	case !ok:
 		return "", false, "its language hasn't been checked yet"
 	case r.Lang == "":

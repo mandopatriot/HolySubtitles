@@ -185,3 +185,11 @@ func TestParseDetectionSubgen(t *testing.T) {
 		}
 	}
 }
+
+// An answer holding only subgen's APPEND line heard nothing.
+func TestParseSubgenCreditOnly(t *testing.T) {
+	tr, err := parseTranscript([]byte(`{"text": "Transcribed by whisperAI with faster-whisper (large-v3) on 14 Dec 2026 - 18:02:41", "language": "en", "segments": [{"id": 0, "start": 5.0, "end": 7.5, "text": "Transcribed by whisperAI with faster-whisper (large-v3) on 14 Dec 2026 - 18:02:41"}]}`))
+	if err != nil || len(tr.Segments) != 0 || tr.Probability != 0 {
+		t.Errorf("credit only: %v, %+v", err, tr)
+	}
+}

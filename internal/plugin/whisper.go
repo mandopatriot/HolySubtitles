@@ -542,6 +542,15 @@ func parseTranscript(body []byte) (Transcript, error) {
 		return Transcript{}, fmt.Errorf("%w: the answer lacks segments or language; check that the server is Whisper Pro ASR, whisper-asr-webservice or subgen and output=json is honoured", ErrASR)
 	}
 	tr := Transcript{Language: languageCode(*raw.Language), Segments: *raw.Segments}
+	// subgen's APPEND line is never speech: it goes before anything is read
+	// from the segments, so an answer holding only it heard nothing.
+	speech := tr.Segments[:0]
+	for _, s := range tr.Segments {
+		if !strings.HasPrefix(strings.TrimSpace(s.Text), subgenCredit) {
+			speech = append(speech, s)
+		}
+	}
+	tr.Segments = speech
 	// Without a length, no segment counts as running past the audio.
 	durKnown := true
 	switch {
@@ -611,9 +620,6 @@ func parseTranscript(body []byte) (Transcript, error) {
 		if durKnown && s.End > tr.Duration+overrunSlackSec {
 			tr.Overruns++
 			continue
-		}
-		if strings.HasPrefix(strings.TrimSpace(s.Text), subgenCredit) {
-			continue // subgen's APPEND line, never speech
 		}
 		if len(s.Text) > maxSegmentText {
 			s.Text = s.Text[:maxSegmentText]

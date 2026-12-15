@@ -407,3 +407,18 @@ func TestDetectNoConfidence(t *testing.T) {
 		t.Errorf("%d checks queued for a server with no confidence", d.waiting())
 	}
 }
+
+// With the server's checks off, an unchecked untagged track is known not to
+// be offered, and says why; a check made before still counts.
+func TestUntaggedLanguageDetectOff(t *testing.T) {
+	d, _ := newTestDetector(t, &offDetect{})
+	k := detectKey{Path: "Film.mkv", Track: 2}
+	lang, known, why := d.untaggedLanguage(k, nil)
+	if lang != "" || !known || !strings.Contains(why, "no confidence") {
+		t.Errorf("%q %v %q", lang, known, why)
+	}
+	d.known[k.String()] = detection{Lang: "fr", Confidence: 0.95, At: d.now().Unix()}
+	if lang, known, _ := d.untaggedLanguage(k, nil); lang != "fr" || !known {
+		t.Errorf("checked before: %q %v", lang, known)
+	}
+}
