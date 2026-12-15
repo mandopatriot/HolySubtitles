@@ -211,11 +211,14 @@ given up. A subtitle that was checked and left alone is not tried again.
   per check.
 - **Phrase timings are rougher.** Without word timings the plugin times
   whole phrases, which in testing were off by up to half a second per file.
-  subgen sends phrases only (it builds them from Faster-Whisper's words but
-  leaves the words out of its answer), so it is read this way too; how
-  close its phrases are has not been measured yet.
   It then moves a subtitle only when it is off by 1 second or more, so a
   subtitle that is already right is never moved by the server's own error.
+  subgen sends phrases only (it times them by words but leaves the words
+  out of its answer), so it is read this way too. On 7 subtitles (3 films,
+  4 episodes; subgen's whisper.cpp image, large-v3-turbo-q5_0) its phrases
+  read within 0.22 seconds of Faster-Whisper's word timings, 0.07 seconds
+  at the median, with no lean either way; shifts of 1.2 and 2.5 seconds
+  were all fixed to within 0.02 seconds.
   Subtitles written from phrase timings can be up to half a second off too.
 
 The plugin asks for word timings on every call and uses them whenever the
