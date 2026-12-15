@@ -16,7 +16,8 @@ import (
 // video, such as an extended one or a recording with the ads cut, is right by
 // one shift in one part and by another after a scene the two cuts don't
 // share. The windows already tell each part's shift; a break is where it
-// changes.
+// changes. Breaks are fixed only with word timings (fitWithBreaks): with
+// phrases the parts are still found, so the subtitle is left alone.
 //
 // A part counts only when breakMinWindows windows in a row agree on its
 // shift, so one noisy window never makes a break, and two parts are one
@@ -219,6 +220,13 @@ func fitWithBreaks(r FitResult, segs []fitSegment, anchors, before []anchor, can
 	tooFew := func(f string, a ...any) FitResult {
 		r.TooFew = true
 		return fail(f, a...)
+	}
+	// Phrase timings place breaks too roughly: in testing they fixed 2 of
+	// 11 subtitles with two breaks and left one with 58% of its lines over
+	// a second out. A subtitle heard at different shifts is left alone, and
+	// never given one shift for all its parts.
+	if !words {
+		return fail("parts of the video are heard at different shifts, as in a subtitle made for another cut; breaks are fixed only with word timings")
 	}
 	switch {
 	case r.Usable < fitMinUsable:
