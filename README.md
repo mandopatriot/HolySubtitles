@@ -27,6 +27,11 @@ using your own Whisper server. It needs HolyArrs 1.3.23 or later.
 ## Quick setup
 
 1. Approve the Library folders that hold your movies and shows (read only).
+   On Unraid user shares or mergerfs, mount each of those folders itself in
+   HolyArrs's container (such as `/mnt/user/media/movies` to `/movies`) and
+   choose that path, so the mover doesn't stop the plugin (HolyArrs 1.4.1
+   and newer, while no plugin may write to another folder; see HolyArrs's
+   [Folders and updates](https://github.com/HolyArrs/HolyArrs/blob/main/docs/run/plugins.md#folders-and-updates)).
 2. Set **Whisper server address**, such as `http://whisper.example.lan:9000`,
    and add the same name and port under **Also allow your own server**.
 3. For subtitles from the audio, add a subtitle site of kind **Plugin** with
