@@ -222,7 +222,7 @@ func fitWithBreaks(r FitResult, segs []fitSegment, anchors, before []anchor, can
 		return fail(f, a...)
 	}
 	// Phrase timings place breaks too roughly: in testing they fixed 2 of
-	// 11 subtitles with two breaks and left one with 58% of its lines over
+	// 11 subtitles with two breaks and left one with 42% of its lines over
 	// a second out. A subtitle heard at different shifts is left alone, and
 	// never given one shift for all its parts.
 	if !words {
