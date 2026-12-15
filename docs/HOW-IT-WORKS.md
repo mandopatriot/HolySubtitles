@@ -233,7 +233,8 @@ given up. A subtitle that was checked and left alone is not tried again.
   line that follows a pause starts in the silence before it. On one episode
   (Secret Invasion S01E02) 30% of written lines started more than half a
   second early, and the median line was 0.31 seconds off.
-  Subtitles written from phrase timings can be up to half a second off too.
+  Subtitles written from other servers' phrase timings can be up to half a
+  second off too.
 
 The plugin asks for word timings on every call and uses them whenever the
 server sends them.

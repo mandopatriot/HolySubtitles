@@ -13,7 +13,7 @@
 
 ## Server notes
 
-- subgen: phrase timings only, so sync fixes offsets from 0.5 s when every piece of a check came from subgen (word timings: 0.3 s; other servers' phrases: 1 s). Subtitles it writes often start early: on one episode, 30% of its lines started more than 0.5 s early, because its lines run back to back with no gap. It sends no language confidence, so untagged audio tracks aren't offered with it until the plugin restarts.
+- subgen: phrase timings only, so sync fixes offsets from 0.5 s when every piece of a check came from subgen (word timings: 0.3 s; phrases from servers that answer in another shape: 1 s). Subtitles it writes often start early: on one episode, 30% of its lines started more than 0.5 s early, because its lines run back to back with no gap. It sends no language confidence, so untagged audio tracks aren't offered with it until the plugin restarts.
 
 ## Optional
 
