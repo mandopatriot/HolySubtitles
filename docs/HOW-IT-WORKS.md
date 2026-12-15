@@ -224,7 +224,9 @@ given up. A subtitle that was checked and left alone is not tried again.
   differ by 1 second, since a window or two can read 0.8 seconds apart
   (Cars). The plugin knows
   subgen by its answer: a language code with no confidence, no length, and
-  phrases with nothing but their times and text. Subtitles it writes start earlier
+  phrases with nothing but their times and text. Another phrase-only server
+  that answers in that same shape gets the 0.5 second minimum too.
+  Subtitles it writes start earlier
   than that: its whisper.cpp segments run back to back with no gap, so a
   line that follows a pause starts in the silence before it. On one episode
   (Secret Invasion S01E02) 30% of written lines started more than half a
