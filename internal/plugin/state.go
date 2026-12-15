@@ -39,11 +39,11 @@ func (j Job) String() string {
 	var s string
 	switch {
 	case j.wholeTitle():
-		s = fmt.Sprintf("title %d (check_titles)", j.TitleID)
+		s = fmt.Sprintf("title %d (checked by hand)", j.TitleID)
 	case j.Again:
 		s = fmt.Sprintf("title %d, file %d, %s (re-check)", j.TitleID, j.FileID, j.Path)
 	case j.Manual:
-		s = fmt.Sprintf("title %d, file %d, %s (check_titles)", j.TitleID, j.FileID, j.Path)
+		s = fmt.Sprintf("title %d, file %d, %s (checked by hand)", j.TitleID, j.FileID, j.Path)
 	default:
 		s = fmt.Sprintf("event %d, title %d, file %d, %s", j.EventID, j.TitleID, j.FileID, j.Path)
 	}

@@ -420,7 +420,7 @@ func TestRunCheckTitlesRetriesOne(t *testing.T) {
 	if strings.Join(seen, "|") != strings.Join(want, "|") {
 		t.Errorf("checked %v, want %v", seen, want)
 	}
-	if !strings.Contains(log.String(), "title 42, file 311, Arrival (2016)/Arrival (2016).en.srt (check_titles), retry 1 of 2: tried again in 50ms") {
+	if !strings.Contains(log.String(), "title 42, file 311, Arrival (2016)/Arrival (2016).en.srt (checked by hand), retry 1 of 2: tried again in 50ms") {
 		t.Errorf("log:\n%s", log)
 	}
 }
