@@ -64,10 +64,13 @@ func readSettings(getenv func(string) string) (Settings, []string) {
 		}
 		return int(f)
 	}
+	nWarn := len(warn)
+	movies14 := num("threshold_movies_v14", defThresholdMovies14, minThreshold, maxThreshold)
+	movies14Bad := len(warn) > nWarn // fell back to 97: not a 97 left alone
 	s := Settings{
 		ThresholdEpisodes: num("threshold_episodes", defThresholdEpisodes, minThreshold, maxThreshold),
 		ThresholdMovies:   num("threshold_movies", defThresholdMovies, minThreshold, maxThreshold),
-		ThresholdMovies14: num("threshold_movies_v14", defThresholdMovies14, minThreshold, maxThreshold),
+		ThresholdMovies14: movies14,
 		Jobs:              num("jobs", defJobs, minJobs, maxJobs),
 		JobTimeoutMinutes: num("job_timeout_minutes", defJobTimeoutMinutes, minTimeoutMin, maxTimeoutMin),
 	}
@@ -75,8 +78,10 @@ func readSettings(getenv func(string) string) (Settings, []string) {
 	// subtitle") before 1.5.0 split it keeps checking every movie subtitle
 	// on HolyArrs 1.4's scores too. HolyArrs fills in defaults, so a new
 	// setting left alone reads as its default: 97 here follows an old 101.
-	// Any other value of the new setting is the owner's own and is kept.
-	if s.ThresholdMovies == maxThreshold && s.ThresholdMovies14 == defThresholdMovies14 {
+	// Any other value of the new setting is the owner's own and is kept, and
+	// an unreadable one, which already fell back to 97 with a warning, is
+	// not carried over.
+	if s.ThresholdMovies == maxThreshold && s.ThresholdMovies14 == defThresholdMovies14 && !movies14Bad {
 		s.ThresholdMovies14 = maxThreshold
 		warn = append(warn, fmt.Sprintf("setting threshold_movies is %d (check every subtitle) and threshold_movies_v14 is at its default %d, so %d is used for HolyArrs 1.4 scores too; set threshold_movies_v14 to another value to change that",
 			maxThreshold, defThresholdMovies14, maxThreshold))
