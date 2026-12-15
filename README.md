@@ -46,11 +46,15 @@ using your own Whisper server. It needs HolyArrs 1.3.23 or later.
 | [whisper-asr-webservice](https://github.com/ahmetoner/whisper-asr-webservice) | `faster_whisper` | Words | 0.3 s |
 | whisper-asr-webservice | `whisperx` | Words | 0.3 s |
 | whisper-asr-webservice | `openai_whisper` | Words (not tested) | 0.3 s |
-| [subgen](https://github.com/McCloudS/subgen) | `whispercpp`; `faster-whisper` (not tested) | Phrases (within 0.22 s of words on 7 subtitles) | 1 s |
+| [subgen](https://github.com/McCloudS/subgen) | `whispercpp`; `faster-whisper` (not tested) | Phrases (within 0.22 s of words on 7 subtitles) | 0.5 s |
 
 subgen sends no word times and no language confidence: after its first
 language answer, untagged audio tracks aren't offered until the plugin
 restarts (see [How it works](docs/HOW-IT-WORKS.md#subtitles-written-from-the-audio)).
+Subtitles it writes often start early: its lines run back to back, so a
+line after a pause starts in the silence before it. On one episode, 30% of
+the lines it wrote started more than half a second early. Its timing for
+sync is close enough to fix offsets from 0.5 s.
 Word timings sync more precisely and write better-timed subtitles. The
 plugin corrects each engine's known lean in its word times; see
 [How it works](docs/HOW-IT-WORKS.md#timing-words-or-phrases). MKV, MK3D and

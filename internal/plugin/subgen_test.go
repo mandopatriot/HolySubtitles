@@ -40,7 +40,7 @@ func TestParseSubgenAnswer(t *testing.T) {
 	}
 	// Phrases only, the length unknown, sure of the language it heard; the
 	// APPEND credit line is not speech and goes.
-	if tr.Language != "en" || tr.Probability != 1 || tr.Duration != 0 || tr.Words || tr.WordTiming != nil || len(tr.Segments) != 3 {
+	if tr.Language != "en" || tr.Probability != 1 || tr.Duration != 0 || tr.Words || tr.WordTiming != nil || len(tr.Segments) != 3 || !tr.Subgen {
 		t.Fatalf("%+v", tr)
 	}
 	for _, s := range tr.Segments {
@@ -191,5 +191,42 @@ func TestParseSubgenCreditOnly(t *testing.T) {
 	tr, err := parseTranscript([]byte(`{"text": "Transcribed by whisperAI with faster-whisper (large-v3) on 14 Dec 2026 - 18:02:41", "language": "en", "segments": [{"id": 0, "start": 5.0, "end": 7.5, "text": "Transcribed by whisperAI with faster-whisper (large-v3) on 14 Dec 2026 - 18:02:41"}]}`))
 	if err != nil || len(tr.Segments) != 0 || tr.Probability != 0 {
 		t.Errorf("credit only: %v, %+v", err, tr)
+	}
+}
+
+// Only subgen's shape is marked Subgen: the other servers' answers, and
+// answers that differ from subgen's in one way, keep the phrase minimum.
+func TestSubgenShape(t *testing.T) {
+	for _, f := range []string{"whisper_asr_json.json", "whisper_asr_webservice.json", "whisper_parakeet_words.json", "whisper_v1_verbose.json"} {
+		tr, err := parseTranscript(fixture(t, f))
+		if err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		if tr.Subgen {
+			t.Errorf("%s read as subgen's", f)
+		}
+	}
+	for _, c := range []struct {
+		body   string
+		subgen bool
+	}{
+		{`{"language": "en", "segments": [{"start": 1, "end": 2, "text": "Hello there."}]}`, true},
+		{`{"language": "en", "segments": []}`, true},
+		{`{"language": "english", "segments": [{"start": 1, "end": 2, "text": "Hello there."}]}`, false},
+		{`{"language": "en", "language_probability": 0.9, "segments": [{"start": 1, "end": 2, "text": "Hello there."}]}`, false},
+		{`{"language": "en", "duration": 90, "segments": [{"start": 1, "end": 2, "text": "Hello there."}]}`, false},
+		{`{"language": "en", "video_duration_sec": 90, "segments": [{"start": 1, "end": 2, "text": "Hello there."}]}`, false},
+		{`{"language": "en", "segments": [{"start": 1, "end": 2, "text": "Hello there.", "avg_logprob": -0.2}]}`, false},
+		{`{"language": "en", "segments": [{"start": 1, "end": 2, "text": "Hello there.", "no_speech_prob": 0.1}]}`, false},
+		{`{"language": "en", "segments": [{"start": 1, "end": 2, "text": "Hello", "words": [{"start": 1, "end": 2, "word": "Hello"}]}]}`, false},
+		{`{"language": "en", "segments": [{"start": 1, "end": 2, "text": "Hello"}], "words": [{"start": 1, "end": 2, "word": "Hello"}]}`, false},
+	} {
+		tr, err := parseTranscript([]byte(c.body))
+		if err != nil {
+			t.Fatalf("%s: %v", c.body, err)
+		}
+		if tr.Subgen != c.subgen {
+			t.Errorf("%s: subgen %t, want %t", c.body, tr.Subgen, c.subgen)
+		}
 	}
 }

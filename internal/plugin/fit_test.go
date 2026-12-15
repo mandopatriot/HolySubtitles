@@ -176,6 +176,48 @@ func applyFix(ms int64, r FitResult) int64 {
 	return max(ms+r.OffsetMs, 0)
 }
 
+// subgen's phrases (Transcript.Subgen in every window that counts) take
+// the 500 ms minimum; one window from elsewhere keeps the 1000 ms one.
+func TestFitSubgenMinimum(t *testing.T) {
+	cues := film(1, filmMs)
+	marked := func(b float64) []WindowText {
+		w := hear(cues, filmMs, 1, b, "en", 7)
+		for i := range w {
+			w[i].Tr.Subgen = true
+		}
+		return w
+	}
+	for _, c := range []struct {
+		b    float64
+		sync bool
+	}{{0, false}, {300, false}, {450, false}, {600, true}, {-650, true}, {900, true}} {
+		r := fitSubtitle(cues, "en", marked(c.b))
+		if r.Timing != "phrases" || r.Sync != c.sync {
+			t.Errorf("subgen, %+.0f ms: %s; want sync %t", c.b, r, c.sync)
+		}
+		// Within 150 ms, as in TestFitOffsets (the simulated phrase noise).
+		if c.sync && math.Abs(float64(r.OffsetMs)-c.b) > 150 {
+			t.Errorf("subgen, %+.0f ms: offset %d", c.b, r.OffsetMs)
+		}
+	}
+	// Two windows heard 800 ms off the rest are not a part of their own:
+	// parts keep the 1000 ms phrase minimum (Cars, read by subgen).
+	w := marked(2500)
+	off := hear(cues, filmMs, 1, 3300, "en", 7)
+	for _, i := range []int{4, 5} {
+		w[i] = off[i]
+		w[i].Tr.Subgen = true
+	}
+	if r := fitSubtitle(cues, "en", w); !r.Sync || len(r.Segments) > 1 || math.Abs(float64(r.OffsetMs)-2500) > 150 {
+		t.Errorf("subgen, 2500 ms with two windows at 3300 ms: %s; want one 2500 ms shift", r)
+	}
+	w = marked(900)
+	w[3].Tr.Subgen = false
+	if r := fitSubtitle(cues, "en", w); r.Sync {
+		t.Errorf("one window not from subgen, 900 ms: %s; want the 1000 ms minimum", r)
+	}
+}
+
 func TestFitOffsets(t *testing.T) {
 	cues := film(1, filmMs)
 	for _, c := range []struct {

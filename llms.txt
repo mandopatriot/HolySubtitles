@@ -11,6 +11,10 @@
 - [Resources](https://github.com/mandopatriot/whisper-subtitles/blob/main/docs/RESOURCES.md): memory, CPU, process and file caps, with measured peaks.
 - [Development](https://github.com/mandopatriot/whisper-subtitles/blob/main/docs/DEVELOPMENT.md): code layout and tests.
 
+## Server notes
+
+- subgen: phrase timings only, so sync fixes offsets from 0.5 s (word timings: 0.3 s; other servers' phrases: 1 s). Subtitles it writes often start early: on one episode, 30% of its lines started more than 0.5 s early, because its lines run back to back with no gap. It sends no language confidence, so untagged audio tracks aren't offered with it.
+
 ## Optional
 
 - [Manifest](https://github.com/mandopatriot/whisper-subtitles/blob/main/holyarrs-plugin.json): the plugin's permissions, settings and in-app text.
