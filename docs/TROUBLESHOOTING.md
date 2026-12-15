@@ -10,6 +10,7 @@ Below, `...` stands for the parts that vary.
 | --- | --- | --- |
 | `set the Whisper server address before subtitles can be checked or written` | **Whisper server address** is empty. | Set it (see [Settings](SETTINGS.md#whisper-server-address)). |
 | `setting ... is not ...; using ...` | A setting is out of range or unreadable, so its default is used. | Fix the value on the settings sheet. |
+| `setting threshold_movies is 101 (check every subtitle) and threshold_movies_v14 is at its default 97, so 101 is used for HolyArrs 1.4 scores too ...` | Checking every movie subtitle carries over to HolyArrs 1.4's scores (see [Score thresholds](SETTINGS.md#score-thresholds)). | Nothing, if that's what you want. Otherwise set **Movies (HolyArrs 1.4+ scores)** to any value but 97. |
 | `... is not reachable: ...` / `... jobs wait and try when they run (add the server as one of your own hosts)` | The server can't be reached, often because HolyArrs's proxy doesn't allow it. | Add the server's name and port under **Also allow your own server**. |
 | `Whisper server ... is ready` | The server answered at start. | Nothing. |
 | `Whisper server went away (...); uploads wait, trying GET /asr every 30s` / `Whisper server is back after ...; uploads carry on` | The server stopped answering, then came back. Nothing failed in between. | See [When the Whisper server is away](HOW-IT-WORKS.md#when-the-whisper-server-is-away). |
