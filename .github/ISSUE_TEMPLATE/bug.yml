@@ -11,7 +11,7 @@ body:
     id: plugin-version
     attributes:
       label: Whisper Subtitles version
-      description: Shown on the Plugins page, such as 1.4.0.
+      description: Shown on the plugin's card under Add-ons (the Plugins page before HolyArrs 1.4.0), such as 1.5.0.
     validations:
       required: true
   - type: input
