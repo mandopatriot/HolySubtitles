@@ -57,8 +57,7 @@ type app struct {
 	st       State
 	inFlight map[Job]bool
 	wake     chan struct{}
-	// menu limits Check this title's subtitles (checkmenu.go).
-	menu  menuLimits
+	// clock is the time Check this title's subtitles limits go by.
 	clock func() time.Time
 
 	// site is the subtitle site, nil when transcribe is off or there is no

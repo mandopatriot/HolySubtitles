@@ -278,7 +278,10 @@ page shows how each one went, and the log says
   left looping can't fill the queue or keep the Whisper server busy.
 - Only a plain title id that HolyArrs names as a movie or show is queued.
 - Like the status page, only the owner sees it, unless the owner lets
-  admins or everyone open it.
+  admins or everyone open it. People with an age limit see it only when
+  the owner also lets kids in.
+- These limits are kept in the plugin's data folder, so a restart doesn't
+  lift them.
 - With **Line up saved subtitles** off, or no Whisper server address, the
   page says so and queues nothing.
 

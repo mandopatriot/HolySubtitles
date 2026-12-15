@@ -68,17 +68,20 @@ func TestMenuCheck(t *testing.T) {
 		t.Errorf("log:\n%s", log)
 	}
 	// Queued: asked again, it is not queued twice, and HolyArrs isn't asked.
+	// The 10-minute gap is cleared first, so only the queue says "already".
+	delete(a.st.MenuQueued, 42)
 	before := lookups.Load()
-	if got := a.menuCheck(ctx, 42); got.State != "already" || len(a.st.Pending) != 1 || lookups.Load() != before {
+	if got := a.menuCheck(ctx, 42); got.State != "already" || !strings.Contains(got.Text, "being checked") || len(a.st.Pending) != 1 || lookups.Load() != before {
 		t.Errorf("while queued: %+v, %d queued, %d lookups", got, len(a.st.Pending), lookups.Load()-before)
 	}
 	// Running counts too.
 	a.st.Pending = nil
 	a.inFlight[Job{TitleID: 42, Manual: true}] = true
-	if got := a.menuCheck(ctx, 42); got.State != "already" {
+	if got := a.menuCheck(ctx, 42); got.State != "already" || !strings.Contains(got.Text, "being checked") {
 		t.Errorf("while running: %+v", got)
 	}
 	delete(a.inFlight, Job{TitleID: 42, Manual: true})
+	a.st.MenuQueued[42] = now.UnixMilli()
 	// Done, but asked again within 10 minutes: already, with when.
 	*now = now.Add(4 * time.Minute)
 	if got := a.menuCheck(ctx, 42); got.State != "already" || !strings.Contains(got.Text, "4 minutes ago") || len(a.st.Pending) != 0 {
@@ -247,5 +250,32 @@ func TestPageDeclOldHolyArrs(t *testing.T) {
 	}
 	if strings.Count(log.String(), "Check this title's subtitles is left out") != 1 {
 		t.Errorf("log:\n%s", log)
+	}
+}
+
+// A restart keeps the 10-minute gap and the hourly count.
+func TestMenuCheckSurvivesRestart(t *testing.T) {
+	ctx := context.Background()
+	a, _, _, now := menuApp(t, readySettings())
+	if got := a.menuCheck(ctx, 42); got.State != "queued" {
+		t.Fatalf("first ask: %+v", got)
+	}
+	for i := range menuPerHour - 2 {
+		a.menuCheck(ctx, int64(1000+i))
+	}
+	b, err := newApp(a.dataDir, a.set, a.ha, a.folders, &syncBuf{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.clock = func() time.Time { return now.Add(2 * time.Minute) }
+	b.st.Pending = nil // the check ran
+	if got := b.menuCheck(ctx, 42); got.State != "already" || !strings.Contains(got.Text, "2 minutes ago") {
+		t.Errorf("after a restart: %+v", got)
+	}
+	if got := b.menuCheck(ctx, 43); got.State != "queued" {
+		t.Errorf("the tenth ask: %+v", got)
+	}
+	if got := b.menuCheck(ctx, 2000); got.State != "limited" {
+		t.Errorf("the eleventh ask after a restart: %+v", got)
 	}
 }

@@ -19,12 +19,6 @@ const (
 	menuPerHour = 10
 )
 
-// menuLimits keeps what the limits need; app.mu guards it.
-type menuLimits struct {
-	last   map[int64]time.Time // when each title was last queued from its menu
-	recent []time.Time         // asks that reached HolyArrs in the last hour
-}
-
 // TitleInfo is the part of GET /api/v1/titles/{id} the plugin reads.
 type TitleInfo struct {
 	ID   int64  `json:"id"`
@@ -67,26 +61,23 @@ func (a *app) menuCheck(ctx context.Context, id int64) checkAnswer {
 	}
 	now := a.clock()
 	a.mu.Lock()
-	if a.titleBusyLocked(id) {
+	if no, ok := a.menuRepeatLocked(id, now); ok {
 		a.mu.Unlock()
-		return checkAnswer{"already", "Already queued or being checked. The status page shows how it went."}
+		return no
 	}
-	if t, ok := a.menu.last[id]; ok && now.Sub(t) < menuTitleGap {
-		a.mu.Unlock()
-		return checkAnswer{"already", fmt.Sprintf("Already queued %s. The status page shows how it went.", agoWords(now.Sub(t)))}
-	}
-	kept := a.menu.recent[:0]
-	for _, t := range a.menu.recent {
-		if now.Sub(t) < time.Hour {
+	kept := a.st.MenuAsks[:0]
+	for _, t := range a.st.MenuAsks {
+		if now.Sub(time.UnixMilli(t)) < time.Hour {
 			kept = append(kept, t)
 		}
 	}
-	a.menu.recent = kept
+	a.st.MenuAsks = kept
 	if len(kept) >= menuPerHour {
 		a.mu.Unlock()
 		return checkAnswer{"limited", fmt.Sprintf("%d titles were asked for in the last hour, the most at once. Try again later.", menuPerHour)}
 	}
-	a.menu.recent = append(a.menu.recent, now)
+	a.st.MenuAsks = append(a.st.MenuAsks, now.UnixMilli())
+	a.saveLocked()
 	a.mu.Unlock()
 
 	t, err := a.ha.Title(ctx, id)
@@ -102,27 +93,40 @@ func (a *app) menuCheck(ctx context.Context, id int64) checkAnswer {
 	}
 
 	a.mu.Lock()
-	if a.titleBusyLocked(id) { // queued meanwhile
+	// Another ask for this title may have queued it while HolyArrs answered.
+	if no, ok := a.menuRepeatLocked(id, now); ok {
 		a.mu.Unlock()
-		return checkAnswer{"already", "Already queued or being checked. The status page shows how it went."}
+		return no
 	}
 	if d := a.st.push(Job{TitleID: id, Manual: true}); d != nil {
 		fmt.Fprintf(a.out, "queue full: dropped %s\n", d)
 	}
-	if a.menu.last == nil {
-		a.menu.last = map[int64]time.Time{}
+	if a.st.MenuQueued == nil {
+		a.st.MenuQueued = map[int64]int64{}
 	}
-	for k, t := range a.menu.last {
-		if now.Sub(t) >= menuTitleGap {
-			delete(a.menu.last, k)
+	for k, t := range a.st.MenuQueued {
+		if now.Sub(time.UnixMilli(t)) >= menuTitleGap {
+			delete(a.st.MenuQueued, k)
 		}
 	}
-	a.menu.last[id] = now
+	a.st.MenuQueued[id] = now.UnixMilli()
 	a.saveLocked()
 	a.mu.Unlock()
 	a.poke()
 	a.logf("title %d (%s): its subtitles are queued for a check from its menu", id, a.scrub(t.Name))
 	return checkAnswer{"queued", "Queued. Each subtitle HolyArrs saved for it is checked against the speech; the status page shows how it went."}
+}
+
+// menuRepeatLocked answers an ask for a title that waits, runs, or was
+// queued from its menu within menuTitleGap; ok is false for any other.
+func (a *app) menuRepeatLocked(id int64, now time.Time) (checkAnswer, bool) {
+	if a.titleBusyLocked(id) {
+		return checkAnswer{"already", "Already queued or being checked. The status page shows how it went."}, true
+	}
+	if t, ok := a.st.MenuQueued[id]; ok && now.Sub(time.UnixMilli(t)) < menuTitleGap {
+		return checkAnswer{"already", fmt.Sprintf("Already queued %s. The status page shows how it went.", agoWords(now.Sub(time.UnixMilli(t))))}, true
+	}
+	return checkAnswer{}, false
 }
 
 // agoWords says how long ago, in whole minutes.

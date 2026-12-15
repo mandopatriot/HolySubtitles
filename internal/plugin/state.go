@@ -73,6 +73,11 @@ type State struct {
 	RecheckQueued bool `json:"recheck_queued,omitempty"`
 	RecheckNext   int  `json:"recheck_next,omitempty"`
 	RecheckEnd    int  `json:"recheck_end,omitempty"`
+	// MenuQueued is when each title was last queued from its menu, and
+	// MenuAsks when asks reached HolyArrs, in Unix ms (checkmenu.go). They
+	// are kept so a restart doesn't lift the limits.
+	MenuQueued map[int64]int64 `json:"menu_queued,omitempty"`
+	MenuAsks   []int64         `json:"menu_asks,omitempty"`
 }
 
 // recheckBatch is how full the queue may get with re-checks: half of it, so
