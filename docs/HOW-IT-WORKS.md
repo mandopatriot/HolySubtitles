@@ -214,16 +214,27 @@ given up. A subtitle that was checked and left alone is not tried again.
   It then moves a subtitle only when it is off by 1 second or more, so a
   subtitle that is already right is never moved by the server's own error.
   subgen sends phrases only (it times them by words but leaves the words
-  out of its answer), so it is read this way too. On 7 subtitles (3 films,
-  4 episodes; subgen's whisper.cpp image, large-v3-turbo-q5_0) its phrases
-  read within 0.22 seconds of Faster-Whisper's word timings, 0.07 seconds
-  at the median, with no lean either way; shifts of 1.2 and 2.5 seconds
-  were all fixed to within 0.02 seconds. Subtitles it writes start earlier
-  than that: its whisper.cpp segments run back to back with no gap, so a
+  out of its answer), so it is read this way too, but closer: on 7
+  subtitles (3 films, 4 episodes; subgen's whisper.cpp image,
+  large-v3-turbo-q5_0) its phrases read within 0.22 seconds of
+  Faster-Whisper's word timings, 0.07 seconds at the median, with no lean
+  either way, and shifts of 1.2 and 2.5 seconds were all fixed to within
+  0.02 seconds. So when every piece of a check came from subgen, a
+  subtitle off by one shift is moved from 0.5 seconds (pieces read before
+  this update, and kept, still count as other phrases). Parts of the
+  video still count as one unless their shifts differ by 1 second, since
+  one or two pieces of a film can read 0.8 seconds off the rest. The
+  plugin knows subgen by its answer: a language code with no confidence,
+  no length, and phrases with nothing but their times and text. Another
+  phrase-only server that answers in that same shape gets the 0.5 second
+  minimum too.
+  Subtitles subgen writes start earlier than its phrases read for sync:
+  its whisper.cpp segments run back to back with no gap, so a
   line that follows a pause starts in the silence before it. On one episode
   (Secret Invasion S01E02) 30% of written lines started more than half a
   second early, and the median line was 0.31 seconds off.
-  Subtitles written from phrase timings can be up to half a second off too.
+  Subtitles written from other servers' phrase timings can be up to half a
+  second off too.
 
 The plugin asks for word timings on every call and uses them whenever the
 server sends them.

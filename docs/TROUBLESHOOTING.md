@@ -35,7 +35,7 @@ fit.
 
 | Reason | What it means |
 | --- | --- |
-| `already in sync (offset N ms is under 300 ms with words timings)` (or 1000 ms with phrases) | The subtitle is right within the minimum shift. Nothing to do. |
+| `already in sync (offset N ms is under 300 ms with words timings)` (or `under 1000 ms with phrases timings`; `under 500 ms with phrases timings` when every piece came from subgen) | The subtitle is right within the minimum shift. Nothing to do. |
 | `only N of M usable windows agree on the offset (need ...)` | The pieces disagree. Often a noisy or music-heavy video, or a subtitle with many unmatched lines. |
 | `only N windows have K or more matched lines (need ...)` | Too few lines matched: quiet audio, a lot of music, or the wrong subtitle. |
 | `only N of M windows are in the subtitle's language ...` | The subtitle's language differs from the audio; it isn't checked. |

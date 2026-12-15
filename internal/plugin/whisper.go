@@ -163,6 +163,10 @@ type Transcript struct {
 	// them. Word times are kept as the server sent them.
 	WordTiming *string  `json:",omitempty"`
 	LeadDone   *float64 `json:",omitempty"`
+	// Subgen marks an answer in subgen's shape (subgenShape). Its phrase
+	// times are closer to the speech than other servers' phrases, so sync
+	// takes a smaller minimum shift from it (fitMinShiftSubgenMs).
+	Subgen bool `json:",omitempty"`
 }
 
 // overrunSlackSec is how far past the audio a segment may end and still be
@@ -573,6 +577,7 @@ func parseTranscript(body []byte) (Transcript, error) {
 	if len(raw.Words) > maxWords {
 		return Transcript{}, fmt.Errorf("%w: over %d words", ErrASR, maxWords)
 	}
+	tr.Subgen = !durKnown && raw.Probability == nil && len(raw.Words) == 0 && subgenShape(*raw.Language, tr.Segments)
 	if len(raw.Words) > 0 && !anyWords(tr.Segments) {
 		tr.Segments = wordsIntoSegments(tr.Segments, raw.Words)
 	}
@@ -658,6 +663,23 @@ func parseTranscript(body []byte) (Transcript, error) {
 	}
 	tr.Segments = kept
 	return tr, nil
+}
+
+// subgenShape says whether an answer with no language probability and no
+// length is subgen's: the language as a code, not a name (servers built on
+// whisper-asr-webservice send the name and a duration), and segments that
+// carry only start, end and text, with no words or Whisper confidence.
+func subgenShape(language string, segs []Segment) bool {
+	l := strings.ToLower(strings.TrimSpace(language))
+	if l == "" || languageCode(l) != l {
+		return false
+	}
+	for _, s := range segs {
+		if len(s.Words) > 0 || s.NoSpeechProb != nil || s.AvgLogprob != nil || len(s.RawTiming) > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // subgenCredit starts the line subgen adds after the last segment of every

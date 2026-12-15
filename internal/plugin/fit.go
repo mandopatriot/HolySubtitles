@@ -28,6 +28,7 @@ const (
 	fitFPSAdvantage      = 2      // inliers a frame-rate change must beat no change by
 	fitMinShiftWordsMs   = 300    // with word timings, smaller offsets (and no frame-rate change) are left alone; real files read up to 190 ms as is
 	fitMinShiftPhrasesMs = 1000   // with phrase timings only: INTEL-WHISPER's were off by up to 0.5 s per file
+	fitMinShiftSubgenMs  = 500    // one shift with subgen's phrases: within 0.22 s of word timings on 7 subtitles (parts keep 1000)
 	fitLeadTokens        = 3      // a cue's first tokens, found in the words to time its start
 	fitTolMs             = 1000   // an anchor within this of the model fits it
 	fitMinFitShare       = 0.60   // of all anchors, after the fix
@@ -374,6 +375,22 @@ func wordTimings(wins []WindowText, counts []bool) bool {
 	return words && heardAny
 }
 
+// subgenOnly says whether every window that counts came from subgen
+// (Transcript.Subgen), so its phrases set the minimum shift.
+func subgenOnly(wins []WindowText, counts []bool) bool {
+	heard := false
+	for i, w := range wins {
+		if !counts[i] {
+			continue
+		}
+		if !w.Tr.Subgen {
+			return false
+		}
+		heard = true
+	}
+	return heard
+}
+
 // shortWindow says whether every line a window heard has fewer than
 // fitMinTokens distinct tokens (tokens), too few for anchorsFor to match.
 func shortWindow(w WindowText) bool {
@@ -413,6 +430,13 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 	r.Timing = "phrases"
 	if words {
 		r.Timing, minShift = "words", fitMinShiftWordsMs
+	}
+	// subgen's phrases lower only the minimum for one shift. Parts of the
+	// video keep the phrase minimum: a window or two that read a few
+	// hundred ms apart (Cars, at +800 ms) are not a part of their own.
+	oneShiftMin := minShift
+	if !words && subgenOnly(wins, counts) {
+		oneShiftMin = fitMinShiftSubgenMs
 	}
 
 	r.k = 1
@@ -513,8 +537,8 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 		return tooFew("only %d of %d usable windows agree on the offset (need %d and %.0f%%)", r.Inliers, r.Usable, fitMinInliers, fitMinInlierShare*100)
 	case best.k != 1 && r.Inliers < fitMinInliersFPS:
 		return tooFew("a frame-rate change needs %d agreeing windows, has %d", fitMinInliersFPS, r.Inliers)
-	case best.k == 1 && abs64(r.OffsetMs) < minShift:
-		return fail("already in sync (offset %d ms is under %d ms with %s timings)", r.OffsetMs, minShift, r.Timing)
+	case best.k == 1 && abs64(r.OffsetMs) < oneShiftMin:
+		return fail("already in sync (offset %d ms is under %d ms with %s timings)", r.OffsetMs, oneShiftMin, r.Timing)
 	case r.FitAfter < fitMinFitShare:
 		return fail("only %.0f%% of matched lines fit the fix (need %.0f%%)", r.FitAfter*100, fitMinFitShare*100)
 	case best.k != 1 && r.FitAfter-r.FitBefore < fitMinImprove:

@@ -10,7 +10,7 @@
     "Set the Whisper server address and add the same name and port under Also allow your own server.",
     "For subtitles from the audio, add a subtitle site of kind Plugin with the address plugin://whisper-subtitles.",
     "For a first sync run, turn on Check only: it logs what it would change and changes nothing.",
-    "With word timings (Faster-Whisper, WhisperX, or INTEL-WHISPER with word timestamps on), sync fixes offsets from 0.3 s; with phrases only, from 1 second.",
+    "With word timings (Faster-Whisper, WhisperX, INTEL-WHISPER with word timestamps on), sync fixes offsets from 0.3 s; with phrases, from 1 second (subgen: 0.5 s).",
     "Its status page on the plugin's card shows the Whisper server, the queue, and recent syncs and transcriptions."
   ],
   "whats_new": "Works with subgen (whisper.cpp) as the Whisper server, for sync from 1 second and for subtitles from the audio. Untagged audio tracks aren't offered with subgen, since it gives no language confidence.",
