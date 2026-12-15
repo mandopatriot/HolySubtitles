@@ -54,12 +54,15 @@ the frame-rate points when the site doesn't say the frame rate, drops the
 codecs and the uploader's trust, and weighs a movie's source and edition
 over its size. Apart from hash matches, which rose to 100 and are now
 skipped as made for that very file, episodes moved by 2 points at most, so
-one threshold serves both. Movies moved more: a subtitle from the same group and source at
-another size went from 83 to 96, so 86 would now skip it. The plugin tells
-the two apart from the score's parts (1.4.0 gives each a state and has no
-codec part) and uses **Movies (HolyArrs 1.4+ scores)** (97) for 1.4.0's
-scores and **Movies (scores from before 1.4)** (86) for older ones, which
-HolyArrs keeps as they were.
+one threshold serves both. Movies moved more: a subtitle from the same
+group and source at another size went from 83 to 96, so 86 would now skip
+it. The plugin tells the two apart from the score's parts and uses
+**Movies (HolyArrs 1.4+ scores)** (97) for 1.4.0's scores and **Movies
+(scores from before 1.4)** (86) for older ones, which HolyArrs keeps as
+they were. A score counts as 1.4.0's only when its parts carry a state
+and none of them is a `codec`, `audio` or `trusted` part, which 1.4.0
+dropped. A score with no parts, or parts without a state, counts as older
+and uses the 86 one.
 
 With the defaults, both scorings leave the same movies alone: the same
 release with or without a known frame rate (92 or 93 before, 97 or 100
