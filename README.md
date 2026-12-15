@@ -11,7 +11,7 @@ using your own Whisper server. It needs HolyArrs 1.3.23 or later.
   subtitle made by a person.
 - **Sync.** Fixes a saved subtitle that is early, late, made for another
   frame rate, or made for another cut (with a different shift after a scene
-  the cuts don't share).
+  the cuts don't share; this needs word timings).
 - **Careful.** When it isn't sure, it leaves the subtitle alone and logs why.
 - **Through HolyArrs only.** It never writes into your Library: a sync is
   HolyArrs's own Sync fix, so History shows it and it can be undone.

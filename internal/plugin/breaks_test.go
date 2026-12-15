@@ -117,20 +117,77 @@ func grown(seed uint64, m int, base, growMs float64) ([]Cue, func(int64) (float6
 }
 
 func TestFitBreaksExtendedCut(t *testing.T) {
-	for _, words := range []bool{false, true} {
-		cues, place := grown(41, 700, 2000, 4500)
-		r := fitSubtitle(cues, "en", windowsOf(cutAV(cues, place, words, 41)))
-		tol := int64(150)
-		if words {
-			tol = 40
-		}
-		if !r.Sync || len(r.Segments) != 2 || abs64(r.Segments[0].OffsetMs-2000) > tol || abs64(r.Segments[1].OffsetMs-6500) > tol {
-			t.Fatalf("words %v: %s", words, r)
-		}
-		if r.OffsetMs != r.Segments[0].OffsetMs || !strings.Contains(r.String(), "shifts +") {
-			t.Errorf("words %v: %s", words, r)
-		}
+	cues, place := grown(41, 700, 2000, 4500)
+	r := fitSubtitle(cues, "en", windowsOf(cutAV(cues, place, true, 41)))
+	if !r.Sync || len(r.Segments) != 2 || abs64(r.Segments[0].OffsetMs-2000) > 40 || abs64(r.Segments[1].OffsetMs-6500) > 40 {
+		t.Fatalf("%s", r)
 	}
+	if r.OffsetMs != r.Segments[0].OffsetMs || !strings.Contains(r.String(), "shifts +") {
+		t.Errorf("%s", r)
+	}
+}
+
+// Phrase timings place breaks too roughly: the parts are found and logged,
+// and the subtitle is left alone rather than given one shift for all.
+func TestFitBreaksNeedWords(t *testing.T) {
+	cues, place := grown(41, 700, 2000, 4500)
+	r := fitSubtitle(cues, "en", windowsOf(cutAV(cues, place, false, 41)))
+	if r.Sync || r.Timing != "phrases" || len(r.Segments) != 2 || !strings.Contains(r.Reason, "breaks are fixed only with word timings") || !strings.Contains(r.String(), "shifts +") {
+		t.Fatalf("%s", r)
+	}
+	cues, place = scaledCut(71, 600, 25.0/24, 2000, 4500)
+	if r := fitSubtitle(cues, "en", windowsOf(cutAV(cues, place, false, 71))); r.Sync || !strings.Contains(r.Reason, "breaks are fixed only with word timings") {
+		t.Fatalf("with a frame-rate change: %s", r)
+	}
+	// One part heard a few windows off is still noise: one offset.
+	cues = film(43, filmMs)
+	wins := hear(cues, filmMs, 1, 2000, "en", 43)
+	wins[4] = hear(cues, filmMs, 1, 9000, "en", 43)[4]
+	if r := fitSubtitle(cues, "en", wins); !r.Sync || len(r.Segments) > 1 {
+		t.Fatalf("one noisy window: %s", r)
+	}
+}
+
+// The too-few rules come before the phrase refusal, so a phrase-timed
+// check that lost windows is still marked TooFew and tried again.
+func TestFitBreaksNeedWordsTooFew(t *testing.T) {
+	cues, place := grown(41, 700, 2000, 4500)
+	wins := windowsOf(cutAV(cues, place, false, 41))
+	for i, b := range map[int]float64{3: 9000, 4: -5000, 9: 15000, 10: -9000} {
+		wins[i] = hear(cues, filmMs, 1, b, "en", 41)[i]
+	}
+	r := fitSubtitle(cues, "en", wins)
+	if r.Sync || !r.TooFew || len(r.Segments) < 2 || strings.Contains(r.Reason, "word timings") {
+		t.Fatalf("%s (too few %v)", r, r.TooFew)
+	}
+}
+
+// A probe that comes back without word timings, in a check timed by
+// words, places no break; the check is tried again later, since a server
+// that dropped the words after a crash does so only for a while.
+func TestCheckBreakProbeWithoutWords(t *testing.T) {
+	cues, place := grown(47, 700, 2000, 4500)
+	r := breakRig(t, cues, place, true, 47)
+	usual := map[int64]bool{}
+	for _, st := range media.WindowStarts(filmMs) {
+		usual[st] = true
+	}
+	hear := r.av.hearAt
+	r.av.hearAt = func(st int64) Transcript {
+		tr := hear(st)
+		if !usual[st] {
+			tr.Words = false
+			for i := range tr.Segments {
+				tr.Segments[i].Words = nil
+			}
+		}
+		return tr
+	}
+	if err := r.run(); !errors.Is(err, errCutOff) || errors.Is(err, errRule) || !strings.Contains(err.Error(), "came back without word timings") {
+		t.Fatalf("%v\n%s", err, r.log)
+	}
+	r.noSync(t)
+	r.noWindowFiles(t)
 }
 
 // One window heard at another shift is noise: one offset, no break.
@@ -148,11 +205,11 @@ func TestFitNoisyWindowIsNoBreak(t *testing.T) {
 // other, are a stretch given a shift they don't hear: left alone.
 func TestFitContradictedStretch(t *testing.T) {
 	cues := film(43, filmMs)
-	wins := hear(cues, filmMs, 1, 2000, "en", 43)
-	later := hear(cues, filmMs, 1, 6500, "en", 43)
+	wins := hearWords(cues, filmMs, 1, 2000, "en", 43)
+	later := hearWords(cues, filmMs, 1, 6500, "en", 43)
 	copy(wins[7:], later[7:])
-	wins[1] = hear(cues, filmMs, 1, 9000, "en", 43)[1]
-	wins[4] = hear(cues, filmMs, 1, -5000, "en", 43)[4]
+	wins[1] = hearWords(cues, filmMs, 1, 9000, "en", 43)[1]
+	wins[4] = hearWords(cues, filmMs, 1, -5000, "en", 43)[4]
 	r := fitSubtitle(cues, "en", wins)
 	if r.Sync || !strings.Contains(r.Reason, "2 windows in the stretch of the part at +2000 ms heard lines at none of the shifts") {
 		t.Fatalf("%s", r)
@@ -198,6 +255,20 @@ func breakRig(t *testing.T, cues []Cue, place func(int64) (float64, bool), words
 // windows, and the shifts on each side are the ones heard.
 func TestCheckBreakExtendedCut(t *testing.T) {
 	for _, words := range []bool{false, true} {
+		if !words {
+			// Phrases: left alone, with no probe windows.
+			cues, place := grown(47, 700, 2000, 4500)
+			r := breakRig(t, cues, place, false, 47)
+			if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "breaks are fixed only with word timings") {
+				t.Fatalf("phrases: %v\n%s", err, r.log)
+			}
+			r.noSync(t)
+			if strings.Contains(r.log.String(), "probe 1 at") {
+				t.Errorf("phrases: log %s", r.log)
+			}
+			r.noWindowFiles(t)
+			continue
+		}
 		cues, place := grown(47, 700, 2000, 4500)
 		r := breakRig(t, cues, place, words, 47)
 		if err := r.run(); err != nil {
@@ -223,7 +294,7 @@ func TestCheckBreakExtendedCut(t *testing.T) {
 // A subtitle with a scene the video cut: the shift shrinks, and the break
 // goes after that scene, so HolyArrs leaves out its lines and no others.
 func TestCheckBreakCutScene(t *testing.T) {
-	for _, words := range []bool{false, true} {
+	for _, words := range []bool{true} {
 		cues := film(53, filmMs)
 		const m, extra = 700, 12
 		sceneGap(cues, m, 3000)
@@ -563,7 +634,7 @@ func scaledCut(seed uint64, m int, k, base, growMs float64) ([]Cue, func(int64) 
 // A subtitle made for a 25 fps copy of another cut: breaks and the
 // frame-rate change are found together and sent together.
 func TestFitBreaksWithFPS(t *testing.T) {
-	for _, words := range []bool{false, true} {
+	for _, words := range []bool{true} {
 		cues, place := scaledCut(71, 600, 25.0/24, 2000, 4500)
 		r := fitSubtitle(cues, "en", windowsOf(cutAV(cues, place, words, 71)))
 		if !r.Sync || len(r.Segments) != 2 || r.FromFPS != 25 || r.ToFPS != 24 {
@@ -684,9 +755,10 @@ func TestCheckAdGaps(t *testing.T) {
 }
 
 // Extra windows that come back without word timings still count: they are
-// judged as the fit will time them, by phrases.
+// judged as the fit will time them, by phrases, so the breaks they show
+// aren't fixed.
 func TestCheckAdGapsPhraseExtras(t *testing.T) {
-	cues, place, at := adCut(79, []int64{25, 38, 51}, []int64{150_000, 120_000, 180_000})
+	cues, place, _ := adCut(79, []int64{25, 38, 51}, []int64{150_000, 120_000, 180_000})
 	r := breakRig(t, cues, place, true, 79)
 	usual := map[int64]bool{}
 	for _, st := range media.WindowStarts(filmMs) {
@@ -703,20 +775,13 @@ func TestCheckAdGapsPhraseExtras(t *testing.T) {
 		}
 		return tr
 	}
-	if err := r.run(); err != nil {
+	// With phrase timings in the mix the fit times by phrases, which
+	// don't fix breaks: the 4 parts are found, and the subtitle is left
+	// alone.
+	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "breaks are fixed only with word timings") || !strings.Contains(err.Error(), "in windows 12-17") {
 		t.Fatalf("%v\n%s", err, r.log)
 	}
-	f := r.syncBody(t)
-	if len(f.Breaks) != 3 || abs64(f.OffsetMS) > 150 {
-		t.Fatalf("sent %s\n%s", f, r.log)
-	}
-	// With phrase timings in the mix the fit times by phrases: 150 ms.
-	want := []int64{-150_000, -270_000, -450_000}
-	for i, b := range f.Breaks {
-		if b.FromMS != cues[at[i]].StartMs || abs64(b.OffsetMS-want[i]) > 150 {
-			t.Errorf("break %d: %+v, want from %d at %d", i+1, b, cues[at[i]].StartMs, want[i])
-		}
-	}
+	r.noSync(t)
 }
 
 func trues(n int) []bool {

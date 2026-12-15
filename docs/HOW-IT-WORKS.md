@@ -107,6 +107,11 @@ the subtitle alone and logs why.
 A subtitle made for another cut of the video, such as the extended edition,
 the theatrical one, or a recording with the ads taken out, is right by one
 shift in one part and by another after a scene the two cuts don't share.
+Breaks are fixed only with word timings. Phrase timings place them too
+roughly: in testing they fixed 2 of 11 subtitles with two breaks, and left
+one with 42% of its lines more than a second out. With phrase timings, a
+subtitle whose pieces are heard at different shifts is left alone, and the
+log names the parts; it is never given one shift for all of them.
 When three or more pieces in a row agree on one shift and three or more on
 another, the plugin sends HolyArrs a break where the shift changes. One
 piece that disagrees with its neighbours never makes a break, and two
