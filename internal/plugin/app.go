@@ -57,6 +57,9 @@ type app struct {
 	st       State
 	inFlight map[Job]bool
 	wake     chan struct{}
+	// menu limits Check this title's subtitles (checkmenu.go).
+	menu  menuLimits
+	clock func() time.Time
 
 	// site is the subtitle site, nil when transcribe is off or there is no
 	// Whisper address.
@@ -79,7 +82,7 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 		return nil, err
 	}
 	a := &app{dataDir: dataDir, set: set, ha: ha, folders: folders, out: out,
-		st: st, inFlight: map[Job]bool{}, wake: make(chan struct{}, 1), retryWaits: retryWaits,
+		st: st, inFlight: map[Job]bool{}, wake: make(chan struct{}, 1), retryWaits: retryWaits, clock: time.Now,
 		jobTimeout: time.Duration(set.JobTimeoutMinutes) * time.Minute}
 	// One queue for every upload: sync and transcription never reach the
 	// server at once.
@@ -92,6 +95,7 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 	a.scrub = newScrubber([]string{ha.Token}, []string{set.ASRURL, ha.Base}, append(roots, dataDir))
 	a.status = newStatusLog(dataDir, a.scrub, a.logf)
 	a.pages = newPageServer(ha, a.statusData, a.logf)
+	a.pages.check = a.menuCheck
 	k := &checker{ha: ha, queue: q, dataDir: dataDir, checkOnly: set.CheckOnly, logf: a.logf, open: openVideo}
 	if set.ASRURL != "" {
 		w := newWhisper(set.ASRURL)

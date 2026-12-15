@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -79,8 +81,50 @@ func fillShell(head, tail string) []byte {
 	return []byte(strings.Replace(s, statusTailMark, tail, 1))
 }
 
-// pagesDecl is what the plugin declares: one page.
-var pagesDecl = []map[string]string{{"id": statusPageID, "title": "Whisper Subtitles", "file": statusHTML}}
+// The "Check this title's subtitles" page, in the menu of each movie and
+// show (on_titles, HolyArrs 1.4.0 and newer). A page reaches the plugin only
+// by loading one of its files, so its Check now button loads
+// check-<title id>.js, and answering that file queues the title (see
+// app.menuCheck). Only the click loads it.
+const (
+	checkPageID    = "check"
+	checkPageTitle = "Check this title's subtitles"
+	checkHTML      = "check.html"
+	checkJS        = "check.js"
+)
+
+// checkAsk is the one file name that queues a title: its id, a plain
+// number with no leading zero.
+var checkAsk = regexp.MustCompile(`^check-([1-9][0-9]{0,11})\.js$`)
+
+var (
+	//go:embed page/check.html
+	checkShell []byte
+	//go:embed page/check.js
+	checkScript []byte
+	// checkPage loads status.css and check.js as files: HolyArrs offers the
+	// page only from 1.4.0, which lets it.
+	checkPage = []byte(strings.Replace(string(checkShell), statusHeadMark,
+		"<script>"+statusHead+"</script>\n"+
+			"<script>document.documentElement.className = 'loading';</script>\n"+
+			"<style>.loading body { visibility: hidden; }</style>\n"+
+			`<link rel="stylesheet" href="`+statusCSS+`">`, 1))
+)
+
+// checkAnswer is what the page shows after Check now. State is "queued",
+// "already", "limited", "off" or "unknown".
+type checkAnswer struct {
+	State string `json:"state"`
+	Text  string `json:"text"`
+}
+
+// pageDecl is one page the plugin declares.
+type pageDecl struct {
+	ID       string   `json:"id"`
+	Title    string   `json:"title"`
+	File     string   `json:"file"`
+	OnTitles []string `json:"on_titles,omitempty"`
+}
 
 // pageFile is a page file's answer; Body goes out as base64.
 type pageFile struct {
@@ -94,6 +138,11 @@ type pageServer struct {
 	ha     *HolyArrs
 	status func() any // the status page's data
 	logf   func(string, ...any)
+	// check queues a title from its menu; nil leaves the check page out.
+	check func(ctx context.Context, titleID int64) checkAnswer
+	// noMenu is set once HolyArrs refused on_titles (before 1.4.0): the
+	// check page is then left out until the plugin starts again.
+	noMenu bool
 
 	authWait, firstBackoff, maxBackoff time.Duration
 	answerWait                         time.Duration // between answer tries
@@ -103,9 +152,46 @@ func newPageServer(ha *HolyArrs, status func() any, logf func(string, ...any)) *
 	return &pageServer{ha: ha, status: status, logf: logf, authWait: time.Minute, firstBackoff: time.Second, maxBackoff: 30 * time.Second, answerWait: 300 * time.Millisecond}
 }
 
+// decl is the list of pages to declare.
+func (p *pageServer) decl() []pageDecl {
+	ps := []pageDecl{{ID: statusPageID, Title: "Whisper Subtitles", File: statusHTML}}
+	if p.menu() {
+		ps = append(ps, pageDecl{ID: checkPageID, Title: checkPageTitle, File: checkHTML, OnTitles: []string{"movie", "show"}})
+	}
+	return ps
+}
+
+// menu says whether the check page is offered.
+func (p *pageServer) menu() bool { return p.check != nil && !p.noMenu }
+
+// ask answers one ask for path: the check of a title, or a file.
+func (p *pageServer) ask(ctx context.Context, path string) pageFile {
+	m := checkAsk.FindStringSubmatch(path)
+	if m == nil {
+		return p.file(path)
+	}
+	if !p.menu() {
+		return pageFile{Status: http.StatusNotFound}
+	}
+	id, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil {
+		return pageFile{Status: http.StatusNotFound}
+	}
+	b, _ := json.Marshal(p.check(ctx, id))
+	return pageFile{Status: http.StatusOK, Type: typeJS, Body: append(append([]byte("whisperCheckAnswer("), b...), ");\n"...)}
+}
+
 // file answers one ask for path.
 func (p *pageServer) file(path string) pageFile {
 	switch path {
+	case checkHTML, checkJS:
+		switch {
+		case !p.menu():
+			return pageFile{Status: http.StatusNotFound}
+		case path == checkJS:
+			return pageFile{Status: http.StatusOK, Type: typeJS, Body: checkScript}
+		}
+		return pageFile{Status: http.StatusOK, Type: typeHTML, Body: checkPage}
 	case statusCSS:
 		return pageFile{Status: http.StatusOK, Type: "text/css", Body: statusStyle}
 	case statusJS:
@@ -147,8 +233,17 @@ func (p *pageServer) run(ctx context.Context) {
 	for ctx.Err() == nil {
 		var err error
 		if !declared {
-			b, _ := json.Marshal(pagesDecl)
-			if err = p.ha.do(ctx, http.MethodPut, pagesHookPath, bytes.NewReader(b), nil); err == nil {
+			b, _ := json.Marshal(p.decl())
+			err = p.ha.do(ctx, http.MethodPut, pagesHookPath, bytes.NewReader(b), nil)
+			var ae *APIError
+			if err != nil && p.menu() && errors.As(err, &ae) && ae.Status == http.StatusBadRequest {
+				// HolyArrs before 1.4.0 refuses on_titles; it also blocks
+				// the files that page loads, so it goes, not just its menu.
+				p.logf("HolyArrs takes no title menu pages before 1.4.0 (%v); Check this title's subtitles is left out", err)
+				p.noMenu = true
+				continue
+			}
+			if err == nil {
 				declared = true
 			}
 		}
@@ -188,7 +283,7 @@ func (p *pageServer) run(ctx context.Context) {
 		}
 		ans := pageFile{Status: http.StatusNotFound}
 		if j.Op == "file" && json.Unmarshal(j.Payload, &ask) == nil {
-			ans = p.file(ask.Path)
+			ans = p.ask(ctx, ask.Path)
 		}
 		p.answer(ctx, j.ID, ans)
 	}
