@@ -607,8 +607,11 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			var other []anchor
 			switch {
 			case w.Err == nil && heardIn(w, subLang) && r.words && !w.Tr.Words && !shortWindow(w):
-				// Breaks are placed only by word timings (fitWithBreaks).
-				return nil, rule("break %d: the probe at %s came back without word timings; breaks are fixed only with word timings", s, srtStamp(start))
+				// Breaks are placed only by word timings (fitWithBreaks). A
+				// server that answers again without words after a crash
+				// (Whisper Pro ASR's fallback) is transient, so the check is
+				// tried again later, as for a lost window.
+				return nil, fmt.Errorf("%w: break %d: the probe at %s came back without word timings; breaks are fixed only with word timings", errCutOff, s, srtStamp(start))
 			case w.Err == nil && heardIn(w, subLang):
 				na, nb, other = add(anchorsFor(r.cands, []WindowText{w}, []bool{true}, r.k, r.words))
 				heardSpans = append(heardSpans, [2]float64{float64(w.BaseMs), float64(w.BaseMs + durMs)})

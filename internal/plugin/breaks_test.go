@@ -163,7 +163,8 @@ func TestFitBreaksNeedWordsTooFew(t *testing.T) {
 }
 
 // A probe that comes back without word timings, in a check timed by
-// words, leaves the subtitle alone: breaks are placed only by words.
+// words, places no break; the check is tried again later, since a server
+// that dropped the words after a crash does so only for a while.
 func TestCheckBreakProbeWithoutWords(t *testing.T) {
 	cues, place := grown(47, 700, 2000, 4500)
 	r := breakRig(t, cues, place, true, 47)
@@ -182,7 +183,7 @@ func TestCheckBreakProbeWithoutWords(t *testing.T) {
 		}
 		return tr
 	}
-	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "came back without word timings") {
+	if err := r.run(); !errors.Is(err, errCutOff) || errors.Is(err, errRule) || !strings.Contains(err.Error(), "came back without word timings") {
 		t.Fatalf("%v\n%s", err, r.log)
 	}
 	r.noSync(t)
