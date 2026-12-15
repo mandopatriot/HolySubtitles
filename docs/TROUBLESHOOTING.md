@@ -17,8 +17,8 @@ Below, `...` stands for the parts that vary.
 | `Whisper answered 5xx (...); sending it again in 15s` / `sent again, Whisper answered 5xx too` | The server failed on an upload (a crashed worker answers 500). It is sent once more; a second failure counts as a lost window. | Check the server's log for that upload. |
 | `the answer lacks segments or language; check that the server is Whisper Pro ASR or whisper-asr-webservice ...` | The server isn't one the plugin reads, or ignored `output=json`. | Use a [compatible server](../README.md#compatibility). |
 | `Whisper server ... refused vad_filter but took the request without it ...` | The server doesn't skip silence; uploads go on without that option until the plugin restarts. | Nothing, unless you expected it to. |
-| `HolyArrs refused the subtitle site hook (...); approve Write subtitles from the audio for this plugin` | HolyArrs doesn't let the plugin be a subtitle site yet. | Approve it on its card under **Add-ons**. |
-| `HolyArrs refused the status page (...); approve Add pages for this plugin to see it` | **Can add pages and tools** isn't approved. | Approve it on its card under **Add-ons**. |
+| `HolyArrs refused the subtitle site hook (...); approve Write subtitles from the audio for this plugin` | HolyArrs doesn't let the plugin be a subtitle site yet. | Approve it on its card under **Add-ons** (the **Plugins** page before HolyArrs 1.4.0). |
+| `HolyArrs refused the status page (...); approve Add pages for this plugin to see it` | **Can add pages and tools** isn't approved. | Approve it on its card under **Add-ons** (the **Plugins** page before HolyArrs 1.4.0). |
 | `no Library folder is approved yet; approve the folders that hold your movies and shows` | No folders approved. | Approve them, read only. |
 | `... and ... are not both in ...; approve the Library folder that holds them` / `the video is in none of the plugin's folders` | The video or subtitle is in a folder the plugin can't read. | Approve that Library folder (`more_movies` or `more_shows` for a second one). |
 
