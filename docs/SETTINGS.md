@@ -11,7 +11,8 @@ titles**, anything that isn't a title id is left out with a log line.
 | Write subtitles from the audio | `transcribe` | Toggle | On | |
 | Line up saved subtitles | `sync` | Toggle | On | |
 | Shows: skip subtitles scoring at or above | `threshold_episodes` | Number | 96 | 0 to 101 |
-| Movies: skip subtitles scoring at or above | `threshold_movies` | Number | 86 | 0 to 101 |
+| Movies (HolyArrs 1.4+ scores) | `threshold_movies_v14` | Number | 97 | 0 to 101 |
+| Movies (scores from before 1.4) | `threshold_movies` | Number | 86 | 0 to 101 |
 | Sync jobs at once | `jobs` | Number | 1 | 1 to 4 |
 | Time limit per job (minutes) | `job_timeout_minutes` | Number | 180 | 1 to 1440 |
 | Check these titles | `check_titles` | Text | (empty) | Title ids |
@@ -41,10 +42,32 @@ sure. Off, nothing is synced; writing subtitles carries on. See
 
 ## Score thresholds
 
-`threshold_episodes` and `threshold_movies`. HolyArrs scores a subtitle out
-of 100. A subtitle for an episode or a movie scoring at or above its
-threshold is trusted and never checked. 101 checks every subtitle,
-whatever its score. **Check these titles** skips the threshold.
+`threshold_episodes`, `threshold_movies_v14` and `threshold_movies`.
+HolyArrs scores a subtitle out of 100. A subtitle for an episode or a movie
+scoring at or above its threshold is trusted and never checked on the
+plugin's own. 101 checks every subtitle, whatever its score. **Check these
+titles** skips the threshold.
+
+HolyArrs 1.4.0 changed how it scores. It now counts a subtitle the site
+found by the video file's hash as matching every release detail, gives half
+the frame-rate points when the site doesn't say the frame rate, drops the
+codecs and the uploader's trust, and weighs a movie's source and edition
+over its size. Apart from hash matches, which rose to 100 and are now
+skipped as made for that very file, episodes moved by 2 points at most, so
+one threshold serves both. Movies moved more: a subtitle from the same
+group and source at another size went from 83 to 96, so 86 would now skip
+it. The plugin tells the two apart from the score's parts and uses
+**Movies (HolyArrs 1.4+ scores)** (97) for 1.4.0's scores and **Movies
+(scores from before 1.4)** (86) for older ones, which HolyArrs keeps as
+they were. A score counts as 1.4.0's only when its parts carry a state
+and none of them is a `codec`, `audio` or `trusted` part, which 1.4.0
+dropped. A score with no parts, or parts without a state, counts as older
+and uses the 86 one.
+
+With the defaults, both scorings leave the same movies alone: the same
+release with or without a known frame rate (92 or 93 before, 97 or 100
+now). The one difference is a hash match, which scores 100 from 1.4.0 and
+is skipped, since it was made for that very file.
 
 ## Sync jobs at once
 

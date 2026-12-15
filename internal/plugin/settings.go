@@ -11,7 +11,8 @@ import (
 // Setting defaults. They match holyarrs-plugin.json; manifest_test checks both.
 const (
 	defThresholdEpisodes = 96
-	defThresholdMovies   = 86
+	defThresholdMovies   = 86 // for scores from before HolyArrs 1.4.0
+	defThresholdMovies14 = 97 // for HolyArrs 1.4.0's scores
 	defJobs              = 1
 	defJobTimeoutMinutes = 180
 	defTranscribe        = true
@@ -30,7 +31,8 @@ const (
 type Settings struct {
 	ASRURL            string // "" until the owner sets it
 	ThresholdEpisodes int
-	ThresholdMovies   int
+	ThresholdMovies   int // movies scored before HolyArrs 1.4.0
+	ThresholdMovies14 int // movies scored by HolyArrs 1.4.0 and newer
 	Jobs              int
 	JobTimeoutMinutes int
 	CheckTitles       []int64
@@ -65,6 +67,7 @@ func readSettings(getenv func(string) string) (Settings, []string) {
 	s := Settings{
 		ThresholdEpisodes: num("threshold_episodes", defThresholdEpisodes, minThreshold, maxThreshold),
 		ThresholdMovies:   num("threshold_movies", defThresholdMovies, minThreshold, maxThreshold),
+		ThresholdMovies14: num("threshold_movies_v14", defThresholdMovies14, minThreshold, maxThreshold),
 		Jobs:              num("jobs", defJobs, minJobs, maxJobs),
 		JobTimeoutMinutes: num("job_timeout_minutes", defJobTimeoutMinutes, minTimeoutMin, maxTimeoutMin),
 	}
