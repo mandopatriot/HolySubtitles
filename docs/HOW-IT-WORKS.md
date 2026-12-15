@@ -218,7 +218,11 @@ given up. A subtitle that was checked and left alone is not tried again.
   4 episodes; subgen's whisper.cpp image, large-v3-turbo-q5_0) its phrases
   read within 0.22 seconds of Faster-Whisper's word timings, 0.07 seconds
   at the median, with no lean either way; shifts of 1.2 and 2.5 seconds
-  were all fixed to within 0.02 seconds.
+  were all fixed to within 0.02 seconds. Subtitles it writes start earlier
+  than that: its whisper.cpp segments run back to back with no gap, so a
+  line that follows a pause starts in the silence before it. On one episode
+  (Secret Invasion S01E02) 30% of written lines started more than half a
+  second early, and the median line was 0.31 seconds off.
   Subtitles written from phrase timings can be up to half a second off too.
 
 The plugin asks for word timings on every call and uses them whenever the
