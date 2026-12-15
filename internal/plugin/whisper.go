@@ -94,6 +94,10 @@ type Whisper struct {
 	// noVAD is set once the server refused vad_filter and took the same
 	// request without it: it is not sent again until the plugin restarts.
 	noVAD atomic.Bool
+	// noDetect is set once the server named a language with no confidence
+	// (subgen): untagged tracks can't be checked with it, so nothing more
+	// is sent to /detect-language until the plugin restarts.
+	noDetect atomic.Bool
 }
 
 type uploadKey struct{}
@@ -205,13 +209,51 @@ var (
 // connection, so a check short of windows because of it is tried again.
 var errASRFailed error = markErr("whisper: the server failed on the upload twice")
 
-// serverFailed says whether err is the server's own 5xx answer, and which.
+// serverFailed says whether err is the server's own 5xx answer, or a 200
+// that says it failed (subgen), and which status it came with.
 func serverFailed(err error) (int, bool) {
 	var se statusError
 	if errors.As(err, &se) && se.code >= 500 && se.code <= 599 {
 		return se.code, true
 	}
+	var fa failedAnswer
+	if errors.As(err, &fa) {
+		return http.StatusOK, true
+	}
 	return 0, false
+}
+
+// failedAnswer is a 200 whose body says the server failed on the upload:
+// subgen answers {"status": "error", "message": ...} with 200. It counts as
+// the server's own failure: sent once more, then the window is lost.
+type failedAnswer struct{ msg string }
+
+func (e failedAnswer) Error() string   { return e.msg }
+func (e failedAnswer) Is(t error) bool { return t == ErrASR }
+
+// answerStatus reads a 200 that carries a failure instead of a transcript:
+// subgen's {"status": "error" or "timeout", "message": ...}. nil when body
+// is anything else, which parseTranscript then reads.
+func (w *Whisper) answerStatus(body []byte) error {
+	var a struct {
+		Status   string          `json:"status"`
+		Message  string          `json:"message"`
+		Segments json.RawMessage `json:"segments"`
+	}
+	if json.Unmarshal(body, &a) != nil || a.Segments != nil {
+		return nil
+	}
+	msg := strings.TrimSpace(a.Message)
+	if len(msg) > 300 {
+		msg = msg[:300]
+	}
+	switch strings.ToLower(a.Status) {
+	case "timeout":
+		return fmt.Errorf("%w: %s said it timed out: %s", errASRTimeout, w.Base, msg)
+	case "error":
+		return failedAnswer{fmt.Sprintf("whisper: %s answered 200 with status error: %s", w.Base, msg)}
+	}
+	return nil
 }
 
 type markErr string
@@ -241,8 +283,13 @@ func (w *Whisper) logf(f string, a ...any) {
 	}
 }
 
-// Ready checks GET /asr, which answers "ready" (Whisper Pro ASR) or 405
-// allowing POST (whisper-asr-webservice).
+// subgenGet is what subgen answers GET /asr with, 200 and a list holding
+// "You accessed this request incorrectly via a GET request. See ...".
+const subgenGet = "incorrectly via a get request"
+
+// Ready checks GET /asr, which answers "ready" (Whisper Pro ASR), 405
+// allowing POST (whisper-asr-webservice), or subgen's note that it takes
+// POST only.
 func (w *Whisper) Ready(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -260,7 +307,8 @@ func (w *Whisper) Ready(ctx context.Context) error {
 	if resp.StatusCode == http.StatusMethodNotAllowed && strings.Contains(strings.ToUpper(resp.Header.Get("Allow")), "POST") {
 		return nil
 	}
-	if resp.StatusCode != http.StatusOK || !strings.Contains(strings.ToLower(string(b)), "ready") {
+	low := strings.ToLower(string(b))
+	if resp.StatusCode != http.StatusOK || !strings.Contains(low, "ready") && !strings.Contains(low, subgenGet) {
 		return fmt.Errorf("%w: %s/asr answered %d %q", ErrASR, w.Base, resp.StatusCode, strings.TrimSpace(string(b)))
 	}
 	return nil
@@ -369,6 +417,9 @@ func (w *Whisper) transcribeOnce(ctx context.Context, hc *http.Client, path, lan
 	body, retry, err := w.postFile(ctx, hc, "/asr?"+asrQueryFor(lang, vad), path)
 	if err != nil {
 		return tr, retry, err
+	}
+	if err := w.answerStatus(body); err != nil {
+		return tr, false, err
 	}
 	tr, err = parseTranscript(body)
 	return tr, false, err
@@ -488,7 +539,7 @@ func parseTranscript(body []byte) (Transcript, error) {
 		return Transcript{}, fmt.Errorf("%w: the answer is not the expected JSON: %v", ErrASR, err)
 	}
 	if raw.Segments == nil || raw.Language == nil {
-		return Transcript{}, fmt.Errorf("%w: the answer lacks segments or language; check that the server is Whisper Pro ASR or whisper-asr-webservice and output=json is honoured", ErrASR)
+		return Transcript{}, fmt.Errorf("%w: the answer lacks segments or language; check that the server is Whisper Pro ASR, whisper-asr-webservice or subgen and output=json is honoured", ErrASR)
 	}
 	tr := Transcript{Language: languageCode(*raw.Language), Segments: *raw.Segments}
 	// Without a length, no segment counts as running past the audio.
@@ -561,6 +612,9 @@ func parseTranscript(body []byte) (Transcript, error) {
 			tr.Overruns++
 			continue
 		}
+		if strings.HasPrefix(strings.TrimSpace(s.Text), subgenCredit) {
+			continue // subgen's APPEND line, never speech
+		}
 		if len(s.Text) > maxSegmentText {
 			s.Text = s.Text[:maxSegmentText]
 		}
@@ -599,6 +653,11 @@ func parseTranscript(body []byte) (Transcript, error) {
 	tr.Segments = kept
 	return tr, nil
 }
+
+// subgenCredit starts the line subgen adds after the last segment of every
+// answer when APPEND is on: "Transcribed by whisperAI with <backend>
+// (<model>) on <date>", a few seconds after the speech.
+const subgenCredit = "Transcribed by whisperAI with "
 
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
@@ -697,15 +756,34 @@ func cleanWindowFiles(dataDir string) {
 // and how sure it is, 0 to 1. A window with no speech answers with
 // confidence 0. Errors are typed as for Transcribe; a dropped connection is
 // not sent again: the next search asks again.
+//
+// A server that names a language with no confidence (subgen) can't be used
+// for this: after the first such answer, it is logged once and nothing more
+// is sent here until the plugin restarts, so untagged tracks aren't offered.
 func (w *Whisper) DetectLanguage(ctx context.Context, path string) (string, float64, error) {
+	if w.noDetect.Load() {
+		return "", 0, errNoConfidence
+	}
 	c := *w.HTTP
 	c.Timeout = asrDetectTimeout
 	body, _, err := w.postFile(ctx, &c, "/detect-language", path)
 	if err != nil {
 		return "", 0, err
 	}
-	return parseDetection(body)
+	lang, conf, err := parseDetection(body)
+	if errors.Is(err, errNoConfidence) && !w.noDetect.Swap(true) {
+		w.logf("Whisper server %s names a language with no confidence (subgen does), so untagged audio tracks can't be checked with it and aren't offered for writing, until the plugin restarts", w.Base)
+	}
+	return lang, conf, err
 }
+
+// DetectOff says the server gave a language with no confidence, so no more
+// language checks are sent to it until the plugin restarts.
+func (w *Whisper) DetectOff() bool { return w.noDetect.Load() }
+
+// errNoConfidence is a /detect-language answer that names a language with
+// no confidence, as subgen's does.
+var errNoConfidence = fmt.Errorf("%w: the language answer has a language but no confidence", ErrASR)
 
 // parseDetection reads a /detect-language answer. Whisper Pro ASR sends the
 // code as detected_language and language; servers built on
@@ -720,6 +798,14 @@ func parseDetection(body []byte) (string, float64, error) {
 	}
 	if err := json.Unmarshal(body, &a); err != nil {
 		return "", 0, fmt.Errorf("%w: the language answer is not JSON: %v", ErrASR, err)
+	}
+	if a.Confidence == nil {
+		// subgen sends the code and name only; its errors say "und".
+		for _, c := range []string{a.Code, a.Language} {
+			if l := strings.ToLower(strings.TrimSpace(c)); validLang(l) && l != "und" {
+				return "", 0, errNoConfidence
+			}
+		}
 	}
 	if a.Confidence == nil || math.IsNaN(*a.Confidence) || *a.Confidence < 0 || *a.Confidence > 1 {
 		return "", 0, fmt.Errorf("%w: the language answer has no confidence from 0 to 1", ErrASR)

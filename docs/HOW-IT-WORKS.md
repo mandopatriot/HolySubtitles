@@ -37,7 +37,10 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   checks). The first piece that names a language with a confidence of 0.9
   or more settles it; after one that is unsure or heard no speech the next
   goes, up to three, and a language at least two of them name at 0.8 or
-  more is taken. A later search
+  more is taken. A server that names the language with no confidence
+  (subgen) can't settle a check: after its first such answer the plugin
+  says so once in the log and sends no more checks until it restarts, so
+  untagged tracks aren't offered with it. A later search
   (or **Look for subtitles**) then offers it. A language a tagged dialogue
   track in the same file already has is never taken for an untagged one,
   since that is most likely another mix of the same dialogue. A check that
@@ -208,6 +211,9 @@ given up. A subtitle that was checked and left alone is not tried again.
   per check.
 - **Phrase timings are rougher.** Without word timings the plugin times
   whole phrases, which in testing were off by up to half a second per file.
+  subgen sends phrases only (it builds them from Faster-Whisper's words but
+  leaves the words out of its answer), so it is read this way too; how
+  close its phrases are has not been measured yet.
   It then moves a subtitle only when it is off by 1 second or more, so a
   subtitle that is already right is never moved by the server's own error.
   Subtitles written from phrase timings can be up to half a second off too.

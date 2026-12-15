@@ -385,3 +385,25 @@ func TestDetectShortVideo(t *testing.T) {
 		t.Errorf("%+v %v, reads %+v; want en from 0", r, err, av.reads)
 	}
 }
+
+// offDetect is a server that gave a language with no confidence (subgen).
+type offDetect struct{ fakeDetect }
+
+func (o *offDetect) DetectOff() bool { return true }
+
+// A server with no confidence (subgen) ends a check at its first window,
+// nothing kept, and no more checks are queued.
+func TestDetectNoConfidence(t *testing.T) {
+	f := &fakeDetect{answers: []detectAnswer{{"", 0, errNoConfidence}, {"en", 0.99, nil}}}
+	d, _ := newTestDetector(t, f)
+	r, err := d.check(context.Background(), detectJob{full: "x", track: engTrack()})
+	if !errors.Is(err, errNoConfidence) || r.At != 0 || f.calls != 1 {
+		t.Errorf("%+v %v after %d calls, want errNoConfidence after 1", r, err, f.calls)
+	}
+	off := &offDetect{}
+	d, _ = newTestDetector(t, off)
+	d.ask(detectKey{Path: "Film.mkv", Track: 2}, "x", engTrack())
+	if d.waiting() != 0 {
+		t.Errorf("%d checks queued for a server with no confidence", d.waiting())
+	}
+}
