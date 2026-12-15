@@ -124,9 +124,23 @@ func (d *langDetector) result(k detectKey) (detection, bool) {
 	return r, ok
 }
 
-// ask queues a check of k unless one is waiting or running. It never
-// blocks: with detectMaxQueued waiting, the next search asks again.
+// detectOff is an ASR that can say it gives no usable language checks
+// (Whisper.DetectOff, for subgen).
+type detectOff interface{ DetectOff() bool }
+
+// off says the server gives no usable language checks.
+func (d *langDetector) off() bool {
+	o, ok := d.asr.(detectOff)
+	return ok && o.DetectOff()
+}
+
+// ask queues a check of k unless one is waiting or running, or the server
+// gives no confidence. It never blocks: with detectMaxQueued waiting, the
+// next search asks again.
 func (d *langDetector) ask(k detectKey, full string, t media.Track) {
+	if d.off() {
+		return // Whisper.DetectLanguage logged why, once
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	id := k.String()
@@ -217,6 +231,11 @@ func (d *langDetector) check(ctx context.Context, j detectJob) (detection, error
 		lang, conf, err := d.window(ctx, fmt.Sprintf("language check of %s, track %d, window %d of %d", j.key.Path, j.key.Track, i+1, detectWindows), v, j.track, st, durMs)
 		if ctx.Err() != nil {
 			return detection{}, ctx.Err()
+		}
+		if errors.Is(err, errNoConfidence) {
+			// The server can't say how sure it is (subgen): no window can
+			// vote, so none more is cut or sent, and nothing is kept.
+			return detection{}, err
 		}
 		if errors.Is(err, errASRTimeout) {
 			// The server is stuck on it: send it nothing more, and don't
@@ -336,6 +355,8 @@ func (d *langDetector) saveLocked() {
 func (d *langDetector) untaggedLanguage(k detectKey, tracks []media.Track) (lang string, known bool, why string) {
 	r, ok := d.result(k)
 	switch {
+	case !ok && d.off():
+		return "", true, "the Whisper server names languages with no confidence (subgen), so untagged tracks can't be checked until the plugin restarts"
 	case !ok:
 		return "", false, "its language hasn't been checked yet"
 	case r.Lang == "":

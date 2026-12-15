@@ -37,7 +37,10 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   checks). The first piece that names a language with a confidence of 0.9
   or more settles it; after one that is unsure or heard no speech the next
   goes, up to three, and a language at least two of them name at 0.8 or
-  more is taken. A later search
+  more is taken. A server that names the language with no confidence
+  (subgen) can't settle a check: after its first such answer the plugin
+  says so once in the log and sends no more checks until it restarts, so
+  untagged tracks aren't offered with it. A later search
   (or **Look for subtitles**) then offers it. A language a tagged dialogue
   track in the same file already has is never taken for an untagged one,
   since that is most likely another mix of the same dialogue. A check that
@@ -210,6 +213,16 @@ given up. A subtitle that was checked and left alone is not tried again.
   whole phrases, which in testing were off by up to half a second per file.
   It then moves a subtitle only when it is off by 1 second or more, so a
   subtitle that is already right is never moved by the server's own error.
+  subgen sends phrases only (it times them by words but leaves the words
+  out of its answer), so it is read this way too. On 7 subtitles (3 films,
+  4 episodes; subgen's whisper.cpp image, large-v3-turbo-q5_0) its phrases
+  read within 0.22 seconds of Faster-Whisper's word timings, 0.07 seconds
+  at the median, with no lean either way; shifts of 1.2 and 2.5 seconds
+  were all fixed to within 0.02 seconds. Subtitles it writes start earlier
+  than that: its whisper.cpp segments run back to back with no gap, so a
+  line that follows a pause starts in the silence before it. On one episode
+  (Secret Invasion S01E02) 30% of written lines started more than half a
+  second early, and the median line was 0.31 seconds off.
   Subtitles written from phrase timings can be up to half a second off too.
 
 The plugin asks for word timings on every call and uses them whenever the

@@ -385,3 +385,40 @@ func TestDetectShortVideo(t *testing.T) {
 		t.Errorf("%+v %v, reads %+v; want en from 0", r, err, av.reads)
 	}
 }
+
+// offDetect is a server that gave a language with no confidence (subgen).
+type offDetect struct{ fakeDetect }
+
+func (o *offDetect) DetectOff() bool { return true }
+
+// A server with no confidence (subgen) ends a check at its first window,
+// nothing kept, and no more checks are queued.
+func TestDetectNoConfidence(t *testing.T) {
+	f := &fakeDetect{answers: []detectAnswer{{"", 0, errNoConfidence}, {"en", 0.99, nil}}}
+	d, _ := newTestDetector(t, f)
+	r, err := d.check(context.Background(), detectJob{full: "x", track: engTrack()})
+	if !errors.Is(err, errNoConfidence) || r.At != 0 || f.calls != 1 {
+		t.Errorf("%+v %v after %d calls, want errNoConfidence after 1", r, err, f.calls)
+	}
+	off := &offDetect{}
+	d, _ = newTestDetector(t, off)
+	d.ask(detectKey{Path: "Film.mkv", Track: 2}, "x", engTrack())
+	if d.waiting() != 0 {
+		t.Errorf("%d checks queued for a server with no confidence", d.waiting())
+	}
+}
+
+// With the server's checks off, an unchecked untagged track is known not to
+// be offered, and says why; a check made before still counts.
+func TestUntaggedLanguageDetectOff(t *testing.T) {
+	d, _ := newTestDetector(t, &offDetect{})
+	k := detectKey{Path: "Film.mkv", Track: 2}
+	lang, known, why := d.untaggedLanguage(k, nil)
+	if lang != "" || !known || !strings.Contains(why, "no confidence") {
+		t.Errorf("%q %v %q", lang, known, why)
+	}
+	d.known[k.String()] = detection{Lang: "fr", Confidence: 0.95, At: d.now().Unix()}
+	if lang, known, _ := d.untaggedLanguage(k, nil); lang != "fr" || !known {
+		t.Errorf("checked before: %q %v", lang, known)
+	}
+}
