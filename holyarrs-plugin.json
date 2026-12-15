@@ -13,7 +13,7 @@
     "With word timings (Faster-Whisper, WhisperX, INTEL-WHISPER with word timestamps on), sync fixes offsets from 0.3 s; with phrases, from 1 second (subgen: 0.5 s).",
     "Its status page on the plugin's card shows the Whisper server, the queue, and recent syncs and transcriptions."
   ],
-  "whats_new": "With subgen, sync now fixes offsets from 0.5 s. A subtitle made for another cut is fixed only with word timings: with phrase timings it is left alone, since phrases placed its breaks too roughly.",
+  "whats_new": "With subgen, a subtitle off by one shift is now fixed from 0.5 s, when every piece of a check came from subgen. A subtitle made for another cut is fixed only with word timings: with phrase timings it is left alone, since phrases placed its breaks too roughly.",
   "licence": "AGPL-3.0",
   "category": "Subtitles",
   "repo": "https://github.com/mandopatriot/whisper-subtitles",
