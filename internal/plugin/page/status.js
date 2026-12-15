@@ -69,7 +69,7 @@
   // HolyArrs can do that (1.4.0 and newer), else plain text.
   function fileName(file, titleID) {
     var name;
-    if (!inline && titleID > 0) {
+    if (!inline && Number.isSafeInteger(titleID) && titleID > 0) {
       name = el('button', 'name go', file);
       name.type = 'button';
       name.setAttribute('data-key', titleID + '/' + file);

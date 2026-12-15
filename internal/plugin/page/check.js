@@ -7,8 +7,12 @@
   // queues the title and answers with whisperCheckAnswer({state, text}).
   // Nothing is loaded until that click.
   var $ = function (id) { return document.getElementById(id); };
+  // The title id is taken as a number, never as the address's own text: only
+  // a positive whole number reaches the file name it loads or the path it
+  // asks HolyArrs for.
   var m = /[?&]title_id=([1-9][0-9]{0,11})(?:&|$)/.exec(location.search);
-  var id = m ? m[1] : '';
+  var n = m ? parseInt(m[1], 10) : 0;
+  var id = Number.isSafeInteger(n) && n > 0 ? n : 0;
   var cls = { queued: 'ok', already: 'info', limited: 'wait', off: 'wait', unknown: 'fail' };
   var busy = false;
 

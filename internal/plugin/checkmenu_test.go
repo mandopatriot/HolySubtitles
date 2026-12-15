@@ -206,8 +206,22 @@ func TestCheckScriptLoadsOnClick(t *testing.T) {
 			t.Errorf("check.js uses %s", risky)
 		}
 	}
-	if !strings.Contains(s, "/[?&]title_id=([1-9][0-9]{0,11})(?:&|$)/") {
-		t.Error("check.js must take only a plain title id from its address")
+	// The id from the address is a plain number by its pattern, then a
+	// positive safe integer, and only that number reaches the file name and
+	// the path.
+	for _, want := range []string{
+		"/[?&]title_id=([1-9][0-9]{0,11})(?:&|$)/",
+		"var n = m ? parseInt(m[1], 10) : 0;",
+		"var id = Number.isSafeInteger(n) && n > 0 ? n : 0;",
+		"s.setAttribute('src', 'check-' + id + '.js');",
+		"path: '/api/v1/titles/' + id }",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("check.js lacks %q", want)
+		}
+	}
+	if strings.Contains(s, "m[1] +") || strings.Contains(s, "+ m[1]") || strings.Contains(s, "location.search +") {
+		t.Error("check.js puts the address's own text into a URL")
 	}
 }
 
