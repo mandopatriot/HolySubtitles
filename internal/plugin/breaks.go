@@ -221,13 +221,6 @@ func fitWithBreaks(r FitResult, segs []fitSegment, anchors, before []anchor, can
 		r.TooFew = true
 		return fail(f, a...)
 	}
-	// Phrase timings place breaks too roughly: in testing they fixed 2 of
-	// 11 subtitles with two breaks and left one with 42% of its lines over
-	// a second out. A subtitle heard at different shifts is left alone, and
-	// never given one shift for all its parts.
-	if !words {
-		return fail("parts of the video are heard at different shifts, as in a subtitle made for another cut; breaks are fixed only with word timings")
-	}
 	switch {
 	case r.Usable < fitMinUsable:
 		return tooFew("only %d windows have %d or more matched lines (need %d)", r.Usable, fitMinAnchors, fitMinUsable)
@@ -243,6 +236,14 @@ func fitWithBreaks(r FitResult, segs []fitSegment, anchors, before []anchor, can
 		return fail("%d breaks, over HolyArrs's %d", len(segs)-1, maxBreaks)
 	case abs64(segs[0].OffsetMs) > fitMaxOffsetMs:
 		return fail("the shift at the start, %d ms, is over HolyArrs's %d ms limit", segs[0].OffsetMs, fitMaxOffsetMs)
+	}
+	// Phrase timings place breaks too roughly: in testing they fixed 2 of
+	// 11 subtitles with two breaks and left one with 42% of its lines over
+	// a second out. A subtitle heard at different shifts is left alone, and
+	// never given one shift for all its parts. The too-few rules above go
+	// first, so a check that lost windows is still tried again.
+	if !words {
+		return fail("parts of the video are heard at different shifts, as in a subtitle made for another cut; breaks are fixed only with word timings")
 	}
 	if perMin, ok := steadyDrift(segs, anchors, at); ok {
 		return fail("the shift drifts steadily, %+d ms a minute, as from a frame rate not tried, rather than changing at breaks", perMin)
@@ -605,6 +606,9 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			var na, nb int
 			var other []anchor
 			switch {
+			case w.Err == nil && heardIn(w, subLang) && r.words && !w.Tr.Words && !shortWindow(w):
+				// Breaks are placed only by word timings (fitWithBreaks).
+				return nil, rule("break %d: the probe at %s came back without word timings; breaks are fixed only with word timings", s, srtStamp(start))
 			case w.Err == nil && heardIn(w, subLang):
 				na, nb, other = add(anchorsFor(r.cands, []WindowText{w}, []bool{true}, r.k, r.words))
 				heardSpans = append(heardSpans, [2]float64{float64(w.BaseMs), float64(w.BaseMs + durMs)})

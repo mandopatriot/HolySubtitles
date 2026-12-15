@@ -148,6 +148,47 @@ func TestFitBreaksNeedWords(t *testing.T) {
 	}
 }
 
+// The too-few rules come before the phrase refusal, so a phrase-timed
+// check that lost windows is still marked TooFew and tried again.
+func TestFitBreaksNeedWordsTooFew(t *testing.T) {
+	cues, place := grown(41, 700, 2000, 4500)
+	wins := windowsOf(cutAV(cues, place, false, 41))
+	for i, b := range map[int]float64{3: 9000, 4: -5000, 9: 15000, 10: -9000} {
+		wins[i] = hear(cues, filmMs, 1, b, "en", 41)[i]
+	}
+	r := fitSubtitle(cues, "en", wins)
+	if r.Sync || !r.TooFew || len(r.Segments) < 2 || strings.Contains(r.Reason, "word timings") {
+		t.Fatalf("%s (too few %v)", r, r.TooFew)
+	}
+}
+
+// A probe that comes back without word timings, in a check timed by
+// words, leaves the subtitle alone: breaks are placed only by words.
+func TestCheckBreakProbeWithoutWords(t *testing.T) {
+	cues, place := grown(47, 700, 2000, 4500)
+	r := breakRig(t, cues, place, true, 47)
+	usual := map[int64]bool{}
+	for _, st := range media.WindowStarts(filmMs) {
+		usual[st] = true
+	}
+	hear := r.av.hearAt
+	r.av.hearAt = func(st int64) Transcript {
+		tr := hear(st)
+		if !usual[st] {
+			tr.Words = false
+			for i := range tr.Segments {
+				tr.Segments[i].Words = nil
+			}
+		}
+		return tr
+	}
+	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "came back without word timings") {
+		t.Fatalf("%v\n%s", err, r.log)
+	}
+	r.noSync(t)
+	r.noWindowFiles(t)
+}
+
 // One window heard at another shift is noise: one offset, no break.
 func TestFitNoisyWindowIsNoBreak(t *testing.T) {
 	cues := film(43, filmMs)
