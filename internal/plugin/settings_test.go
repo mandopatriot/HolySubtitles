@@ -72,9 +72,14 @@ func TestSettingsMovies101CarriesOver(t *testing.T) {
 		if s.ThresholdMovies != c.want || s.ThresholdMovies14 != c.w14 {
 			t.Errorf("%s: movies %d, 1.4 %d; want %d, %d", c.name, s.ThresholdMovies, s.ThresholdMovies14, c.want, c.w14)
 		}
-		logged := strings.Contains(strings.Join(warn, "\n"), "is used for HolyArrs 1.4 scores too")
+		all := strings.Join(warn, "\n")
+		logged := strings.Contains(all, "is used for HolyArrs 1.4 scores too")
 		if logged != c.carriedLog {
 			t.Errorf("%s: carry-over logged %t, want %t (%v)", c.name, logged, c.carriedLog, warn)
+		}
+		// An unreadable new value warns about itself, and only once.
+		if bad := strings.Contains(c.name, "with its warning"); bad != (strings.Count(all, "setting threshold_movies_v14=") == 1) {
+			t.Errorf("%s: warnings %v", c.name, warn)
 		}
 	}
 }
