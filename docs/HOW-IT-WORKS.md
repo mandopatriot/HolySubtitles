@@ -291,7 +291,7 @@ says so once in the log; use **Check these titles** instead.
 
 ## Status page
 
-Open the plugin's card on the **Plugins** page to see its status page.
+Open the plugin's card under **Add-ons** (the **Plugins** page before HolyArrs 1.4.0) to see its status page.
 Only the owner can open it, unless the owner lets admins or everyone in
 (HolyArrs 1.4.0 and newer), and it is read only. It shows:
 
@@ -328,5 +328,5 @@ fails to load.
 
 Version 1.4.0 added the page, so updating to it asks once for **Can add
 pages and tools** (`pages.add`). HolyArrs keeps the plugin stopped until
-you approve it on the Plugins page, so no syncing or writing happens in
+you approve it on the plugin's card, so no syncing or writing happens in
 between.
