@@ -32,15 +32,47 @@ func TestSettingsValues(t *testing.T) {
 		"CHECK_TITLES":        "12, 34;12 x -3",
 		"CHECK_ONLY":          "true",
 	}))
-	if s.ASRURL != "http://whisper.example.lan:9000" || s.ThresholdEpisodes != 90 || s.ThresholdMovies != 101 ||
+	if s.ASRURL != "http://whisper.example.lan:9000" || s.ThresholdEpisodes != 90 || s.ThresholdMovies != 101 || s.ThresholdMovies14 != 101 ||
 		s.Jobs != 4 || s.JobTimeoutMinutes != 1440 || !s.CheckOnly {
 		t.Errorf("got %+v", s)
 	}
 	if !reflect.DeepEqual(s.CheckTitles, []int64{12, 34}) || s.CheckTitlesRaw != "12, 34;12 x -3" {
 		t.Errorf("check_titles = %v (%q)", s.CheckTitles, s.CheckTitlesRaw)
 	}
-	if len(warn) != 2 { // "x" and "-3"
-		t.Errorf("warnings %v, want 2", warn)
+	if len(warn) != 3 { // "x", "-3", and 101 carried over to threshold_movies_v14
+		t.Errorf("warnings %v, want 3", warn)
+	}
+}
+
+// An old movie threshold of 101 ("check every subtitle") carries over to
+// the HolyArrs 1.4 one while that is at its default; HolyArrs sends the
+// default for a setting never saved, the same as one saved at it.
+func TestSettingsMovies101CarriesOver(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		old, v14   string
+		want, w14  int
+		carriedLog bool
+	}{
+		{"101, new left at its default", "101", "97", 101, 101, true},
+		{"101, new not sent", "101", "", 101, 101, true},
+		{"101, new set by the owner", "101", "90", 101, 90, false},
+		{"101, new set to 101 too", "101", "101", 101, 101, false},
+		{"101, new set to 98", "101", "98", 101, 98, false},
+		{"default 86", "86", "97", 86, 97, false},
+		{"100", "100", "97", 100, 97, false},
+		{"0", "0", "97", 0, 97, false},
+		{"out of range falls back to 86", "102", "97", 86, 97, false},
+		{"nothing sent", "", "", 86, 97, false},
+	} {
+		s, warn := readSettings(env(map[string]string{"THRESHOLD_MOVIES": c.old, "THRESHOLD_MOVIES_V14": c.v14}))
+		if s.ThresholdMovies != c.want || s.ThresholdMovies14 != c.w14 {
+			t.Errorf("%s: movies %d, 1.4 %d; want %d, %d", c.name, s.ThresholdMovies, s.ThresholdMovies14, c.want, c.w14)
+		}
+		logged := strings.Contains(strings.Join(warn, "\n"), "is used for HolyArrs 1.4 scores too")
+		if logged != c.carriedLog {
+			t.Errorf("%s: carry-over logged %t, want %t (%v)", c.name, logged, c.carriedLog, warn)
+		}
 	}
 }
 
@@ -73,7 +105,13 @@ func TestSettingsEdges(t *testing.T) {
 		{"JOBS", "4.0", func(s Settings) int { return s.Jobs }, 4},
 		{"JOB_TIMEOUT_MINUTES", "1", func(s Settings) int { return s.JobTimeoutMinutes }, 1},
 	} {
-		s, warn := readSettings(env(map[string]string{c.key: c.val}))
+		s, all := readSettings(env(map[string]string{c.key: c.val}))
+		var warn []string // the 101 carry-over note is TestSettingsMovies101CarriesOver's
+		for _, w := range all {
+			if !strings.Contains(w, "is used for HolyArrs 1.4 scores too") {
+				warn = append(warn, w)
+			}
+		}
 		if got := c.get(s); got != c.want || len(warn) != 0 {
 			t.Errorf("%s=%q: got %d (warnings %v), want %d", c.key, c.val, got, warn, c.want)
 		}

@@ -69,6 +69,14 @@ release with or without a known frame rate (92 or 93 before, 97 or 100
 now). The one difference is a hash match, which scores 100 from 1.4.0 and
 is skipped, since it was made for that very file.
 
+If **Movies (scores from before 1.4)** is 101 (check every subtitle) and
+**Movies (HolyArrs 1.4+ scores)** is at its default 97, the plugin uses
+101 for both, so checking every movie subtitle carries over from before
+1.5.0, when there was one movie threshold. The log says so at start.
+HolyArrs sends a setting you never saved as its default, so the plugin
+can't tell 97 left alone from 97 chosen: to keep 101 for older scores and
+trust 1.4 scores, set the 1.4 one to any value but 97, such as 96 or 98.
+
 ## Sync jobs at once
 
 `jobs`. How many syncs run at once, 1 to 4. Audio still goes to the server

@@ -71,6 +71,16 @@ func readSettings(getenv func(string) string) (Settings, []string) {
 		Jobs:              num("jobs", defJobs, minJobs, maxJobs),
 		JobTimeoutMinutes: num("job_timeout_minutes", defJobTimeoutMinutes, minTimeoutMin, maxTimeoutMin),
 	}
+	// An owner who set the old movie threshold to 101 ("check every
+	// subtitle") before 1.5.0 split it keeps checking every movie subtitle
+	// on HolyArrs 1.4's scores too. HolyArrs fills in defaults, so a new
+	// setting left alone reads as its default: 97 here follows an old 101.
+	// Any other value of the new setting is the owner's own and is kept.
+	if s.ThresholdMovies == maxThreshold && s.ThresholdMovies14 == defThresholdMovies14 {
+		s.ThresholdMovies14 = maxThreshold
+		warn = append(warn, fmt.Sprintf("setting threshold_movies is %d (check every subtitle) and threshold_movies_v14 is at its default %d, so %d is used for HolyArrs 1.4 scores too; set threshold_movies_v14 to another value to change that",
+			maxThreshold, defThresholdMovies14, maxThreshold))
+	}
 	if u := strings.TrimRight(get("asr_url"), "/"); u != "" {
 		p, err := url.Parse(u)
 		if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" || p.User != nil || p.RawQuery != "" || p.Fragment != "" {
