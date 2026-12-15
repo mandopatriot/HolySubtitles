@@ -67,8 +67,8 @@ All settings, with ranges and details: [docs/SETTINGS.md](docs/SETTINGS.md).
 ## More
 
 - [How it works](docs/HOW-IT-WORKS.md): writing subtitles, sync, another
-  cut, word and phrase timings, what is checked, an away server, the status
-  page.
+  cut, word and phrase timings, what is checked, an away server, checking a
+  title from its menu, the status page.
 - [Settings](docs/SETTINGS.md): every setting.
 - [Troubleshooting](docs/TROUBLESHOOTING.md): log lines and what they mean.
 - [Resources](docs/RESOURCES.md): memory, CPU and file limits, measured.
