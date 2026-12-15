@@ -1,0 +1,281 @@
+package plugin
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// menuApp is an app whose HolyArrs knows title 42 (a movie), 43 (a show)
+// and 7 (an artist), and counts the title lookups it gets.
+func menuApp(t *testing.T, set Settings) (*app, *syncBuf, *atomic.Int32, *time.Time) {
+	t.Helper()
+	var lookups atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" || r.Method != http.MethodGet {
+			http.Error(w, `{"error":"no"}`, http.StatusUnauthorized)
+			return
+		}
+		titles := map[string]string{
+			"/api/v1/titles/42": `{"id":42,"kind":"movie","name":"Arrival","ids":{}}`,
+			"/api/v1/titles/43": `{"id":43,"kind":"show","name":"Severance"}`,
+			"/api/v1/titles/7":  `{"id":7,"kind":"artist","name":"Someone"}`,
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/v1/titles/") && !strings.HasSuffix(r.URL.Path, "/subtitles") {
+			lookups.Add(1)
+		}
+		if b, ok := titles[r.URL.Path]; ok {
+			io.WriteString(w, b)
+			return
+		}
+		http.Error(w, `{"error":"no such Title"}`, http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+	ha, err := newHolyArrs(srv.URL, "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := &syncBuf{}
+	a, err := newApp(t.TempDir(), set, ha, library(t), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	a.clock = func() time.Time { return now }
+	return a, log, &lookups, &now
+}
+
+func TestMenuCheck(t *testing.T) {
+	ctx := context.Background()
+	a, log, lookups, now := menuApp(t, readySettings())
+
+	if got := a.menuCheck(ctx, 42); got.State != "queued" {
+		t.Fatalf("first ask: %+v", got)
+	}
+	if len(a.st.Pending) != 1 || a.st.Pending[0] != (Job{TitleID: 42, Manual: true}) {
+		t.Errorf("queued %+v, want one whole-title check of 42", a.st.Pending)
+	}
+	if !strings.Contains(log.String(), "title 42 (Arrival): its subtitles are queued for a check from its menu") {
+		t.Errorf("log:\n%s", log)
+	}
+	// Queued: asked again, it is not queued twice, and HolyArrs isn't asked.
+	// The 10-minute gap is cleared first, so only the queue says "already".
+	delete(a.st.MenuQueued, 42)
+	before := lookups.Load()
+	if got := a.menuCheck(ctx, 42); got.State != "already" || !strings.Contains(got.Text, "being checked") || len(a.st.Pending) != 1 || lookups.Load() != before {
+		t.Errorf("while queued: %+v, %d queued, %d lookups", got, len(a.st.Pending), lookups.Load()-before)
+	}
+	// Running counts too.
+	a.st.Pending = nil
+	a.inFlight[Job{TitleID: 42, Manual: true}] = true
+	if got := a.menuCheck(ctx, 42); got.State != "already" || !strings.Contains(got.Text, "being checked") {
+		t.Errorf("while running: %+v", got)
+	}
+	delete(a.inFlight, Job{TitleID: 42, Manual: true})
+	a.st.MenuQueued[42] = now.UnixMilli()
+	// Done, but asked again within 10 minutes: already, with when.
+	*now = now.Add(4 * time.Minute)
+	if got := a.menuCheck(ctx, 42); got.State != "already" || !strings.Contains(got.Text, "4 minutes ago") || len(a.st.Pending) != 0 {
+		t.Errorf("4 minutes later: %+v", got)
+	}
+	*now = now.Add(7 * time.Minute)
+	if got := a.menuCheck(ctx, 42); got.State != "queued" {
+		t.Errorf("11 minutes later: %+v", got)
+	}
+	// A show is checked; an artist, an unknown id and a wrong answer are not.
+	if got := a.menuCheck(ctx, 43); got.State != "queued" {
+		t.Errorf("show: %+v", got)
+	}
+	for _, id := range []int64{7, 999} {
+		if got := a.menuCheck(ctx, id); got.State != "unknown" {
+			t.Errorf("title %d: %+v", id, got)
+		}
+	}
+	if len(a.st.Pending) != 2 {
+		t.Errorf("queued %+v", a.st.Pending)
+	}
+}
+
+// At most menuPerHour asks reach HolyArrs in an hour, unknown titles
+// included, so a looping page can't keep it or the queue busy.
+func TestMenuCheckLimit(t *testing.T) {
+	ctx := context.Background()
+	a, _, lookups, now := menuApp(t, readySettings())
+	for i := range menuPerHour {
+		if got := a.menuCheck(ctx, int64(1000+i)); got.State != "unknown" {
+			t.Fatalf("ask %d: %+v", i, got)
+		}
+	}
+	if got := a.menuCheck(ctx, 42); got.State != "limited" || lookups.Load() != menuPerHour || len(a.st.Pending) != 0 {
+		t.Errorf("over the limit: %+v, %d lookups", got, lookups.Load())
+	}
+	*now = now.Add(time.Hour)
+	if got := a.menuCheck(ctx, 42); got.State != "queued" {
+		t.Errorf("an hour later: %+v", got)
+	}
+}
+
+func TestMenuCheckOff(t *testing.T) {
+	ctx := context.Background()
+	set := readySettings()
+	set.Sync = false
+	a, _, lookups, _ := menuApp(t, set)
+	if got := a.menuCheck(ctx, 42); got.State != "off" || lookups.Load() != 0 || len(a.st.Pending) != 0 {
+		t.Errorf("sync off: %+v", got)
+	}
+	set = readySettings()
+	set.ASRURL = ""
+	a, _, lookups, _ = menuApp(t, set)
+	if got := a.menuCheck(ctx, 42); got.State != "off" || lookups.Load() != 0 {
+		t.Errorf("no server: %+v", got)
+	}
+}
+
+func TestCheckPageFiles(t *testing.T) {
+	var asked []int64
+	p := newPageServer(nil, func() any { return statusData{} }, t.Logf)
+	// Without a check function there is no check page at all.
+	for _, f := range []string{checkHTML, checkJS, "check-42.js"} {
+		if got := p.ask(context.Background(), f); got.Status != http.StatusNotFound {
+			t.Errorf("no check: %s answered %d", f, got.Status)
+		}
+	}
+	if d := p.decl(); len(d) != 1 || d[0].ID != statusPageID || d[0].OnTitles != nil {
+		t.Errorf("no check: declared %+v", d)
+	}
+	p.check = func(_ context.Context, id int64) checkAnswer {
+		asked = append(asked, id)
+		return checkAnswer{"queued", `</script><b>"x"</b>`}
+	}
+	d := p.decl()
+	if len(d) != 2 || d[1].ID != checkPageID || d[1].File != checkHTML || d[1].Title != "Check this title's subtitles" || fmt.Sprint(d[1].OnTitles) != "[movie show]" {
+		t.Errorf("declared %+v", d)
+	}
+	if f := p.ask(context.Background(), checkHTML); f.Status != http.StatusOK || f.Type != "text/html" ||
+		!bytes.Contains(f.Body, []byte(statusHead)) || !bytes.Contains(f.Body, []byte(`href="status.css"`)) || !bytes.Contains(f.Body, []byte(`src="check.js"`)) ||
+		bytes.Contains(f.Body, []byte(statusHeadMark)) || bytes.Contains(f.Body, []byte("check-")) {
+		t.Errorf("check.html: %d %s", f.Status, f.Type)
+	}
+	if f := p.ask(context.Background(), checkJS); f.Status != http.StatusOK || f.Type != "text/javascript" || !bytes.Equal(f.Body, checkScript) {
+		t.Errorf("check.js: %d", f.Status)
+	}
+	f := p.ask(context.Background(), "check-42.js")
+	if f.Status != http.StatusOK || f.Type != "text/javascript" || bytes.ContainsAny(f.Body, "<>") {
+		t.Fatalf("check-42.js: %d %q", f.Status, f.Body)
+	}
+	var a checkAnswer
+	if s := string(f.Body); !strings.HasPrefix(s, "whisperCheckAnswer(") || json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(s, "whisperCheckAnswer("), ");\n")), &a) != nil || a.Text != `</script><b>"x"</b>` {
+		t.Errorf("check-42.js read back %+v from %q", a, f.Body)
+	}
+	// Only a plain id queues anything.
+	for _, bad := range []string{"check-0.js", "check-042.js", "check-4a.js", "check--4.js", "check-1234567890123.js", "check-42.js.js", "x/check-42.js", "check-42.JS", "check-.js"} {
+		if f := p.ask(context.Background(), bad); f.Status != http.StatusNotFound {
+			t.Errorf("%q answered %d", bad, f.Status)
+		}
+	}
+	if fmt.Sprint(asked) != "[42]" {
+		t.Errorf("checked %v", asked)
+	}
+	// After HolyArrs refused on_titles, the page is gone.
+	p.noMenu = true
+	if f := p.ask(context.Background(), "check-42.js"); f.Status != http.StatusNotFound || len(p.decl()) != 1 {
+		t.Errorf("no menu: %d, %+v", f.Status, p.decl())
+	}
+}
+
+// check.js loads check-<id>.js only from the Check now click, never as the
+// page loads, and renders with textContent.
+func TestCheckScriptLoadsOnClick(t *testing.T) {
+	s := string(checkScript)
+	click := strings.Index(s, "addEventListener('click'")
+	load := strings.Index(s, "setAttribute('src', 'check-'")
+	if click < 0 || load < click || strings.Count(s, "setAttribute('src'") != 1 {
+		t.Error("check.js must load check-<id>.js only inside its click handler")
+	}
+	for _, risky := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "fetch(", "XMLHttpRequest", "location.href =", ".src"} {
+		if strings.Contains(s, risky) {
+			t.Errorf("check.js uses %s", risky)
+		}
+	}
+	if !strings.Contains(s, "/[?&]title_id=([1-9][0-9]{0,11})(?:&|$)/") {
+		t.Error("check.js must take only a plain title id from its address")
+	}
+}
+
+// HolyArrs before 1.4.0 refuses a page list with on_titles: the plugin
+// declares the status page alone, once, and logs why.
+func TestPageDeclOldHolyArrs(t *testing.T) {
+	var (
+		mu   sync.Mutex
+		puts []string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPut:
+			b, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			puts = append(puts, string(b))
+			mu.Unlock()
+			if bytes.Contains(b, []byte("on_titles")) {
+				http.Error(w, `{"error":"json: unknown field \"on_titles\""}`, http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			time.Sleep(20 * time.Millisecond)
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer srv.Close()
+	ha, _ := newHolyArrs(srv.URL, "tok")
+	log := &syncBuf{}
+	p := newPageServer(ha, func() any { return statusData{} }, func(f string, a ...any) { fmt.Fprintf(log, f+"\n", a...) })
+	p.check = func(context.Context, int64) checkAnswer { return checkAnswer{} }
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	p.run(ctx)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(puts) != 2 || !strings.Contains(puts[0], `"on_titles":["movie","show"]`) || strings.Contains(puts[1], "check") || !strings.Contains(puts[1], `"id":"status"`) {
+		t.Errorf("declared %q", puts)
+	}
+	if strings.Count(log.String(), "Check this title's subtitles is left out") != 1 {
+		t.Errorf("log:\n%s", log)
+	}
+}
+
+// A restart keeps the 10-minute gap and the hourly count.
+func TestMenuCheckSurvivesRestart(t *testing.T) {
+	ctx := context.Background()
+	a, _, _, now := menuApp(t, readySettings())
+	if got := a.menuCheck(ctx, 42); got.State != "queued" {
+		t.Fatalf("first ask: %+v", got)
+	}
+	for i := range menuPerHour - 2 {
+		a.menuCheck(ctx, int64(1000+i))
+	}
+	b, err := newApp(a.dataDir, a.set, a.ha, a.folders, &syncBuf{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.clock = func() time.Time { return now.Add(2 * time.Minute) }
+	b.st.Pending = nil // the check ran
+	if got := b.menuCheck(ctx, 42); got.State != "already" || !strings.Contains(got.Text, "2 minutes ago") {
+		t.Errorf("after a restart: %+v", got)
+	}
+	if got := b.menuCheck(ctx, 43); got.State != "queued" {
+		t.Errorf("the tenth ask: %+v", got)
+	}
+	if got := b.menuCheck(ctx, 2000); got.State != "limited" {
+		t.Errorf("the eleventh ask after a restart: %+v", got)
+	}
+}

@@ -15,6 +15,7 @@ subtitle made for another cut needs.
   - [Timing: words or phrases](#timing-words-or-phrases)
   - [What it checks](#what-it-checks)
 - [When the Whisper server is away](#when-the-whisper-server-is-away)
+- [Check a title from its menu](#check-a-title-from-its-menu)
 - [Status page](#status-page)
 
 ## Subtitles written from the audio
@@ -260,6 +261,33 @@ waits out the pause and goes on, keeping its pieces; it fails only if the
 pause would run past HolyArrs's hour. A sync stops and is tried again
 later, and so is one that lost windows to the connection and then had too
 few windows to decide: it is not counted as left alone.
+
+## Check a title from its menu
+
+On HolyArrs 1.4.0 and newer, the **More** menu of each movie and show in
+the Library has **Check this title's subtitles**. It opens a page with
+the title's name and a **Check now** button, which queues every subtitle
+HolyArrs saved for that title for a check, as **Check these titles** does:
+the score threshold doesn't apply, and every other rule does. The status
+page shows how each one went, and the log says
+`title 42 (Arrival): its subtitles are queued for a check from its menu`.
+
+- Only the button queues anything; opening or reloading the page doesn't.
+- A title already waiting or being checked isn't queued again, and one
+  queued in the last 10 minutes answers that it already was.
+- At most 10 asks an hour reach HolyArrs, across all titles, so a page
+  left looping can't fill the queue or keep the Whisper server busy.
+- Only a plain title id that HolyArrs names as a movie or show is queued.
+- Like the status page, only the owner sees it, unless the owner lets
+  admins or everyone open it. People with an age limit see it only when
+  the owner also lets kids in.
+- These limits are kept in the plugin's data folder, so a restart doesn't
+  lift them.
+- With **Line up saved subtitles** off, or no Whisper server address, the
+  page says so and queues nothing.
+
+Older HolyArrs refuse a menu page, so the plugin leaves it out there and
+says so once in the log; use **Check these titles** instead.
 
 ## Status page
 

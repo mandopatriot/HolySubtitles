@@ -86,7 +86,10 @@ See [Resources](RESOURCES.md) for what that costs.
 `check_titles`. Title ids, separated by commas (spaces and semicolons work
 too). Saving runs each listed title once, skipping the score threshold;
 every other rule still applies. A list is run once per saved text, so
-saving the same list again doesn't run it again.
+saving the same list again doesn't run it again. On HolyArrs 1.4.0 and
+newer, a title's menu also has **Check this title's subtitles**, which
+does the same for one title (see
+[How it works](HOW-IT-WORKS.md#check-a-title-from-its-menu)).
 
 ## Check only
 
