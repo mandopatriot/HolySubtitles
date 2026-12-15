@@ -1,7 +1,7 @@
 {
   "id": "whisper-subtitles",
   "name": "Whisper Subtitles",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "author": "mandopatriot",
   "description": "Writes subtitles from the video's audio and lines up saved subtitles with the speech, using your own Whisper server.",
   "long_description": "Two jobs, one Whisper server of your own.\n\nSubtitles from the audio: as a subtitle site, it offers one subtitle per wanted language spoken in the video's dialogue tracks (never commentary or audio description), written from 90-second pieces. HolyArrs marks it Written from the audio and prefers any subtitle made by a person.\n\nSync: when HolyArrs saves or upgrades a subtitle, it listens to pieces of the sound and fixes a subtitle that is early, late, made for another frame rate, or (with word timings) made for another cut. When it isn't sure, it leaves the subtitle alone and logs why.\n\nIt never writes into your Library: every change goes through HolyArrs, so History shows it.",
@@ -13,7 +13,7 @@
     "With word timings (Faster-Whisper, WhisperX, INTEL-WHISPER with word timestamps on), sync fixes offsets from 0.3 s; with phrases, from 1 second (subgen: 0.5 s).",
     "Its status page on the plugin's card shows the Whisper server, the queue, and recent syncs and transcriptions."
   ],
-  "whats_new": "Works with subgen (whisper.cpp) as the Whisper server, for sync from 1 second and for subtitles from the audio. Untagged audio tracks aren't offered with subgen, since it gives no language confidence.",
+  "whats_new": "With subgen, a subtitle off by one shift is now fixed from 0.5 s, when every piece of a check came from subgen. A subtitle made for another cut is fixed only with word timings: with phrase timings it is left alone, since phrases placed its breaks too roughly.",
   "licence": "AGPL-3.0",
   "category": "Subtitles",
   "repo": "https://github.com/mandopatriot/whisper-subtitles",
