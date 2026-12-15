@@ -2,7 +2,8 @@
 
 The manifest asks HolyArrs for these caps, all within its defaults, so
 installing or updating never asks you to approve them. You can change them
-for the plugin on the Plugins page; yours always win.
+for the plugin on its card under **Add-ons** (the **Plugins** page before
+HolyArrs 1.4.0); yours always win.
 
 | Limit | Set to | HolyArrs's default | Measured peak |
 | --- | --- | --- | --- |
