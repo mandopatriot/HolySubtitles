@@ -249,7 +249,8 @@ server sends them.
 Before it syncs, the plugin compares the subtitle with the speech in the
 pieces it already heard, so it costs no extra uploads. It reads the
 subtitle with the shift and frame-rate change the sync would make, so one
-that only needs a sync looks normal. A piece counts when it is in the
+that only needs a sync looks normal. When too few pieces agree on a shift,
+it reads the subtitle as it is and doesn't judge whether it ends early. A piece counts when it is in the
 subtitle's language and heard at least 20 words. With fewer than 4 such
 pieces (a film with little dialogue) there's too little to judge, and
 the sync goes on as usual.

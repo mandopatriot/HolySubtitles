@@ -230,6 +230,7 @@ func (k *checker) misfit(ctx context.Context, c Candidate, loc Located, sum [32]
 		why += " (check only: would turn it down)"
 	default:
 		if err := k.unchanged(ctx, c, loc, sum); err != nil {
+			out.Misfit = false // what was checked is gone: nothing to report of it
 			return err
 		}
 		if err := k.ha.TurnDown(ctx, c.SubtitleID, "Whisper Subtitles: "+why); err != nil {

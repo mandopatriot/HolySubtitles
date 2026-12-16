@@ -273,9 +273,13 @@ func TestCheckMisfitChangedMeanwhile(t *testing.T) {
 		}
 		return nil
 	}
-	err := r.run()
-	if err == nil || len(r.turnDowns()) != 0 {
+	out := &syncOutcome{}
+	err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc)
+	if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "changed") || len(r.turnDowns()) != 0 {
 		t.Fatalf("got %v, turned down %v", err, r.turnDowns())
+	}
+	if e := syncEntryFor(r.c, out, err, timeZero); e.Outcome != "left alone" {
+		t.Errorf("status entry %+v, want left alone", e)
 	}
 }
 
@@ -345,3 +349,53 @@ func TestTurnDownReasonCut(t *testing.T) {
 }
 
 var timeZero = time.Unix(0, 0)
+
+// A shift or frame rate fit refused for too few agreeing windows is not
+// used to read the subtitle: fit fills them in anyway, and a wrong 25 to
+// 23.976 fps change plus a 5 minute shift would move a film's last lines
+// by 9 minutes, enough to read as ending early.
+func TestFitReading(t *testing.T) {
+	cases := []struct {
+		name   string
+		fit    FitResult
+		at     int64 // where 100 min reads
+		backed bool
+	}{
+		{"synced", FitResult{Sync: true, LangWindows: 12, OffsetMs: 2500}, 6_002_500, true},
+		{"synced with a frame rate", FitResult{Sync: true, LangWindows: 12, FromFPS: 25, ToFPS: 23.976}, 6_256_256, true},
+		{"already in sync", FitResult{LangWindows: 12, OffsetMs: 120}, 6_000_120, true},
+		{"refused but agreed on", FitResult{LangWindows: 12, OffsetMs: 700_000}, 6_700_000, true},
+		{"too few windows agree", FitResult{LangWindows: 12, TooFew: true, OffsetMs: -300_000, FromFPS: 23.976, ToFPS: 25}, 6_000_000, false},
+		{"too few in the language", FitResult{LangWindows: 3, OffsetMs: -300_000}, 6_000_000, false},
+	}
+	for _, c := range cases {
+		at, backed := fitReading(c.fit)
+		if got := at(6_000_000); got != c.at || backed != c.backed {
+			t.Errorf("%s: reads 100 min as %d (backed %v), want %d (%v)", c.name, got, backed, c.at, c.backed)
+		}
+	}
+}
+
+// Read as it is, because too few windows back the fit, a subtitle is not
+// judged for ending early: here its raw times stop at half way, and only 3
+// windows were heard clearly enough to match.
+func TestIntegrityUnbackedNotEndsEarly(t *testing.T) {
+	cues := film(9, filmMs)
+	wins := hearWords(cues, filmMs, 1, 0, "en", 9)
+	for i := 3; i < len(wins); i++ {
+		segs := make([]Segment, len(wins[i].Tr.Segments))
+		for j, s := range wins[i].Tr.Segments {
+			s.Text, s.Words = otherLanguage([]Cue{{Text: s.Text}})[0].Text, nil
+			segs[j] = s
+		}
+		wins[i].Tr.Segments = segs
+	}
+	sub := endingAt(cues, filmMs/2)
+	if fit := fitSubtitle(sub, "en", wins); !fit.TooFew {
+		t.Fatalf("fit %+v, want too few", fit)
+	}
+	ig := checkIntegrity(sub, "en", wins)
+	if !ig.Judged || ig.Tail < integTailWindows || ig.has(integEndsEarly) {
+		t.Errorf("got %+v: want %d+ windows after its last line, and no ends early", ig, integTailWindows)
+	}
+}

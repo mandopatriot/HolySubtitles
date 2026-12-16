@@ -85,13 +85,26 @@ func (ig integrity) String() string {
 	return "doesn't fit the speech: " + strings.Join(why, "; ")
 }
 
+// fitReading is where fit puts a subtitle time in the video, and whether
+// agreeing windows back it; unbacked, a time is read as it is.
+func fitReading(fit FitResult) (at func(ms int64) int64, backed bool) {
+	if fit.LangWindows < fitMinLangWindows || fit.TooFew {
+		return func(ms int64) int64 { return ms }, false
+	}
+	return func(ms int64) int64 { return fit.scale(ms) + fit.OffsetMs }, true
+}
+
 // checkIntegrity reads the subtitle as fit reads it (its shift and frame
 // rate applied, so a subtitle that only needs a sync looks normal) against
-// what each speech window heard.
+// what each speech window heard. fit fills in a shift and frame rate even
+// when it refuses them; they are used only when enough windows agreed on
+// them (not TooFew), and otherwise the subtitle is read as it is and not
+// judged for ending early, since a frame rate it needs but fit couldn't
+// confirm moves its last lines by minutes.
 func checkIntegrity(cues []Cue, subLang string, wins []WindowText) integrity {
 	var ig integrity
 	fit := fitSubtitle(cues, subLang, wins)
-	at := func(ms int64) int64 { return fit.scale(ms) + fit.OffsetMs }
+	at, backed := fitReading(fit)
 	want := media.BaseLanguage(subLang)
 	counts := make([]bool, len(wins))
 	for i, w := range wins {
@@ -163,7 +176,7 @@ func checkIntegrity(cues []Cue, subLang string, wins []WindowText) integrity {
 		return ig
 	}
 	ig.Judged = true
-	if ig.Tail >= integTailWindows || ig.Tail == 1 && tailHeard >= integTailHeard {
+	if backed && (ig.Tail >= integTailWindows || ig.Tail == 1 && tailHeard >= integTailHeard) {
 		ig.Flags = append(ig.Flags, integEndsEarly)
 	}
 	if ig.Density < integSparse {
