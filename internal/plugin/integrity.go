@@ -38,6 +38,9 @@ const (
 	// 0.82; another film's or language's text 0.00 to 0.01.
 	integMinCovered = 3
 	integMatch      = 0.10
+	// integSearchMs is how far from a segment its line is looked for:
+	// further than any video runs.
+	integSearchMs = 48 * 3_600_000
 )
 
 // What an integrity check can say.
@@ -114,7 +117,9 @@ func checkIntegrity(cues []Cue, subLang string, wins []WindowText) integrity {
 		ig.LastLineMs = max(ig.LastLineMs, at(c.EndMs))
 	}
 	perWin := make([]int, len(wins))
-	for _, a := range anchorsFor(candidates(cues), wins, counts, 1, false) {
+	// Lines are looked for anywhere in the subtitle, not only within the
+	// 10 minutes a sync can shift: one further off still has the right text.
+	for _, a := range anchorsWithin(candidates(cues), wins, counts, 1, false, integSearchMs) {
 		perWin[a.window]++
 	}
 	var heard, sub, segs, anchors, tailHeard int

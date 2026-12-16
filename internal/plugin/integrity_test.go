@@ -84,6 +84,10 @@ func TestIntegrityVariants(t *testing.T) {
 				{"as is", cues, nil},
 				{"2.5 s late", moved(cues, func(_ int, ms int64) int64 { return ms + 2500 }), nil},
 				{"1.2 s early", moved(cues, func(_ int, ms int64) int64 { return ms - 1200 }), nil},
+				// Far off: synced within HolyArrs's 10 minute limit, or
+				// refused over it but still agreed on, so read shifted.
+				{"6:40 late", moved(cues, func(_ int, ms int64) int64 { return ms + 400_000 }), nil},
+				{"11 minutes late", moved(cues, func(_ int, ms int64) int64 { return ms + 660_000 }), nil},
 				{"made for 25 fps", moved(cues, func(_ int, ms int64) int64 { return int64(math.Round(float64(ms) * ntsc / 25)) }), nil},
 				{"two breaks", moved(cues, func(i int, ms int64) int64 {
 					switch {

@@ -253,7 +253,9 @@ that only needs a sync looks normal. When too few pieces agree on a shift,
 it reads the subtitle as it is and doesn't judge whether it ends early. A piece counts when it is in the
 subtitle's language and heard at least 20 words. With fewer than 4 such
 pieces (a film with little dialogue) there's too little to judge, and
-the sync goes on as usual.
+the sync goes on as usual. A subtitle in another language than the audio
+is never judged: it has no audio track in its language, or no piece is
+heard in its language, and it is left alone as for sync.
 
 A subtitle doesn't fit the speech when:
 
@@ -265,8 +267,9 @@ A subtitle doesn't fit the speech when:
   as were heard. A subtitle HolyArrs marks as forced is never checked this
   way, or any other way here.
 - **it doesn't match the speech:** in 3 or more covered pieces, under 10% of
-  what was heard matches one of its lines (the same matching sync uses),
-  and no shift fits. This is a subtitle in the wrong language, or for
+  what was heard matches one of its lines (the matching sync uses, looking
+  through the whole subtitle, so one more than 10 minutes off still
+  matches), and no shift fits. This is a subtitle in the wrong language, or for
   another film or episode.
 
 Such a subtitle is not synced. The log and the status page say why, with
