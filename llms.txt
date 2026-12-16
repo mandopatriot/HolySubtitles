@@ -5,7 +5,7 @@
 ## Docs
 
 - [README](https://github.com/mandopatriot/whisper-subtitles/blob/main/README.md): what it does, quick setup, compatible servers and engines, the main settings.
-- [How it works](https://github.com/mandopatriot/whisper-subtitles/blob/main/docs/HOW-IT-WORKS.md): how subtitles are written (offers, untagged tracks, line building, silence and filler rules, restarts), sync (windows, frame rates, another cut and breaks), word versus phrase timing and each engine's correction, which subtitles are checked, an away or busy server, checking a title from its menu, the status page.
+- [How it works](https://github.com/mandopatriot/whisper-subtitles/blob/main/docs/HOW-IT-WORKS.md): how subtitles are written (offers, untagged tracks, line building, silence and filler rules, restarts), sync (windows, frame rates, another cut and breaks), word versus phrase timing and each engine's correction, subtitles that don't fit the speech (ends early, too sparse, wrong text) and turning down site-fetched ones that end early or don't match, which subtitles are checked, an away or busy server, checking a title from its menu, the status page.
 - [Settings](https://github.com/mandopatriot/whisper-subtitles/blob/main/docs/SETTINGS.md): every setting with its key, default and range.
 - [Troubleshooting](https://github.com/mandopatriot/whisper-subtitles/blob/main/docs/TROUBLESHOOTING.md): log lines, sync reasons and what to do.
 - [Resources](https://github.com/mandopatriot/whisper-subtitles/blob/main/docs/RESOURCES.md): memory, CPU, process and file caps, with measured peaks.

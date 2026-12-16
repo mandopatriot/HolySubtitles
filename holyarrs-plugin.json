@@ -4,7 +4,7 @@
   "version": "1.6.2",
   "author": "mandopatriot",
   "description": "Writes subtitles from the video's audio and lines up saved subtitles with the speech, using your own Whisper server.",
-  "long_description": "Two jobs, one Whisper server of your own.\n\nSubtitles from the audio: as a subtitle site, it offers one subtitle per wanted language spoken in the video's dialogue tracks (never commentary or audio description), written from 90-second pieces. HolyArrs marks it Written from the audio and prefers any subtitle made by a person.\n\nSync: when HolyArrs saves or upgrades a subtitle, it listens to pieces of the sound and fixes a subtitle that is early, late, made for another frame rate, or (with word timings) made for another cut. When it isn't sure, it leaves the subtitle alone and logs why.\n\nIt never writes into your Library: every change goes through HolyArrs, so History shows it.",
+  "long_description": "Two jobs, one Whisper server of your own.\n\nSubtitles from the audio: as a subtitle site, it offers one subtitle per wanted language spoken in the video's dialogue tracks (never commentary or audio description), written from 90-second pieces. HolyArrs marks it Written from the audio and prefers any subtitle made by a person.\n\nSync: when HolyArrs saves or upgrades a subtitle, it listens to pieces of the sound and fixes a subtitle that is early, late, made for another frame rate, or (with word timings) made for another cut. When it isn't sure, it leaves the subtitle alone and logs why. A subtitle that plainly doesn't fit the speech (it stops early, holds far too few lines, or is in the wrong language or for another film) is reported instead, and can be turned down so HolyArrs looks for another.\n\nIt never writes into your Library: every change goes through HolyArrs, so History shows it.",
   "how_it_works": [
     "Approve the Library folders with your movies and shows (read only).",
     "Set the Whisper server address and add the same name and port under Also allow your own server.",
@@ -42,6 +42,7 @@
     {"key": "job_timeout_minutes", "label": "Time limit per job (minutes)", "type": "number", "default": 180, "help": "1 to 1440. For one sync or one written subtitle."},
     {"key": "check_titles", "label": "Check these titles", "type": "text", "default": "", "help": "Title ids, separated by commas. Saving checks their subtitles once, ignoring only the score threshold."},
     {"key": "check_only", "label": "Check only", "type": "toggle", "default": "false", "help": "Sync logs what it would change and changes nothing. Writing subtitles is not affected."},
+    {"key": "turn_down_misfits", "label": "Turn down subtitles that don't fit the speech", "type": "toggle", "default": "false", "help": "A site-fetched subtitle made by a person matching under 10% of the speech, or stopping early, is turned down so HolyArrs looks for another. Off: only reported."},
     {"key": "recheck_synced", "label": "Check subtitles this plugin synced again", "type": "toggle", "default": "false", "help": "Checks each subtitle this plugin synced once more; Check these titles includes them. Subtitles a person synced, or synced before 1.2.0, are never checked again."}
   ],
   "resources": {"memory_mib": 384, "cpus": 1, "processes": 64, "open_files": 256},

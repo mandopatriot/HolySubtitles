@@ -201,6 +201,12 @@ type anchor struct {
 // for frame-rate ratio k. With words, the anchor is timed by the word where
 // the matched cue begins (leadWord); otherwise by the segment's start.
 func anchorsFor(cands []cueCand, wins []WindowText, counts []bool, k float64, words bool) []anchor {
+	return anchorsWithin(cands, wins, counts, k, words, fitSearchMs)
+}
+
+// anchorsWithin is anchorsFor with cues searched within searchMs of each
+// segment.
+func anchorsWithin(cands []cueCand, wins []WindowText, counts []bool, k float64, words bool, searchMs float64) []anchor {
 	var out []anchor
 	for wi, w := range wins {
 		if !counts[wi] {
@@ -213,11 +219,11 @@ func anchorsFor(cands []cueCand, wins []WindowText, counts []bool, k float64, wo
 			}
 			segMs := float64(w.BaseMs) + s.Start*1000
 			// Cues whose scaled start is within the search range.
-			lo := sort.Search(len(cands), func(i int) bool { return k*float64(cands[i].startMs) >= segMs-fitSearchMs })
+			lo := sort.Search(len(cands), func(i int) bool { return k*float64(cands[i].startMs) >= segMs-searchMs })
 			best, second := -1.0, -1.0
 			var bestC cueCand
 			var bestShared int
-			for i := lo; i < len(cands) && k*float64(cands[i].startMs) <= segMs+fitSearchMs; i++ {
+			for i := lo; i < len(cands) && k*float64(cands[i].startMs) <= segMs+searchMs; i++ {
 				sh, j := overlap(st, cands[i].toks)
 				switch {
 				case j > best:

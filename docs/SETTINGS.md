@@ -17,6 +17,7 @@ titles**, anything that isn't a title id is left out with a log line.
 | Time limit per job (minutes) | `job_timeout_minutes` | Number | 180 | 1 to 1440 |
 | Check these titles | `check_titles` | Text | (empty) | Title ids |
 | Check only | `check_only` | Toggle | Off | |
+| Turn down subtitles that don't fit the speech | `turn_down_misfits` | Toggle | Off | |
 | Check subtitles this plugin synced again | `recheck_synced` | Toggle | Off | |
 
 ## Whisper server address
@@ -104,6 +105,21 @@ does the same for one title (see
 `check_only`. Sync logs what it would send (`check only, would send ...`)
 and changes nothing. Writing subtitles is not affected. Useful for a first
 run.
+
+## Turn down subtitles that don't fit the speech
+
+`turn_down_misfits`. Off: a subtitle that doesn't fit the speech is only
+reported, in the log and on the status page. On: one that matches under
+10% of the speech or ends early is also turned down with HolyArrs's own **Turn
+down**. The file goes to HolyArrs's holding folder, HolyArrs never picks
+that subtitle for the file again, and it looks for another. History
+names the plugin and the reason. Only subtitles HolyArrs fetched from a
+site on its own and a person made are turned down, never one a person
+chose, HolyArrs's own translation or a site's machine translation. A subtitle
+that is only too sparse is never turned down: a forced subtitle HolyArrs
+didn't mark as forced reads the same. With **Check only** on, the log says
+`would turn it down` instead. Details: [Subtitles that don't fit the
+speech](HOW-IT-WORKS.md#subtitles-that-dont-fit-the-speech).
 
 ## Check subtitles this plugin synced again
 

@@ -116,6 +116,10 @@ type fakeTitle struct {
 	row   SubRow
 	gets  atomic.Int32
 	syncs []string
+	// turnDowns are the turn-down bodies; turnDownErr, when set, is
+	// answered instead.
+	turnDowns   []string
+	turnDownErr int
 }
 
 func (ft *fakeTitle) server(t *testing.T) *HolyArrs {
@@ -139,6 +143,14 @@ func (ft *fakeTitle) server(t *testing.T) *HolyArrs {
 			nr := ft.row
 			nr.ID = 701
 			json.NewEncoder(w).Encode(nr)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/subtitles/700/turn-down":
+			if ft.turnDownErr != 0 {
+				http.Error(w, `{"error":"only a subtitle HolyArrs fetched from a site can be turned down"}`, ft.turnDownErr)
+				return
+			}
+			b, _ := io.ReadAll(r.Body)
+			ft.turnDowns = append(ft.turnDowns, string(b))
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.Error(w, `{"error":"no such route"}`, http.StatusNotFound)
 		}

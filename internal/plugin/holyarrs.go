@@ -170,3 +170,20 @@ func (h *HolyArrs) Sync(ctx context.Context, subtitleID int64, fix SyncFix) (Sub
 	err = h.do(ctx, http.MethodPost, "/api/v1/subtitles/"+strconv.FormatInt(subtitleID, 10)+"/sync", bytes.NewReader(b), &out)
 	return out, err
 }
+
+// turnDownReasonMax is the most of a reason HolyArrs keeps.
+const turnDownReasonMax = 500
+
+// TurnDown asks HolyArrs to turn a subtitle down: it moves the file to the
+// holding folder, never picks that subtitle for the file again and looks
+// for another. Only a subtitle HolyArrs fetched from a site can be.
+func (h *HolyArrs) TurnDown(ctx context.Context, subtitleID int64, reason string) error {
+	if len(reason) > turnDownReasonMax {
+		reason = strings.ToValidUTF8(reason[:turnDownReasonMax], "")
+	}
+	b, err := json.Marshal(map[string]string{"reason": reason})
+	if err != nil {
+		return err
+	}
+	return h.do(ctx, http.MethodPost, "/api/v1/subtitles/"+strconv.FormatInt(subtitleID, 10)+"/turn-down", bytes.NewReader(b), nil)
+}

@@ -30,8 +30,9 @@ type syncEntry struct {
 	TitleID  int64  `json:"title_id"`
 	Language string `json:"language"`
 	File     string `json:"file"` // the subtitle's file name only
-	// Outcome is "synced", "would sync" (check only), "left alone" or
-	// "failed".
+	// Outcome is "synced", "would sync" (check only), "left alone",
+	// "doesn't fit" (the integrity check), "turned down", "would turn down"
+	// (check only) or "failed".
 	Outcome     string  `json:"outcome"`
 	OffsetMs    int64   `json:"offset_ms,omitempty"`
 	FromFPS     float64 `json:"from_fps,omitempty"`
@@ -136,6 +137,9 @@ type syncOutcome struct {
 	Unconfirmed int
 	Synced      bool
 	CheckOnly   bool
+	// Misfit is set when the integrity check flagged the subtitle;
+	// TurnedDown when HolyArrs turned it down (WouldTurnDown: check only).
+	Misfit, TurnedDown, WouldTurnDown bool
 }
 
 type outcomeKey struct{}
@@ -164,6 +168,14 @@ func syncEntryFor(c Candidate, o *syncOutcome, err error, at time.Time) syncEntr
 		e.Outcome, e.Note = "left alone", "nothing to change"
 	case errors.Is(err, errRule):
 		e.Outcome, e.Note = "left alone", strings.TrimPrefix(err.Error(), errRule.Error()+": ")
+		switch {
+		case o.TurnedDown:
+			e.Outcome = "turned down"
+		case o.WouldTurnDown:
+			e.Outcome = "would turn down"
+		case o.Misfit:
+			e.Outcome = "doesn't fit"
+		}
 	default:
 		e.Outcome, e.Note = "failed", err.Error()
 	}

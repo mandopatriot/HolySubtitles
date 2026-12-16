@@ -13,6 +13,14 @@ using your own Whisper server. It needs HolyArrs 1.3.23 or later.
   frame rate, or made for another cut (with a different shift after a scene
   the cuts don't share; this needs word timings).
 - **Careful.** When it isn't sure, it leaves the subtitle alone and logs why.
+- **Spots subtitles that don't fit.** A saved subtitle that stops early,
+  holds far too few lines, or matches under 10% of the speech (wrong
+  language, film or episode) is reported, not synced. One HolyArrs fetched
+  from a site that stops early or doesn't match can also be turned down, so
+  HolyArrs looks for another (off by default); one only too sparse, or
+  chosen by a person, is only reported. Forced subtitles and ones with too
+  little speech aren't judged, and translations aren't judged for matching
+  the speech.
 - **Through HolyArrs only.** It never writes into your Library: a sync is
   HolyArrs's own Sync fix, so History shows it and it can be undone.
 - **Your server.** Audio goes only to your Whisper server, one piece at a

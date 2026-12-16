@@ -18,6 +18,7 @@ const (
 	defTranscribe        = true
 	defSync              = true
 	defRecheckSynced     = false
+	defTurnDown          = false
 )
 
 // Setting limits.
@@ -42,6 +43,9 @@ type Settings struct {
 	Sync              bool // line up saved subtitles
 	// RecheckSynced lets subtitles this plugin synced be checked again.
 	RecheckSynced bool
+	// TurnDown turns down a fetched subtitle that doesn't match the speech
+	// or ends early, so HolyArrs looks for another.
+	TurnDown bool
 }
 
 // readSettings reads HOLYARRS_PLUGIN_SETTING_<KEY> from getenv. A value that
@@ -111,6 +115,7 @@ func readSettings(getenv func(string) string) (Settings, []string) {
 	s.Transcribe = toggle("transcribe", defTranscribe)
 	s.Sync = toggle("sync", defSync)
 	s.RecheckSynced = toggle("recheck_synced", defRecheckSynced)
+	s.TurnDown = toggle("turn_down_misfits", defTurnDown)
 	s.CheckTitlesRaw = get("check_titles")
 	ids, bad := parseTitleIDs(s.CheckTitlesRaw)
 	s.CheckTitles = ids
