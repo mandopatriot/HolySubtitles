@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"whisper-subtitles/internal/media"
@@ -38,9 +39,6 @@ const (
 	// 0.82; another film's or language's text 0.00 to 0.01.
 	integMinCovered = 3
 	integMatch      = 0.10
-	// integSearchMs is how far from a segment its line is looked for:
-	// further than any video runs.
-	integSearchMs = 48 * 3_600_000
 )
 
 // What an integrity check can say.
@@ -81,20 +79,103 @@ func (ig integrity) String() string {
 			why = append(why, fmt.Sprintf("it is too sparse: its lines hold %.0f%% as many words as were heard in %d windows with speech",
 				100*ig.Density, ig.Speech))
 		case integNoMatch:
-			why = append(why, fmt.Sprintf("it doesn't match the speech: %.0f%% of what was heard in %d windows matches one of its lines (wrong language, film or episode)",
+			why = append(why, fmt.Sprintf("it doesn't match the speech: %.0f%% of the segments heard in %d windows match one of its lines (wrong language, film or episode)",
 				100*ig.Match, ig.Speech-ig.Uncovered))
 		}
 	}
 	return "doesn't fit the speech: " + strings.Join(why, "; ")
 }
 
-// fitReading is where fit puts a subtitle time in the video, and whether
-// agreeing windows back it; unbacked, a time is read as it is.
-func fitReading(fit FitResult) (at func(ms int64) int64, backed bool) {
-	if fit.LangWindows < fitMinLangWindows || fit.TooFew {
-		return func(ms int64) int64 { return ms }, false
+// without is ig with flag taken out.
+func (ig integrity) without(flag string) integrity {
+	var fs []string
+	for _, f := range ig.Flags {
+		if f != flag {
+			fs = append(fs, f)
+		}
 	}
-	return func(ms int64) int64 { return fit.scale(ms) + fit.OffsetMs }, true
+	ig.Flags = fs
+	return ig
+}
+
+// fitReading is where fit puts a subtitle time in the video, one reading
+// per part when the fit found parts at different shifts (another cut), and
+// whether agreeing windows back it; unbacked, a time is read as it is.
+func fitReading(fit FitResult) (reads []func(ms int64) int64, backed bool) {
+	if fit.LangWindows < fitMinLangWindows || fit.TooFew {
+		return []func(int64) int64{func(ms int64) int64 { return ms }}, false
+	}
+	offs := []int64{fit.OffsetMs}
+	if len(fit.Segments) > 1 {
+		offs = offs[:0]
+		for _, g := range fit.Segments {
+			offs = append(offs, g.OffsetMs)
+		}
+	}
+	for _, off := range offs {
+		reads = append(reads, func(ms int64) int64 { return fit.scale(ms) + off })
+	}
+	return reads, true
+}
+
+// integMatches counts, for each counting window, its segments that anchor to
+// a line anywhere in the subtitle, as anchorsFor would with no search limit
+// and phrase timing. Lines are found through the tokens they share with the
+// segment: a line sharing none has no overlap, so it can be neither the
+// match nor change whether one is clear of the runner-up. That keeps a
+// whole-subtitle search fast on subtitles of any length.
+func integMatches(cues []Cue, wins []WindowText, counts []bool) []int {
+	cands := candidates(cues)
+	index := map[string][]int{}
+	for i, c := range cands {
+		for t := range c.toks {
+			index[t] = append(index[t], i)
+		}
+	}
+	perWin := make([]int, len(wins))
+	shared := map[int]int{}
+	for wi, w := range wins {
+		if !counts[wi] {
+			continue
+		}
+		for _, s := range w.Tr.Segments {
+			st := tokens(s.Text)
+			if len(st) < fitMinTokens {
+				continue
+			}
+			clear(shared)
+			for t := range st {
+				for _, i := range index[t] {
+					shared[i]++
+				}
+			}
+			idx := make([]int, 0, len(shared))
+			for i := range shared {
+				idx = append(idx, i)
+			}
+			sort.Ints(idx) // in start order, as anchorsFor goes through them
+			best, second := -1.0, -1.0
+			var bestFirst, bestShared int
+			for _, i := range idx {
+				sh := shared[i]
+				j := float64(sh) / float64(len(st)+len(cands[i].toks)-sh)
+				switch {
+				case j > best:
+					if best >= 0 && cands[i].first != bestFirst {
+						second = max(second, best)
+					}
+					best, bestFirst, bestShared = j, cands[i].first, sh
+				case cands[i].first != bestFirst && j > second:
+					second = j
+				}
+			}
+			if best < fitMinJaccard || bestShared < fitMinTokens || best-max(second, 0) < fitMinMargin {
+				continue
+			}
+			perWin[wi]++
+		}
+	}
+	return perWin
 }
 
 // checkIntegrity reads the subtitle as fit reads it (its shift and frame
@@ -107,21 +188,21 @@ func fitReading(fit FitResult) (at func(ms int64) int64, backed bool) {
 func checkIntegrity(cues []Cue, subLang string, wins []WindowText) integrity {
 	var ig integrity
 	fit := fitSubtitle(cues, subLang, wins)
-	at, backed := fitReading(fit)
+	reads, backed := fitReading(fit)
 	want := media.BaseLanguage(subLang)
 	counts := make([]bool, len(wins))
 	for i, w := range wins {
 		counts[i] = w.Err == nil && want != "" && media.BaseLanguage(w.Tr.Language) == want && w.Tr.Probability >= fitLangProbMin
 	}
-	for _, c := range cues {
-		ig.LastLineMs = max(ig.LastLineMs, at(c.EndMs))
+	// The last line as the latest part reads it.
+	for _, at := range reads {
+		for _, c := range cues {
+			ig.LastLineMs = max(ig.LastLineMs, at(c.EndMs))
+		}
 	}
-	perWin := make([]int, len(wins))
 	// Lines are looked for anywhere in the subtitle, not only within the
 	// 10 minutes a sync can shift: one further off still has the right text.
-	for _, a := range anchorsWithin(candidates(cues), wins, counts, 1, false, integSearchMs) {
-		perWin[a.window]++
-	}
+	perWin := integMatches(cues, wins, counts)
 	var heard, sub, segs, anchors, tailHeard int
 	for i, w := range wins {
 		if !counts[i] {
@@ -151,11 +232,16 @@ func checkIntegrity(cues []Cue, subLang string, wins []WindowText) integrity {
 			continue
 		}
 		ig.Speech++
+		// The window as the part that covers it best reads it.
 		m := 0
-		for _, c := range cues {
-			if at(c.EndMs) >= a-integMarginMs && at(c.StartMs) <= b+integMarginMs {
-				m += len(tokenList(c.Text))
+		for _, at := range reads {
+			k := 0
+			for _, c := range cues {
+				if at(c.EndMs) >= a-integMarginMs && at(c.StartMs) <= b+integMarginMs {
+					k += len(tokenList(c.Text))
+				}
 			}
+			m = max(m, k)
 		}
 		heard += n
 		sub += m

@@ -24,6 +24,7 @@ type statusSet struct {
 	Transcribe bool `json:"transcribe"`
 	CheckOnly  bool `json:"check_only"`
 	Recheck    bool `json:"recheck_synced"`
+	TurnDown   bool `json:"turn_down_misfits"`
 }
 
 type statusServer struct {
@@ -62,7 +63,7 @@ var doingWords = [nPrios]string{prioMake: "writing", prioSync: "syncing", prioDe
 // statusData builds the status page's data.
 func (a *app) statusData() any {
 	d := statusData{Now: time.Now().Unix(),
-		Settings: statusSet{Sync: a.set.Sync, Transcribe: a.set.Transcribe, CheckOnly: a.set.CheckOnly, Recheck: a.set.RecheckSynced}}
+		Settings: statusSet{Sync: a.set.Sync, Transcribe: a.set.Transcribe, CheckOnly: a.set.CheckOnly, Recheck: a.set.RecheckSynced, TurnDown: a.set.TurnDown}}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		d.Build = buildHash(info)
 	}

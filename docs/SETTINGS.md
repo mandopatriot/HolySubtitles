@@ -109,12 +109,13 @@ run.
 ## Turn down subtitles that don't fit the speech
 
 `turn_down_misfits`. Off: a subtitle that doesn't fit the speech is only
-reported, in the log and on the status page. On: one that matches none of
-the speech or ends early is also turned down with HolyArrs's own **Turn
+reported, in the log and on the status page. On: one that matches under
+10% of the speech or ends early is also turned down with HolyArrs's own **Turn
 down**. The file goes to HolyArrs's holding folder, HolyArrs never picks
 that subtitle for the file again, and it looks for another. History
 names the plugin and the reason. Only subtitles HolyArrs fetched from a
-site on its own are turned down, never one a person chose. A subtitle
+site on its own and a person made are turned down, never one a person
+chose, HolyArrs's own translation or a site's machine translation. A subtitle
 that is only too sparse is never turned down: a forced subtitle HolyArrs
 didn't mark as forced reads the same. With **Check only** on, the log says
 `would turn it down` instead. Details: [Subtitles that don't fit the

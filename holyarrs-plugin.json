@@ -42,7 +42,7 @@
     {"key": "job_timeout_minutes", "label": "Time limit per job (minutes)", "type": "number", "default": 180, "help": "1 to 1440. For one sync or one written subtitle."},
     {"key": "check_titles", "label": "Check these titles", "type": "text", "default": "", "help": "Title ids, separated by commas. Saving checks their subtitles once, ignoring only the score threshold."},
     {"key": "check_only", "label": "Check only", "type": "toggle", "default": "false", "help": "Sync logs what it would change and changes nothing. Writing subtitles is not affected."},
-    {"key": "turn_down_misfits", "label": "Turn down subtitles that don't fit the speech", "type": "toggle", "default": "false", "help": "A subtitle HolyArrs fetched that matches none of the speech, or stops early, is turned down so HolyArrs looks for another. Off: only reported."},
+    {"key": "turn_down_misfits", "label": "Turn down subtitles that don't fit the speech", "type": "toggle", "default": "false", "help": "A fetched subtitle matching under 10% of the speech, or stopping early, is turned down so HolyArrs looks for another. Off: only reported."},
     {"key": "recheck_synced", "label": "Check subtitles this plugin synced again", "type": "toggle", "default": "false", "help": "Checks each subtitle this plugin synced once more; Check these titles includes them. Subtitles a person synced, or synced before 1.2.0, are never checked again."}
   ],
   "resources": {"memory_mib": 384, "cpus": 1, "processes": 64, "open_files": 256},

@@ -155,7 +155,11 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	// A subtitle that plainly doesn't fit the speech is not synced: it is
 	// reported, and turned down when the owner asked for that.
 	if !c.Forced {
-		if ig := checkIntegrity(cues, c.Language, wins); len(ig.Flags) > 0 {
+		ig := checkIntegrity(cues, c.Language, wins)
+		if c.Machine {
+			ig = ig.without(integNoMatch)
+		}
+		if len(ig.Flags) > 0 {
 			return k.misfit(ctx, c, loc, sum, ig)
 		}
 	}
@@ -224,8 +228,12 @@ func (k *checker) misfit(ctx context.Context, c Candidate, loc Located, sum [32]
 	case !ig.has(integNoMatch) && !ig.has(integEndsEarly):
 		why += " (only reported: a subtitle that is only too sparse is never turned down)"
 	case !c.Fetched:
-		why += " (only reported: HolyArrs turns down only subtitles it fetched from a site on its own)"
+		why += " (only reported: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down)"
 	case k.checkOnly:
+		if err := k.unchanged(ctx, c, loc, sum); err != nil {
+			out.Misfit = false // what was checked is gone: nothing to report of it
+			return err
+		}
 		out.WouldTurnDown = true
 		why += " (check only: would turn it down)"
 	default:

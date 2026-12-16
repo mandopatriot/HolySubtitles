@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"strings"
@@ -156,7 +157,7 @@ func TestIntegrityReason(t *testing.T) {
 	got := ig.String()
 	for _, want := range []string{"doesn't fit the speech: ", "it ends early: no lines after 00:50:30,500, and 4 of the 11 windows with speech were heard after that",
 		"it is too sparse: its lines hold 4% as many words as were heard in 11 windows with speech",
-		"it doesn't match the speech: 1% of what was heard in 7 windows matches one of its lines (wrong language, film or episode)"} {
+		"it doesn't match the speech: 1% of the segments heard in 7 windows match one of its lines (wrong language, film or episode)"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q lacks %q", got, want)
 		}
@@ -241,7 +242,7 @@ func TestCheckMisfitNotTurnedDown(t *testing.T) {
 		out  string
 	}{
 		{"check only", halfway, func(r *checkRig) { r.k.checkOnly = true }, "(check only: would turn it down)", "would turn down"},
-		{"chosen by a person", halfway, func(r *checkRig) { r.c.Fetched = false }, "(only reported: HolyArrs turns down only subtitles it fetched from a site on its own)", "doesn't fit"},
+		{"chosen by a person", halfway, func(r *checkRig) { r.c.Fetched = false }, "(only reported: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down)", "doesn't fit"},
 		{"only too sparse", func(c []Cue) []Cue { return keepOneIn(c, 25) }, func(*checkRig) {}, "(only reported: a subtitle that is only too sparse is never turned down)", "doesn't fit"},
 		{"HolyArrs refuses", halfway, func(r *checkRig) { r.ft.turnDownErr = http.StatusBadRequest },
 			"(turning it down failed: HolyArrs answered 400: only a subtitle HolyArrs fetched from a site can be turned down)", "doesn't fit"},
@@ -291,11 +292,18 @@ func TestCheckMisfitChangedMeanwhile(t *testing.T) {
 // for fit, and goes on to the sync.
 func TestCheckForcedNotChecked(t *testing.T) {
 	cues := film(21, filmMs)
-	r := newRig(t, newFakeAV(cues, 1, 2500), keepOneIn(cues, 25))
+	r := newRig(t, newFakeAV(cues, 1, 2500), halfway(cues))
 	r.c.Forced, r.c.Fetched, r.k.turnDown = true, true, true
-	err := r.run()
-	if err != nil && strings.Contains(err.Error(), "doesn't fit") || len(r.turnDowns()) != 0 {
-		t.Errorf("got %v, turned down %v", err, r.turnDowns())
+	if err := r.run(); err != nil {
+		t.Fatalf("forced subtitle: %v", err)
+	}
+	if len(r.turnDowns()) != 0 || len(r.ft.syncs) != 1 {
+		t.Errorf("turned down %v, synced %v: want synced like any other", r.turnDowns(), r.ft.syncs)
+	}
+	// Not forced, the same subtitle ends early and is left alone.
+	r = newRig(t, newFakeAV(cues, 1, 2500), halfway(cues))
+	if err := r.run(); err == nil || !strings.Contains(err.Error(), "it ends early") || len(r.ft.syncs) != 0 {
+		t.Errorf("not forced: %v, synced %v", err, r.ft.syncs)
 	}
 }
 
@@ -311,6 +319,9 @@ func TestCandidateForcedFetched(t *testing.T) {
 		{SubRow{ID: 3, RelativePath: &rel, Origin: "by_hand", SiteKey: &key}, false, false},
 		{SubRow{ID: 4, RelativePath: &rel, Origin: "fetched"}, false, false},
 		{SubRow{ID: 5, RelativePath: &rel, Origin: "fetched", SiteKey: new(string)}, false, false},
+		// HolyArrs's own translation: saved as fetched, by its translator.
+		{SubRow{ID: 6, RelativePath: &rel, Origin: "fetched", SiteKey: &key, Made: ptr("translated")}, false, false},
+		{SubRow{ID: 7, RelativePath: &rel, Origin: "fetched", SiteKey: &key, Made: ptr("translated_partial")}, false, false},
 	} {
 		got := candidate(f, c.row)
 		if got.Forced != c.forced || got.Fetched != c.fetchd {
@@ -373,10 +384,75 @@ func TestFitReading(t *testing.T) {
 		{"too few in the language", FitResult{LangWindows: 3, OffsetMs: -300_000}, 6_000_000, false},
 	}
 	for _, c := range cases {
-		at, backed := fitReading(c.fit)
-		if got := at(6_000_000); got != c.at || backed != c.backed {
-			t.Errorf("%s: reads 100 min as %d (backed %v), want %d (%v)", c.name, got, backed, c.at, c.backed)
+		reads, backed := fitReading(c.fit)
+		if got := reads[0](6_000_000); len(reads) != 1 || got != c.at || backed != c.backed {
+			t.Errorf("%s: %d readings, reads 100 min as %d (backed %v), want %d (%v)", c.name, len(reads), got, backed, c.at, c.backed)
 		}
+	}
+	// A fit with parts (another cut) reads with each part's shift, not
+	// only the first part's.
+	parts := FitResult{LangWindows: 12, OffsetMs: -540_000, Segments: []fitSegment{{OffsetMs: -540_000}, {OffsetMs: 1500}}}
+	reads, backed := fitReading(parts)
+	if len(reads) != 2 || !backed || reads[0](6_000_000) != 5_460_000 || reads[1](6_000_000) != 6_001_500 {
+		t.Errorf("parts: %d readings, backed %v", len(reads), backed)
+	}
+}
+
+// The whole-subtitle search through the token index finds what anchorsFor
+// would with no search limit, window by window.
+func TestIntegMatchesLikeAnchors(t *testing.T) {
+	cues := film(13, filmMs)
+	for _, words := range []bool{true, false} {
+		wins := hearAs(cues, filmMs, 1, 0, "en", 13, words)
+		counts := make([]bool, len(wins))
+		for i := range counts {
+			counts[i] = i%5 != 2
+		}
+		for _, sub := range [][]Cue{cues, keepOneIn(cues, 3), moved(cues, func(_ int, ms int64) int64 { return ms + 900_000 }),
+			withTextOf(cues, film(14, filmMs)), append(append([]Cue(nil), cues...), cues[:200]...)} {
+			want := make([]int, len(wins))
+			for _, a := range anchorsWithin(candidates(sub), wins, counts, 1, false, 1e12) {
+				want[a.window]++
+			}
+			if got := integMatches(sub, wins, counts); fmt.Sprint(got) != fmt.Sprint(want) {
+				t.Errorf("words %v, %d lines: %v, want %v", words, len(sub), got, want)
+			}
+		}
+	}
+}
+
+// HolyArrs's own translations and sites' machine translations are worded
+// unlike the speech: they are never reported as not matching it.
+func TestCheckMachineMadeNotJudgedForMatch(t *testing.T) {
+	cues := film(21, filmMs)
+	r := newRig(t, newFakeAV(cues, 1, 2500), withTextOf(cues, film(22, filmMs)))
+	r.c.Machine, r.k.turnDown = true, true
+	err := r.run()
+	if err != nil && strings.Contains(err.Error(), "doesn't fit") || len(r.turnDowns()) != 0 {
+		t.Errorf("got %v, turned down %v", err, r.turnDowns())
+	}
+	// Ending early still counts.
+	r = newRig(t, newFakeAV(cues, 1, 2500), halfway(cues))
+	r.c.Machine = true
+	if err := r.run(); err == nil || !strings.Contains(err.Error(), "it ends early") {
+		t.Errorf("machine-made, cut at half way: %v", err)
+	}
+}
+
+// Check only reports nothing of a subtitle that changed while it was heard.
+func TestCheckMisfitCheckOnlyChangedMeanwhile(t *testing.T) {
+	r := misfitRig(t, halfway)
+	r.k.turnDown, r.k.checkOnly = true, true
+	r.av.onCall = func(n int) error {
+		if n == 12 {
+			writeSRT(t, r.loc.Sub, film(21, filmMs))
+		}
+		return nil
+	}
+	out := &syncOutcome{}
+	err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc)
+	if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "changed") || out.Misfit || out.WouldTurnDown {
+		t.Fatalf("got %v, outcome %+v", err, out)
 	}
 }
 

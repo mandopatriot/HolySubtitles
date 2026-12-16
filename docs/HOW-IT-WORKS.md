@@ -250,8 +250,11 @@ Before it syncs, the plugin compares the subtitle with the speech in the
 pieces it already heard, so it costs no extra uploads. It reads the
 subtitle with the shift and frame-rate change the sync would make, so one
 that only needs a sync looks normal. When too few pieces agree on a shift,
-it reads the subtitle as it is and doesn't judge whether it ends early. A piece counts when it is in the
-subtitle's language and heard at least 20 words. With fewer than 4 such
+it reads the subtitle as it is and doesn't judge whether it ends early.
+For a subtitle made for another cut, each stretch is read with the shift
+of its part. A piece counts when Whisper heard it in the subtitle's
+language, at least 80% sure (as sync counts it), and heard at least 20
+words there. With fewer than 4 such
 pieces (a film with little dialogue) there's too little to judge, and
 the sync goes on as usual. A subtitle in another language than the audio
 is never judged: it has no audio track in its language, or no piece is
@@ -267,21 +270,24 @@ A subtitle doesn't fit the speech when:
   as were heard. A subtitle HolyArrs marks as forced is never checked this
   way, or any other way here.
 - **it doesn't match the speech:** in 3 or more covered pieces, under 10% of
-  what was heard matches one of its lines (the matching sync uses, looking
-  through the whole subtitle, so one more than 10 minutes off still
-  matches), and no shift fits. This is a subtitle in the wrong language, or for
-  another film or episode.
+  the segments heard match one of its lines (the matching sync uses,
+  looking through the whole subtitle, so one more than 10 minutes off
+  still matches), and no shift fits. This is a subtitle in the wrong
+  language, or for another film or episode. A translation (HolyArrs's own,
+  or a site's machine translation) is never judged this way: its wording
+  isn't the speech's.
 
 Such a subtitle is not synced. The log and the status page say why, with
 the numbers. With **Turn down subtitles that don't fit the speech** on, a
-subtitle HolyArrs fetched from a site on its own that ends early or
-doesn't match the speech is also turned down: HolyArrs moves it to its
+subtitle HolyArrs fetched from a site on its own, made by a person, that
+ends early or doesn't match the speech is also turned down: HolyArrs moves it to its
 holding folder, never picks it for that file again, and looks for another,
 which can be one written from the audio. A subtitle that is only too
 sparse is just reported. See [Settings](SETTINGS.md#turn-down-subtitles-that-dont-fit-the-speech).
 
-The check runs on the subtitles a sync checks (see below), so one trusted
-by its score isn't checked. The pieces leave out the end credits and are
+The check runs on the subtitles a sync checks (see below). Checks that
+start on their own skip a subtitle trusted by its score; **Check these
+titles** and a title's menu check ignore the score, so they check it too. The pieces leave out the end credits and are
 spread over the rest, so a subtitle that stops in about the last tenth of
 the video may not be caught.
 

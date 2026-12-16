@@ -105,6 +105,7 @@
     chips.appendChild(el('span', 'chip', 'Write subtitles from the audio: ' + (set.transcribe ? 'on' : 'off')));
     if (set.check_only) chips.appendChild(el('span', 'chip', 'Check only'));
     if (set.recheck_synced) chips.appendChild(el('span', 'chip', 'Checking its syncs again'));
+    if (set.turn_down_misfits) chips.appendChild(el('span', 'chip', 'Turning down subtitles that don’t fit'));
     if (d.build) chips.appendChild(el('span', 'chip', 'Build ' + d.build.slice(0, 7)));
   }
 

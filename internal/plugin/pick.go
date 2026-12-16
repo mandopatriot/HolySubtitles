@@ -29,8 +29,14 @@ type Candidate struct {
 	// check leaves them out.
 	Forced bool
 	// Fetched: HolyArrs fetched it from a site on its own (not chosen by a
-	// person), so it may be turned down.
+	// person) and a person made it, so it may be turned down. HolyArrs's own
+	// translations are saved as fetched too, named by their translator and
+	// source language, and turning one down would block that translator.
 	Fetched bool
+	// Machine: a machine made it (HolyArrs's translation, a site's machine
+	// translation). Its wording is not the speech's, so it is never judged
+	// for not matching the speech.
+	Machine bool
 }
 
 func (c Candidate) String() string {
@@ -199,7 +205,8 @@ func format(p string) string {
 func candidate(f FileView, r SubRow) Candidate {
 	return Candidate{SubtitleID: r.ID, FileID: f.FileID, VideoRel: f.RelativePath, SubRel: *r.RelativePath,
 		Language: r.Language, Format: format(*r.RelativePath), Score: r.Score, Again: len(r.Sync) > 0,
-		Held: undoneSync(f, r), Forced: r.Forced, Fetched: r.Origin == "fetched" && r.SiteKey != nil && *r.SiteKey != ""}
+		Held: undoneSync(f, r), Forced: r.Forced, Machine: r.Made != nil,
+		Fetched: r.Origin == "fetched" && r.SiteKey != nil && *r.SiteKey != "" && r.Made == nil}
 }
 
 // pickForEvent finds the subtitle an event (or a retry) names and checks it.
