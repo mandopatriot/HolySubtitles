@@ -25,6 +25,12 @@ type Candidate struct {
 	// folder. An undo deletes it, so the row is left alone when it is gone
 	// (see undoneSync).
 	Held string
+	// Forced subtitles hold only some lines on purpose, so the integrity
+	// check leaves them out.
+	Forced bool
+	// Fetched: HolyArrs fetched it from a site on its own (not chosen by a
+	// person), so it may be turned down.
+	Fetched bool
 }
 
 func (c Candidate) String() string {
@@ -193,7 +199,7 @@ func format(p string) string {
 func candidate(f FileView, r SubRow) Candidate {
 	return Candidate{SubtitleID: r.ID, FileID: f.FileID, VideoRel: f.RelativePath, SubRel: *r.RelativePath,
 		Language: r.Language, Format: format(*r.RelativePath), Score: r.Score, Again: len(r.Sync) > 0,
-		Held: undoneSync(f, r)}
+		Held: undoneSync(f, r), Forced: r.Forced, Fetched: r.Origin == "fetched" && r.SiteKey != nil && *r.SiteKey != ""}
 }
 
 // pickForEvent finds the subtitle an event (or a retry) names and checks it.

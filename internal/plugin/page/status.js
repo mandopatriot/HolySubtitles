@@ -81,8 +81,10 @@
     return name;
   }
 
-  var outcomeCls = { 'synced': 'ok', 'would sync': 'info', 'left alone': 'off', 'failed': 'fail', 'written': 'ok' };
-  var outcomeWord = { 'synced': 'Synced', 'would sync': 'Would sync', 'left alone': 'Left alone', 'failed': 'Failed', 'written': 'Written' };
+  var outcomeCls = { 'synced': 'ok', 'would sync': 'info', 'left alone': 'off', 'failed': 'fail', 'written': 'ok',
+    "doesn't fit": 'wait', 'turned down': 'fail', 'would turn down': 'info' };
+  var outcomeWord = { 'synced': 'Synced', 'would sync': 'Would sync', 'left alone': 'Left alone', 'failed': 'Failed', 'written': 'Written',
+    "doesn't fit": "Doesn't fit the speech", 'turned down': 'Turned down', 'would turn down': 'Would turn down' };
 
   function renderServer(d) {
     var s = d.server || {}, st = $('server-state'), det = $('server-detail');

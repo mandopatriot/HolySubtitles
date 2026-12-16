@@ -110,6 +110,7 @@ func TestManifest(t *testing.T) {
 		{"job_timeout_minutes", "number", strconv.Itoa(defJobTimeoutMinutes)},
 		{"check_titles", "text", `""`},
 		{"check_only", "toggle", `"false"`},
+		{"turn_down_misfits", "toggle", strconv.Quote(strconv.FormatBool(defTurnDown))},
 		{"recheck_synced", "toggle", strconv.Quote(strconv.FormatBool(defRecheckSynced))},
 	}
 	if len(m.Settings) != len(want) {

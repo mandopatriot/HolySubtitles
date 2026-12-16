@@ -73,8 +73,11 @@ type checker struct {
 	queue     *asrQueue
 	dataDir   string
 	checkOnly bool
-	logf      func(format string, args ...any)
-	open      func(path string) (video, io.Closer, error)
+	// turnDown turns down a fetched subtitle the integrity check finds
+	// doesn't match the speech or ends early (turn_down_misfits).
+	turnDown bool
+	logf     func(format string, args ...any)
+	open     func(path string) (video, io.Closer, error)
 	// synced, when set, is told of each subtitle row a sync created.
 	synced func(SyncedRow)
 }
@@ -149,6 +152,13 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		}
 		ctx = withWordLead(ctx, wt.lead)
 	}
+	// A subtitle that plainly doesn't fit the speech is not synced: it is
+	// reported, and turned down when the owner asked for that.
+	if !c.Forced {
+		if ig := checkIntegrity(cues, c.Language, wins); len(ig.Flags) > 0 {
+			return k.misfit(ctx, c, loc, sum, ig)
+		}
+	}
 	if wins, err = k.refine(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins); err != nil {
 		return err
 	}
@@ -198,6 +208,38 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		}
 	}
 	return nil
+}
+
+// misfit reports a subtitle the integrity check flagged, and turns it down
+// when turn_down_misfits is on, it doesn't match the speech or ends early,
+// and HolyArrs fetched it from a site on its own. Too sparse alone is only
+// reported: a forced subtitle HolyArrs didn't mark as forced reads the
+// same. The result is always errRule: the subtitle is left as it is here.
+func (k *checker) misfit(ctx context.Context, c Candidate, loc Located, sum [32]byte, ig integrity) error {
+	out := outcomeOf(ctx)
+	out.Misfit = true
+	why := ig.String()
+	switch {
+	case !k.turnDown:
+	case !ig.has(integNoMatch) && !ig.has(integEndsEarly):
+		why += " (only reported: a subtitle that is only too sparse is never turned down)"
+	case !c.Fetched:
+		why += " (only reported: HolyArrs turns down only subtitles it fetched from a site on its own)"
+	case k.checkOnly:
+		out.WouldTurnDown = true
+		why += " (check only: would turn it down)"
+	default:
+		if err := k.unchanged(ctx, c, loc, sum); err != nil {
+			return err
+		}
+		if err := k.ha.TurnDown(ctx, c.SubtitleID, "Whisper Subtitles: "+why); err != nil {
+			why += fmt.Sprintf(" (turning it down failed: %v)", err)
+			break
+		}
+		out.TurnedDown = true
+		why += "; turned down, so HolyArrs looks for another"
+	}
+	return fmt.Errorf("%w: %s", errRule, why) // runJob logs it
 }
 
 // errCutOff is a check that could not finish because windows were lost to

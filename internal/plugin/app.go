@@ -95,7 +95,7 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 	a.status = newStatusLog(dataDir, a.scrub, a.logf)
 	a.pages = newPageServer(ha, a.statusData, a.logf)
 	a.pages.check = a.menuCheck
-	k := &checker{ha: ha, queue: q, dataDir: dataDir, checkOnly: set.CheckOnly, logf: a.logf, open: openVideo}
+	k := &checker{ha: ha, queue: q, dataDir: dataDir, checkOnly: set.CheckOnly, turnDown: set.TurnDown, logf: a.logf, open: openVideo}
 	if set.ASRURL != "" {
 		w := newWhisper(set.ASRURL)
 		w.Logf = a.logf

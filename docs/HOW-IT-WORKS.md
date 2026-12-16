@@ -244,6 +244,52 @@ given up. A subtitle that was checked and left alone is not tried again.
 The plugin asks for word timings on every call and uses them whenever the
 server sends them.
 
+### Subtitles that don't fit the speech
+
+Before it syncs, the plugin compares the subtitle with the speech in the
+pieces it already heard, so it costs no extra uploads. It reads the
+subtitle with the shift and frame-rate change the sync would make, so one
+that only needs a sync looks normal. A piece counts when it is in the
+subtitle's language and heard at least 20 words. With fewer than 4 such
+pieces (a film with little dialogue) there's too little to judge, and
+the sync goes on as usual.
+
+A subtitle doesn't fit the speech when:
+
+- **it ends early:** no line covers 2 or more pieces after its last line,
+  or 1 piece there that heard 60 or more words. A piece counts as covered
+  when the subtitle's words within 3 s of what was heard are at least a
+  fifth as many as the words heard.
+- **it is too sparse:** all its lines hold under a quarter as many words
+  as were heard. A subtitle HolyArrs marks as forced is never checked this
+  way, or any other way here.
+- **it doesn't match the speech:** in 3 or more covered pieces, under 10% of
+  what was heard matches one of its lines (the same matching sync uses),
+  and no shift fits. This is a subtitle in the wrong language, or for
+  another film or episode.
+
+Such a subtitle is not synced. The log and the status page say why, with
+the numbers. With **Turn down subtitles that don't fit the speech** on, a
+subtitle HolyArrs fetched from a site on its own that ends early or
+doesn't match the speech is also turned down: HolyArrs moves it to its
+holding folder, never picks it for that file again, and looks for another,
+which can be one written from the audio. A subtitle that is only too
+sparse is just reported. See [Settings](SETTINGS.md#turn-down-subtitles-that-dont-fit-the-speech).
+
+The check runs on the subtitles a sync checks (see below), so one trusted
+by its score isn't checked. The pieces leave out the end credits and are
+spread over the rest, so a subtitle that stops in about the last tenth of
+the video may not be caught.
+
+Measured on 10 real subtitles (English, Portuguese and Korean) with word
+and with phrase timings, each also cut short, thinned out and given another
+language's or film's text: none of the 100 good or borderline cases was
+flagged (as is, shifted, another
+frame rate, another cut, one line in three kept), and every subtitle
+thinned to one line in 25, cut at half way, or given other text was.
+Cut at 80%, 8 of 10 were. None of 12 subtitles HolyArrs fetched from
+sites (3 of them hearing-impaired) was flagged.
+
 ### What it checks
 
 - Only subtitles HolyArrs saved (fetched or chosen by hand), beside the
@@ -331,7 +377,8 @@ Only the owner can open it, unless the owner lets admins or everyone in
 - **The queue:** syncs waiting and running, subtitles waiting to be written
   and the one being written, and language checks waiting.
 - **Recent syncs:** the newest 50, each with its outcome (synced, would sync
-  with **Check only** on, left alone and why, or failed), the shift, any
+  with **Check only** on, left alone and why, doesn't fit the speech, turned
+  down or would turn down, or failed), the shift, any
   frame-rate change, the breaks, and the most lines unconfirmed at any one
   break. Five or more are flagged as worth checking by eye. On HolyArrs
   1.4.0 and newer, selecting a subtitle's name opens its title in the

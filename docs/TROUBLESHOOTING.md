@@ -50,6 +50,12 @@ fit.
 | `break N: ...` (such as `break N: no line near it was heard at both shifts`) | A break between two parts couldn't be placed safely, so nothing is sent; see [Another cut](HOW-IT-WORKS.md#another-cut). This differs from the `... worth checking by eye` line below, which comes with a break that was sent. |
 | `the line at ... was heard at ... but would move by ...` / `the line at ... was heard in the audio but would be left out at a break` | A heard line would end up wrong, so nothing is sent. |
 | `a person undid its Sync fix in HolyArrs (use HolyArrs's Sync fix to sync it by hand)` | HolyArrs's undo put it back; the plugin won't sync it on its own. |
+| `doesn't fit the speech: it ends early: no lines after ..., and N of the M windows with speech were heard after that` | The subtitle stops before the speech does. See [Subtitles that don't fit the speech](HOW-IT-WORKS.md#subtitles-that-dont-fit-the-speech). |
+| `doesn't fit the speech: it is too sparse: its lines hold N% as many words as were heard in M windows with speech` | Far too few lines for the speech: often a forced subtitle HolyArrs didn't mark as forced. Turn it down in HolyArrs if it isn't what you want. |
+| `doesn't fit the speech: it doesn't match the speech: N% of what was heard in M windows matches one of its lines (wrong language, film or episode)` | The text isn't what is said. Turn it down in HolyArrs, or turn on **Turn down subtitles that don't fit the speech**. |
+| `...; turned down, so HolyArrs looks for another` | **Turn down subtitles that don't fit the speech** is on and HolyArrs turned it down; History shows it. |
+| `... (only reported: HolyArrs turns down only subtitles it fetched from a site on its own)` / `(only reported: a subtitle that is only too sparse is never turned down)` / `(check only: would turn it down)` | It wasn't turned down, for the reason given. |
+| `... (turning it down failed: ...)` | HolyArrs refused or couldn't be reached. Turn it down in HolyArrs by hand. |
 
 Other sync lines:
 
