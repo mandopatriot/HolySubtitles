@@ -225,13 +225,12 @@ func TestCheckScriptLoadsOnClick(t *testing.T) {
 	}
 }
 
-// HolyArrs before 1.4.0 refuses a page list with on_titles: the plugin
-// declares the status page alone, once, and logs why.
-func TestPageDeclOldHolyArrs(t *testing.T) {
-	var (
-		mu   sync.Mutex
-		puts []string
-	)
+// pageDeclRun runs the page server against a HolyArrs that refuses a page
+// list holding any of refuse, as a strict decoder does, and returns what
+// was declared and logged.
+func pageDeclRun(t *testing.T, refuse ...string) (puts []string, log string) {
+	t.Helper()
+	var mu sync.Mutex
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodPut:
@@ -239,9 +238,11 @@ func TestPageDeclOldHolyArrs(t *testing.T) {
 			mu.Lock()
 			puts = append(puts, string(b))
 			mu.Unlock()
-			if bytes.Contains(b, []byte("on_titles")) {
-				http.Error(w, `{"error":"json: unknown field \"on_titles\""}`, http.StatusBadRequest)
-				return
+			for _, f := range refuse {
+				if bytes.Contains(b, []byte(`"`+f+`"`)) {
+					http.Error(w, `{"error":"not valid: json: unknown field \"`+f+`\""}`, http.StatusBadRequest)
+					return
+				}
 			}
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -251,18 +252,58 @@ func TestPageDeclOldHolyArrs(t *testing.T) {
 	}))
 	defer srv.Close()
 	ha, _ := newHolyArrs(srv.URL, "tok")
-	log := &syncBuf{}
-	p := newPageServer(ha, func() any { return statusData{} }, func(f string, a ...any) { fmt.Fprintf(log, f+"\n", a...) })
+	lb := &syncBuf{}
+	p := newPageServer(ha, func() any { return statusData{} }, func(f string, a ...any) { fmt.Fprintf(lb, f+"\n", a...) })
 	p.check = func(context.Context, int64) checkAnswer { return checkAnswer{} }
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	p.run(ctx)
 	mu.Lock()
 	defer mu.Unlock()
-	if len(puts) != 2 || !strings.Contains(puts[0], `"on_titles":["movie","show"]`) || strings.Contains(puts[1], "check") || !strings.Contains(puts[1], `"id":"status"`) {
+	return append([]string(nil), puts...), lb.String()
+}
+
+const (
+	sidebarLeftOut = "declaring it without a sidebar place"
+	menuLeftOut    = "Check this title's subtitles is left out"
+)
+
+// HolyArrs 1.4.1 and newer take the whole list at once: the status page with
+// its place in Activity, and the check page in the title menu.
+func TestPageDeclSidebar(t *testing.T) {
+	puts, log := pageDeclRun(t)
+	if len(puts) != 1 || !strings.Contains(puts[0], `{"id":"status","title":"Whisper Subtitles","file":"status.html","sidebar":{"section":"activity"}}`) ||
+		!strings.Contains(puts[0], `"on_titles":["movie","show"]`) || strings.Count(puts[0], "sidebar") != 1 {
 		t.Errorf("declared %q", puts)
 	}
-	if strings.Count(log.String(), "Check this title's subtitles is left out") != 1 {
+	if strings.Contains(log, sidebarLeftOut) || strings.Contains(log, menuLeftOut) {
+		t.Errorf("log:\n%s", log)
+	}
+}
+
+// HolyArrs 1.4.0 reads page lists strictly and has no sidebar field: the
+// list goes again without it, keeping the title menu page.
+func TestPageDeclHolyArrs140(t *testing.T) {
+	puts, log := pageDeclRun(t, "sidebar")
+	if len(puts) != 2 || !strings.Contains(puts[0], `"sidebar"`) || strings.Contains(puts[1], "sidebar") ||
+		!strings.Contains(puts[1], `"on_titles":["movie","show"]`) || !strings.Contains(puts[1], `"id":"status"`) {
+		t.Errorf("declared %q", puts)
+	}
+	if strings.Count(log, sidebarLeftOut) != 1 || strings.Contains(log, menuLeftOut) {
+		t.Errorf("log:\n%s", log)
+	}
+}
+
+// HolyArrs before 1.4.0 refuses sidebar and on_titles: the plugin drops the
+// sidebar place, then the check page, and declares the status page alone,
+// logging each once.
+func TestPageDeclOldHolyArrs(t *testing.T) {
+	puts, log := pageDeclRun(t, "sidebar", "on_titles")
+	if len(puts) != 3 || !strings.Contains(puts[0], `"on_titles":["movie","show"]`) || strings.Contains(puts[1], "sidebar") ||
+		strings.Contains(puts[2], "check") || strings.Contains(puts[2], "sidebar") || !strings.Contains(puts[2], `"id":"status"`) {
+		t.Errorf("declared %q", puts)
+	}
+	if strings.Count(log, sidebarLeftOut) != 1 || strings.Count(log, menuLeftOut) != 1 {
 		t.Errorf("log:\n%s", log)
 	}
 }

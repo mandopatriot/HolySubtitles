@@ -124,7 +124,21 @@ type pageDecl struct {
 	Title    string   `json:"title"`
 	File     string   `json:"file"`
 	OnTitles []string `json:"on_titles,omitempty"`
+	// Sidebar is where the page goes if the owner pins it (HolyArrs 1.4.1
+	// and newer).
+	Sidebar *pageSidebar `json:"sidebar,omitempty"`
 }
+
+// pageSidebar is a suggested place in HolyArrs's sidebar: one of its own
+// sections (top, library, yours, activity, system). Without a weight the
+// page goes last in it.
+type pageSidebar struct {
+	Section string `json:"section"`
+}
+
+// statusSidebar puts a pinned status page in Activity, after HolyArrs's own
+// Downloads and History.
+var statusSidebar = &pageSidebar{Section: "activity"}
 
 // pageFile is a page file's answer; Body goes out as base64.
 type pageFile struct {
@@ -143,6 +157,10 @@ type pageServer struct {
 	// noMenu is set once HolyArrs refused on_titles (before 1.4.0): the
 	// check page is then left out until the plugin starts again.
 	noMenu bool
+	// noSidebar is set once HolyArrs refused the sidebar place (before
+	// 1.4.1, which reads page lists strictly): the pages are then declared
+	// without it until the plugin starts again.
+	noSidebar bool
 
 	authWait, firstBackoff, maxBackoff time.Duration
 	answerWait                         time.Duration // between answer tries
@@ -155,6 +173,9 @@ func newPageServer(ha *HolyArrs, status func() any, logf func(string, ...any)) *
 // decl is the list of pages to declare.
 func (p *pageServer) decl() []pageDecl {
 	ps := []pageDecl{{ID: statusPageID, Title: "Whisper Subtitles", File: statusHTML}}
+	if !p.noSidebar {
+		ps[0].Sidebar = statusSidebar
+	}
 	if p.menu() {
 		ps = append(ps, pageDecl{ID: checkPageID, Title: checkPageTitle, File: checkHTML, OnTitles: []string{"movie", "show"}})
 	}
@@ -236,7 +257,17 @@ func (p *pageServer) run(ctx context.Context) {
 			b, _ := json.Marshal(p.decl())
 			err = p.ha.do(ctx, http.MethodPut, pagesHookPath, bytes.NewReader(b), nil)
 			var ae *APIError
-			if err != nil && p.menu() && errors.As(err, &ae) && ae.Status == http.StatusBadRequest {
+			refusedList := err != nil && errors.As(err, &ae) && ae.Status == http.StatusBadRequest
+			if refusedList && !p.noSidebar {
+				// HolyArrs before 1.4.1 knows no sidebar field and refuses
+				// the whole list (1.4.0: not valid: json: unknown field
+				// "sidebar"); pinning came with that field. Dropped on any
+				// refusal, first: a page without its place still works.
+				p.logf("HolyArrs refused the page list (%v); declaring it without a sidebar place, which HolyArrs before 1.4.1 doesn't take", err)
+				p.noSidebar = true
+				continue
+			}
+			if refusedList && p.menu() {
 				// HolyArrs before 1.4.0 refuses on_titles; it also blocks
 				// the files that page loads, so it goes, not just its menu.
 				p.logf("HolyArrs takes no title menu pages before 1.4.0 (%v); Check this title's subtitles is left out", err)

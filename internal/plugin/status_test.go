@@ -319,8 +319,9 @@ func TestPageServerHook(t *testing.T) {
 	if got := f.ask("j3", "../../state.json"); got.Status != 404 {
 		t.Errorf("a path outside answered %d", got.Status)
 	}
-	var decl []map[string]string
-	if err := json.Unmarshal(f.declared.Load().([]byte), &decl); err != nil || len(decl) != 1 || decl[0]["id"] != "status" || decl[0]["file"] != statusHTML || decl[0]["title"] != "Whisper Subtitles" {
+	var decl []map[string]any
+	if err := json.Unmarshal(f.declared.Load().([]byte), &decl); err != nil || len(decl) != 1 || decl[0]["id"] != "status" || decl[0]["file"] != statusHTML || decl[0]["title"] != "Whisper Subtitles" ||
+		fmt.Sprint(decl[0]["sidebar"]) != "map[section:activity]" {
 		t.Errorf("declared %s", f.declared.Load())
 	}
 	if n := strings.Count(log.String(), "refused the status page"); n != 1 {
