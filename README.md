@@ -19,7 +19,8 @@ using your own Whisper server. It needs HolyArrs 1.3.23 or later.
   time.
 - **Survives restarts.** Finished pieces and waiting syncs are kept, and a
   server that goes away is waited for.
-- **Status page** on the plugin's card: the server, the queue, and recent
+- **Status page** on the plugin's card, and in the sidebar if you pin it
+  (HolyArrs 1.4.1 and newer): the server, the queue, and recent
   syncs and subtitles.
 - **Check from the title.** On HolyArrs 1.4.0 and newer, a movie's or
   show's menu has **Check this title's subtitles**.

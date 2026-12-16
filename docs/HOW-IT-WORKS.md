@@ -322,7 +322,10 @@ says so once in the log; use **Check these titles** instead.
 
 Open the plugin's card under **Add-ons** (the **Plugins** page before HolyArrs 1.4.0) to see its status page.
 Only the owner can open it, unless the owner lets admins or everyone in
-(HolyArrs 1.4.0 and newer), and it is read only. It shows:
+(HolyArrs 1.4.0 and newer), and it is read only. On HolyArrs 1.4.1 and
+newer the owner can also put it in the sidebar, with its **In the
+sidebar** switch in the plugin's details. It goes in **Activity**, after
+Downloads and History, and can be moved from there. It shows:
 
 - **The Whisper server:** up, busy (it didn't answer an upload in time, and
   uploads pause for a while) or away (it can't be reached, and the plugin
