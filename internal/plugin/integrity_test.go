@@ -311,21 +311,22 @@ func TestCandidateForcedFetched(t *testing.T) {
 	rel, key := "Film/Film.en.srt", "os:123"
 	f := FileView{FileID: 70, RelativePath: "Film/Film.mkv"}
 	for _, c := range []struct {
-		row            SubRow
-		forced, fetchd bool
+		row                     SubRow
+		forced, fetchd, machine bool
 	}{
-		{SubRow{ID: 1, RelativePath: &rel, Origin: "fetched", SiteKey: &key}, false, true},
-		{SubRow{ID: 2, RelativePath: &rel, Origin: "fetched", SiteKey: &key, Forced: true}, true, true},
-		{SubRow{ID: 3, RelativePath: &rel, Origin: "by_hand", SiteKey: &key}, false, false},
-		{SubRow{ID: 4, RelativePath: &rel, Origin: "fetched"}, false, false},
-		{SubRow{ID: 5, RelativePath: &rel, Origin: "fetched", SiteKey: new(string)}, false, false},
+		{SubRow{ID: 1, RelativePath: &rel, Origin: "fetched", SiteKey: &key}, false, true, false},
+		{SubRow{ID: 2, RelativePath: &rel, Origin: "fetched", SiteKey: &key, Forced: true}, true, true, false},
+		{SubRow{ID: 3, RelativePath: &rel, Origin: "by_hand", SiteKey: &key}, false, false, false},
+		{SubRow{ID: 4, RelativePath: &rel, Origin: "fetched"}, false, false, false},
+		{SubRow{ID: 5, RelativePath: &rel, Origin: "fetched", SiteKey: new(string)}, false, false, false},
 		// HolyArrs's own translation: saved as fetched, by its translator.
-		{SubRow{ID: 6, RelativePath: &rel, Origin: "fetched", SiteKey: &key, Made: ptr("translated")}, false, false},
-		{SubRow{ID: 7, RelativePath: &rel, Origin: "fetched", SiteKey: &key, Made: ptr("translated_partial")}, false, false},
+		{SubRow{ID: 6, RelativePath: &rel, Origin: "fetched", SiteKey: &key, Made: ptr("translated")}, false, false, true},
+		{SubRow{ID: 7, RelativePath: &rel, Origin: "fetched", SiteKey: &key, Made: ptr("translated_partial")}, false, false, true},
+		{SubRow{ID: 8, RelativePath: &rel, Origin: "by_hand", SiteKey: &key, Made: ptr("machine")}, false, false, true},
 	} {
 		got := candidate(f, c.row)
-		if got.Forced != c.forced || got.Fetched != c.fetchd {
-			t.Errorf("row %d: forced %v fetched %v, want %v %v", c.row.ID, got.Forced, got.Fetched, c.forced, c.fetchd)
+		if got.Forced != c.forced || got.Fetched != c.fetchd || got.Machine != c.machine {
+			t.Errorf("row %d: forced %v fetched %v machine %v, want %v %v %v", c.row.ID, got.Forced, got.Fetched, got.Machine, c.forced, c.fetchd, c.machine)
 		}
 	}
 }

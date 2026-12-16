@@ -18,7 +18,9 @@ using your own Whisper server. It needs HolyArrs 1.3.23 or later.
   language, film or episode) is reported, not synced. One HolyArrs fetched
   from a site that stops early or doesn't match can also be turned down, so
   HolyArrs looks for another (off by default); one only too sparse, or
-  chosen by a person, is only reported.
+  chosen by a person, is only reported. Forced subtitles and ones with too
+  little speech aren't judged, and translations aren't judged for matching
+  the speech.
 - **Through HolyArrs only.** It never writes into your Library: a sync is
   HolyArrs's own Sync fix, so History shows it and it can be undone.
 - **Your server.** Audio goes only to your Whisper server, one piece at a
