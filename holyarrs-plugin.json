@@ -1,7 +1,7 @@
 {
   "id": "whisper-subtitles",
   "name": "Whisper Subtitles",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "author": "mandopatriot",
   "description": "Writes subtitles from the video's audio and lines up saved subtitles with the speech, using your own Whisper server.",
   "long_description": "Two jobs, one Whisper server of your own.\n\nSubtitles from the audio: as a subtitle site, it offers one subtitle per wanted language spoken in the video's dialogue tracks (never commentary or audio description), written from 90-second pieces. HolyArrs marks it Written from the audio and prefers any subtitle made by a person.\n\nSync: when HolyArrs saves or upgrades a subtitle, it listens to pieces of the sound and fixes a subtitle that is early, late, made for another frame rate, or (with word timings) made for another cut. When it isn't sure, it leaves the subtitle alone and logs why. A subtitle that plainly doesn't fit the speech (it stops early, holds far too few lines, or is in the wrong language or for another film) is reported instead, and can be turned down so HolyArrs looks for another.\n\nIt never writes into your Library: every change goes through HolyArrs, so History shows it.",
@@ -13,7 +13,7 @@
     "With word timings (Faster-Whisper, WhisperX, INTEL-WHISPER with word timestamps on), sync fixes offsets from 0.3 s; with phrases, from 1 second (subgen: 0.5 s).",
     "Its status page on the plugin's card shows the Whisper server, the queue, and recent syncs and transcriptions."
   ],
-  "whats_new": "If your movie threshold for older scores is 101 (check every subtitle) and the one for HolyArrs 1.4 scores is still at its default 97, the plugin now uses 101 for both, so every movie subtitle is still checked. Any other value you set is kept.",
+  "whats_new": "A subtitle that plainly doesn't fit the speech is now reported instead of synced. Site-fetched subtitles made by a person that stop early or match under 10% of the speech can be turned down (off by default). A pinned status page goes under Activity (HolyArrs 1.4.1+).",
   "licence": "AGPL-3.0",
   "category": "Subtitles",
   "repo": "https://github.com/mandopatriot/whisper-subtitles",
