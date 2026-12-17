@@ -46,8 +46,10 @@ type syncEntry struct {
 
 // makeEntry is one subtitle written from the audio, or tried.
 type makeEntry struct {
-	At       int64  `json:"at"`
-	File     string `json:"file"` // the video's file name only
+	At   int64  `json:"at"`
+	File string `json:"file"` // the video's file name only
+	// FileID names the written report (report-write-<id>-<language>.js).
+	FileID   int64  `json:"file_id,omitempty"`
 	Language string `json:"language"`
 	Outcome  string `json:"outcome"` // "written" or "failed"
 	Cues     int    `json:"cues,omitempty"`

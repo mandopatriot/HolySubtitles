@@ -67,6 +67,10 @@ var (
 var (
 	reportAsk       = regexp.MustCompile(`^report-([1-9][0-9]{0,11})\.js$`)
 	titleReportsAsk = regexp.MustCompile(`^report-title-([1-9][0-9]{0,11})\.js$`)
+	// writeReportAsk is a written subtitle's report, by file and language:
+	// report-write-<file id>-<language>.js, as whisperWriteReport(report or
+	// null).
+	writeReportAsk = regexp.MustCompile(`^report-write-([1-9][0-9]{0,11})-([a-z]{2,3}(?:-[A-Z]{2})?)\.js$`)
 )
 
 // titleReportsMax is how many reports a title's page shows.
@@ -238,6 +242,15 @@ func (p *pageServer) report(path string) *pageFile {
 		}
 		b, _ := json.Marshal(rep)
 		body = append(append([]byte("whisperReport("), b...), ");\n"...)
+	} else if m := writeReportAsk.FindStringSubmatch(path); m != nil {
+		var rep any
+		if id, err := strconv.ParseInt(m[1], 10, 64); err == nil && p.reports != nil {
+			if r, ok := p.reports.getWrite(id, m[2]); ok {
+				rep = r
+			}
+		}
+		b, _ := json.Marshal(rep)
+		body = append(append([]byte("whisperWriteReport("), b...), ");\n"...)
 	} else if m := titleReportsAsk.FindStringSubmatch(path); m != nil {
 		reps := []*syncReport{}
 		if id, err := strconv.ParseInt(m[1], 10, 64); err == nil && p.reports != nil {

@@ -312,7 +312,7 @@ func (s *siteServer) worker(ctx context.Context) {
 			return
 		}
 		what := fmt.Sprintf("file %d, %s", t.req.FileID, t.req.Language)
-		e := makeEntry{At: time.Now().Unix(), File: t.req.Path, Language: t.req.Language, Seconds: int64(time.Since(started).Seconds())}
+		e := makeEntry{At: time.Now().Unix(), File: t.req.Path, FileID: t.req.FileID, Language: t.req.Language, Seconds: int64(time.Since(started).Seconds())}
 		if err != nil {
 			msg := err.Error()
 			if timedOut {

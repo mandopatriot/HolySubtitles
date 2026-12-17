@@ -108,7 +108,7 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 		if set.Transcribe {
 			a.detect = newLangDetector(dataDir, w, q, openVideo, a.logf)
 			s := &searcher{set: set, folders: folders, tracks: newTrackCache(openVideo), wait: searchWait, logf: a.logf, detect: a.detect}
-			mk := &maker{dataDir: dataDir, folders: folders, open: openVideo, asr: w, queue: q, cache: newMadeCache(dataDir), logf: a.logf, detect: a.detect}
+			mk := &maker{dataDir: dataDir, folders: folders, open: openVideo, asr: w, queue: q, cache: newMadeCache(dataDir), logf: a.logf, detect: a.detect, reports: a.reports}
 			a.site = newSiteServer(ha, s, mk, a.logf, a.jobTimeout)
 			a.site.done = func(e makeEntry) { a.status.addMake(e) }
 		}

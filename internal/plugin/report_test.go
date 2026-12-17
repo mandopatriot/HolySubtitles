@@ -321,7 +321,8 @@ func TestReportScriptsSafe(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(string(statusScript), "Number.isSafeInteger(x.subtitle_id) && x.subtitle_id > 0") || !strings.Contains(string(statusScript), "s.setAttribute('src', 'report-' + id + '.js');") {
+	if !strings.Contains(string(statusScript), "Number.isSafeInteger(x.subtitle_id) && x.subtitle_id > 0") || !strings.Contains(string(statusScript), "loadReport('report/' + id, 'report-' + id + '.js', b)") ||
+		!strings.Contains(string(statusScript), "s.setAttribute('src', file);") || strings.Count(string(statusScript), "loadReport(") != 3 {
 		t.Error("status.js must load report-<id>.js from a checked number only")
 	}
 	if !strings.Contains(string(checkScript), "rs.setAttribute('src', 'report-title-' + id + '.js');") {
