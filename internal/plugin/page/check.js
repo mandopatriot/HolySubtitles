@@ -24,8 +24,9 @@
 
   document.documentElement.classList.remove('loading');
   if (!id) {
-    $('title').textContent = 'No title';
-    say('Open this from a movie’s or show’s menu in the Library.', 'muted');
+    // Opened from Add-ons rather than from a title: say where it belongs.
+    $('title').textContent = 'Open this from a title';
+    $('about').textContent = 'This check runs on one movie or show. Open it from that title’s menu in the Library: Check this title’s subtitles. The plugin’s status is on its card in Add-ons.';
     return;
   }
   $('title').textContent = 'Title ' + id;

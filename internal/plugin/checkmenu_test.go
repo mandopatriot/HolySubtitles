@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -159,6 +160,12 @@ func TestCheckPageFiles(t *testing.T) {
 	d := p.decl()
 	if len(d) != 2 || d[1].ID != checkPageID || d[1].File != checkHTML || d[1].Title != "Check this title's subtitles" || fmt.Sprint(d[1].OnTitles) != "[movie show]" {
 		t.Errorf("declared %+v", d)
+	}
+	// HolyArrs lists a plugin's pages sorted by id and the card's Open
+	// button takes the first, so the status page's id must sort first.
+	ids := []string{d[0].ID, d[1].ID}
+	if d[0].ID != statusPageID || !slices.IsSorted(ids) || checkPageID != "title-check" {
+		t.Errorf("page ids %v: the status page must sort first", ids)
 	}
 	if f := p.ask(context.Background(), checkHTML); f.Status != http.StatusOK || f.Type != "text/html" ||
 		!bytes.Contains(f.Body, []byte(statusHead)) || !bytes.Contains(f.Body, []byte(`href="status.css"`)) || !bytes.Contains(f.Body, []byte(`src="check.js"`)) ||
