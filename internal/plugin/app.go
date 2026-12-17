@@ -71,6 +71,8 @@ type app struct {
 	queue  *asrQueue
 	status *statusLog
 	pages  *pageServer
+	// reports keeps each check's report (reports/ in the data folder).
+	reports *reportStore
 	// scrub takes secrets, addresses and folder paths out of a note.
 	scrub func(string) string
 }
@@ -93,6 +95,7 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 	}
 	a.scrub = newScrubber([]string{ha.Token}, []string{set.ASRURL, ha.Base}, append(roots, dataDir))
 	a.status = newStatusLog(dataDir, a.scrub, a.logf)
+	a.reports = newReportStore(dataDir, a.logf)
 	a.pages = newPageServer(ha, a.statusData, a.logf)
 	a.pages.check = a.menuCheck
 	k := &checker{ha: ha, queue: q, dataDir: dataDir, checkOnly: set.CheckOnly, turnDown: set.TurnDown, logf: a.logf, open: openVideo}
@@ -416,6 +419,12 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 			}
 			e.Note = scrubPaths(e.Note, c.SubRel, c.VideoRel)
 			a.status.addSync(e)
+			if rep := out.Report; rep != nil {
+				rep.TitleID, rep.Outcome, rep.Note = c.TitleID, e.Outcome, clip(a.scrub(e.Note), statusNoteMax)
+				a.reports.put(rep)
+			} else {
+				a.reports.remove(c.SubtitleID)
+			}
 		}
 		if err != nil {
 			a.logf("%s: %s: %v", j, c, err)

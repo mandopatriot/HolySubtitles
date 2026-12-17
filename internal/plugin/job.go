@@ -152,10 +152,19 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		}
 		ctx = withWordLead(ctx, wt.lead)
 	}
+	// From here on, every outcome keeps a report of what was heard and
+	// decided (buildReport); runJob saves it with the outcome.
+	var (
+		repFit *FitResult
+		repFix *SyncFix
+		repIG  *integrity
+	)
+	defer func() { outcomeOf(ctx).Report = buildReport(c, cues, wins, v.Duration(), repFit, repFix, repIG) }()
 	// A subtitle that plainly doesn't fit the speech is not synced: it is
 	// reported, and turned down when the owner asked for that.
 	if !c.Forced {
 		ig := checkIntegrity(cues, c.Language, wins)
+		repFit, repIG = &ig.fit, &ig
 		if c.Machine {
 			ig = ig.without(integNoMatch)
 		}
@@ -163,10 +172,14 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 			return k.misfit(ctx, c, loc, sum, ig)
 		}
 	}
-	if wins, err = k.refine(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins); err != nil {
+	// A refine that fails keeps the windows already heard for the report.
+	more, err := k.refine(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins)
+	if err != nil {
 		return err
 	}
+	wins = more
 	r := fitSubtitle(cues, c.Language, wins)
+	repFit = &r
 	if !r.Sync {
 		// Too few windows, when lost windows could be why: the language rule
 		// counts only when the lost ones could have made up the shortfall.
@@ -186,6 +199,7 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 			return err
 		}
 	}
+	repFix = &fix
 	if err := k.unchanged(ctx, c, loc, sum); err != nil {
 		return err
 	}

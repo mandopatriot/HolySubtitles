@@ -407,7 +407,13 @@ Downloads and History, and can be moved from there. It shows:
   Library.
 - **Recent transcriptions:** the newest 50, with how many lines each got
   and how long it took, or why it failed.
-- **The data folder:** its size, and how much each part takes. A part, or
+- **The data folder:** its size, and how much each part takes. Sync
+  reports are the plugin's notes on each subtitle it checked: where each
+  piece still was after the sync, the numbers it decided by, and, with
+  word timings, the furthest 50 lines still more than 0.3 s early or late
+  (with up to 70 characters of each one's text). With phrase timings only
+  pieces are measured. It keeps the newest 500, one per subtitle, for a
+  report view to come. A part, or
   the whole folder, with over 5,000 files and folders shows as "at least",
   since the page stops counting there.
 
