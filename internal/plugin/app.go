@@ -615,7 +615,7 @@ func (a *app) referenceWritten(files []FileView, j Job) {
 				continue
 			}
 			switch {
-			case *r.RelativePath == j.Path && r.Made != nil && *r.Made == madeTranscribed:
+			case *r.RelativePath == j.Path && !r.Forced && r.Made != nil && *r.Made == madeTranscribed:
 				written = r
 			case r.Made == nil && !r.Forced && ref == nil:
 				ref = r

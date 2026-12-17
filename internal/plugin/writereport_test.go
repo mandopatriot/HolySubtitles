@@ -273,6 +273,17 @@ func TestRunJobReferencesWritten(t *testing.T) {
 	if again, _ := a.reports.getWrite(311, "fr"); again.Ref == nil || again.Ref.RunOns != 3 {
 		t.Errorf("after: %+v", again.Ref)
 	}
+	// A forced written subtitle holds only some lines on purpose: never
+	// compared, or every stretch would read as dialogue missing.
+	copyTo("ref_reference.srt", "Arrival (2016)/Arrival (2016).nl.srt")
+	a.reports.putWrite(&writeReport{FileID: 311, Language: "it"})
+	copyTo("ref_written.srt", "Arrival (2016)/Arrival (2016).it.srt")
+	forced := append(files[0].Subtitles[:0:0], files[0].Subtitles...)
+	forced = append(forced, SubRow{ID: 5, Language: "it", Place: "beside", State: "present", RelativePath: str("Arrival (2016)/Arrival (2016).it.srt"), Made: &made, Forced: true})
+	a.referenceWritten([]FileView{{FileID: 311, RelativePath: files[0].RelativePath, Subtitles: forced}}, Job{TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).it.srt"})
+	if rep, _ := a.reports.getWrite(311, "it"); rep == nil || rep.Ref != nil {
+		t.Errorf("forced written subtitle compared: %+v", rep)
+	}
 }
 
 // A line keeps only its usable words within its span: an empty word, one
