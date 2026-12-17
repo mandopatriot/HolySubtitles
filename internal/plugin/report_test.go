@@ -360,6 +360,10 @@ func TestReportsForTitleSameSecond(t *testing.T) {
 	os.Chtimes(p10, at, at.Add(500*time.Millisecond))
 	got := s.forTitle(7, 10)
 	if len(got) != 2 || got[0].SubtitleID != 10 {
-		t.Errorf("order %d, %d; want 10 (saved later) first", got[0].SubtitleID, got[1].SubtitleID)
+		ids := []int64{}
+		for _, r := range got {
+			ids = append(ids, r.SubtitleID)
+		}
+		t.Errorf("order %v; want [10 90] (10 saved later)", ids)
 	}
 }
