@@ -68,13 +68,19 @@
   // reportLink loads report-<subtitle id>.js, which answers
   // whisperReport(report or null). Only a click loads it, and only the
   // number reaches the file name.
+  // Only the newest ask counts: a slower earlier answer, or one that comes
+  // after Close, is dropped. reportFrom is the link to give focus back to.
+  var reportWant = 0, reportFrom = null;
   function reportLink(id) {
     var b = el('button', 'link', 'Report');
     b.type = 'button';
+    b.setAttribute('data-key', 'report/' + id);
     b.addEventListener('click', function () {
+      reportWant = id;
+      reportFrom = b;
       var s = document.createElement('script');
       s.addEventListener('load', function () { s.remove(); });
-      s.addEventListener('error', function () { s.remove(); showReport(undefined); });
+      s.addEventListener('error', function () { s.remove(); if (reportWant === id) showReport(undefined); });
       s.setAttribute('src', 'report-' + id + '.js');
       document.body.appendChild(s);
     });
@@ -92,8 +98,21 @@
     card.hidden = false;
     card.scrollIntoView({ block: 'nearest' });
   }
-  window.whisperReport = function (rep) { showReport(rep && typeof rep === 'object' ? rep : null); };
-  if ($('report-close')) $('report-close').addEventListener('click', function () { $('report-card').hidden = true; });
+  window.whisperReport = function (rep) {
+    if (!reportWant) return; // closed
+    if (rep && typeof rep === 'object') {
+      if (rep.subtitle_id !== reportWant) return; // an earlier ask's answer
+      showReport(rep);
+    } else {
+      showReport(null);
+    }
+  };
+  if ($('report-close')) $('report-close').addEventListener('click', function () {
+    reportWant = 0;
+    $('report-card').hidden = true;
+    var back = reportFrom && document.querySelector('[data-key="' + reportFrom.getAttribute('data-key') + '"]');
+    if (back) back.focus();
+  });
   // fileName is a row's file name: a button opening its title where
   // HolyArrs can do that (1.4.0 and newer), else plain text.
   function fileName(file, titleID) {
@@ -164,6 +183,7 @@
     var ul = $('syncs'); clear(ul);
     var xs = d.syncs || [];
     if (!xs.length) { ul.appendChild(el('li', 'empty', 'No subtitle has been checked yet.')); return; }
+    var linked = {};
     xs.forEach(function (x) {
       var li = el('li');
       li.appendChild(fileName(x.file, x.title_id));
@@ -176,13 +196,18 @@
         if (x.breaks) parts.push([x.unconfirmed || 0, 'unconfirmed ' + ((x.unconfirmed || 0) === 1 ? 'line' : 'lines') + ' at a break']);
       }
       var m = meta(parts); m.title = when(x.at); li.appendChild(m);
-      if (!inline && window.whisperRenderReport && Number.isSafeInteger(x.subtitle_id) && x.subtitle_id > 0) m.appendChild(reportLink(x.subtitle_id));
+      // One report is kept per subtitle, its newest check's: only the
+      // newest row of a subtitle links to it.
+      if (!inline && window.whisperRenderReport && Number.isSafeInteger(x.subtitle_id) && x.subtitle_id > 0 && !linked[x.subtitle_id]) {
+        linked[x.subtitle_id] = true;
+        m.appendChild(reportLink(x.subtitle_id));
+      }
       if (x.breaks && x.unconfirmed >= 5) li.appendChild(el('div', 'note wait', 'Worth checking by eye: where the shift changes among those lines is a guess.'));
       if (x.note) li.appendChild(el('div', 'note', x.note));
       ul.appendChild(li);
     });
     if (key) {
-      var again = Array.prototype.filter.call(ul.querySelectorAll('.go'), function (b) { return b.getAttribute('data-key') === key; })[0];
+      var again = Array.prototype.filter.call(ul.querySelectorAll('.go, .link'), function (b) { return b.getAttribute('data-key') === key; })[0];
       if (again) again.focus();
     }
   }

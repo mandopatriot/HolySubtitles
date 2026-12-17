@@ -62,7 +62,7 @@ func TestBuildReportShift(t *testing.T) {
 	if rep.LinesMeasured < 100 || float64(rep.LinesIn300) < 0.95*float64(rep.LinesMeasured) || rep.LinesIn1000 != rep.LinesMeasured {
 		t.Errorf("lines: %d measured, %d in 0.3 s, %d in 1 s", rep.LinesMeasured, rep.LinesIn300, rep.LinesIn1000)
 	}
-	if rep.Confidence.Inliers != r.Inliers || rep.Confidence.NeedInliers != fitMinInliers || rep.Confidence.NeedFitAfter != fitMinFitShare {
+	if rep.Confidence == nil || rep.Confidence.Inliers != r.Inliers || rep.Confidence.NeedInliers != fitMinInliers || rep.Confidence.NeedFitAfter != fitMinFitShare {
 		t.Errorf("confidence %+v", rep.Confidence)
 	}
 	if want := int64(len(wins)) * 90_000; rep.HeardMs != want {
@@ -289,7 +289,8 @@ func TestPageReports(t *testing.T) {
 		t.Errorf("no report: %d %q", f.Status, f.Body)
 	}
 	f = p.ask(context.Background(), "report-title-7.js")
-	if body := string(f.Body); f.Status != 200 || !strings.HasPrefix(body, "whisperTitleReports([{") || strings.Index(body, `"subtitle_id":53`) > strings.Index(body, `"subtitle_id":52`) || strings.Contains(body, `"subtitle_id":60`) {
+	i52, i53 := strings.Index(string(f.Body), `"subtitle_id":52`), strings.Index(string(f.Body), `"subtitle_id":53`)
+	if body := string(f.Body); f.Status != 200 || !strings.HasPrefix(body, "whisperTitleReports([{") || i52 < 0 || i53 < 0 || i53 > i52 || strings.Contains(body, `"subtitle_id":60`) {
 		t.Errorf("report-title-7.js: newest first, only title 7: %q", body)
 	}
 	if f := p.ask(context.Background(), "report-title-9.js"); string(f.Body) != "whisperTitleReports([]);\n" {
@@ -330,5 +331,35 @@ func TestReportScriptsSafe(t *testing.T) {
 	// load no files, doesn't.
 	if !bytes.Contains(statusPage, []byte(`<script src="report.js"></script>`)) || !bytes.Contains(checkPage, []byte(`<script src="report.js"></script>`)) || bytes.Contains(statusInlinePage, []byte("report.js")) {
 		t.Error("report.js is loaded by the status and check pages only")
+	}
+}
+
+// A frame-rate fix needs more agreeing windows, and the report says so; a
+// check that never got to a fit has no confidence numbers at all.
+func TestBuildReportNeeds(t *testing.T) {
+	cues := film(35, filmMs)
+	wins := hearWords(cues, filmMs, 1, 0, "en", 35)
+	r := FitResult{LangWindows: 12, Usable: 12, Inliers: 12, FromFPS: 25, ToFPS: 23.976, k: 25 / 23.976}
+	if rep := buildReport(Candidate{SubtitleID: 1, Language: "en"}, cues, wins, filmMs, &r, &SyncFix{FromFPS: 25, ToFPS: 23.976}, nil); rep.Confidence == nil || rep.Confidence.NeedInliers != fitMinInliersFPS {
+		t.Errorf("frame rate: %+v", rep.Confidence)
+	}
+	if rep := buildReport(Candidate{SubtitleID: 1, Language: "en"}, cues, wins, filmMs, nil, nil, nil); rep.Confidence != nil {
+		t.Errorf("no fit: %+v", rep.Confidence)
+	}
+}
+
+// Reports saved in the same second come out newest first on a title page.
+func TestReportsForTitleSameSecond(t *testing.T) {
+	s := newReportStore(t.TempDir(), t.Logf)
+	at := time.Unix(1_800_000_000, 0)
+	s.now = func() time.Time { return at }
+	s.put(&syncReport{SubtitleID: 90, TitleID: 7})
+	s.put(&syncReport{SubtitleID: 10, TitleID: 7})
+	p90, p10 := filepath.Join(s.dir, "90.json"), filepath.Join(s.dir, "10.json")
+	os.Chtimes(p90, at, at)
+	os.Chtimes(p10, at, at.Add(500*time.Millisecond))
+	got := s.forTitle(7, 10)
+	if len(got) != 2 || got[0].SubtitleID != 10 {
+		t.Errorf("order %d, %d; want 10 (saved later) first", got[0].SubtitleID, got[1].SubtitleID)
 	}
 }

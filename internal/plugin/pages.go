@@ -18,8 +18,9 @@ import (
 // no network of its own and asks the plugin for each file through the pages
 // hook. It comes in two forms built from the same pieces in page/:
 //
-//   - status.html loads status.css and status.js as their own files and then
-//     status-data.js every 15 s for the newest status. HolyArrs 1.4.0 and
+//   - status.html loads status.css, report.js and status.js as their own
+//     files and then status-data.js every 15 s for the newest status, and
+//     report-<subtitle id>.js when a report is opened. HolyArrs 1.4.0 and
 //     newer serve plugin page files with Cross-Origin-Resource-Policy
 //     cross-origin and Access-Control-Allow-Origin *, so the frame, whose
 //     origin is opaque, can load them.
@@ -117,8 +118,9 @@ var (
 	checkShell []byte
 	//go:embed page/check.js
 	checkScript []byte
-	// checkPage loads status.css and check.js as files: HolyArrs offers the
-	// page only from 1.4.0, which lets it.
+	// checkPage loads status.css, report.js and check.js as files, and
+	// report-title-<title id>.js: HolyArrs offers the page only from 1.4.0,
+	// which lets it.
 	checkPage = []byte(strings.Replace(string(checkShell), statusHeadMark,
 		"<script>"+statusHead+"</script>\n"+
 			"<script>document.documentElement.className = 'loading';</script>\n"+

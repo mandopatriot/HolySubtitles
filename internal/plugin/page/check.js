@@ -5,7 +5,8 @@
   // its address. A page can reach the plugin only by loading one of its
   // files, so a click on Check now loads check-<title id>.js: the plugin
   // queues the title and answers with whisperCheckAnswer({state, text}).
-  // Nothing is loaded until that click.
+  // Nothing is queued until that click; the only file loaded before it is
+  // report-title-<title id>.js, which reads the title's reports.
   var $ = function (id) { return document.getElementById(id); };
   // The title id is taken as a number, never as the address's own text: only
   // a positive whole number reaches the file name it loads or the path it
@@ -56,7 +57,11 @@
   if (window.whisperRenderReport) {
     var rs = document.createElement('script');
     rs.addEventListener('load', function () { rs.remove(); });
-    rs.addEventListener('error', function () { rs.remove(); });
+    rs.addEventListener('error', function () {
+      rs.remove();
+      $('reports').hidden = false;
+      $('report-list').textContent = 'Couldn’t load the reports. Open this page again from the title’s menu.';
+    });
     rs.setAttribute('src', 'report-title-' + id + '.js');
     document.body.appendChild(rs);
   }

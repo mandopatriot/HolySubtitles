@@ -17,6 +17,7 @@ subtitle made for another cut needs.
 - [When the Whisper server is away](#when-the-whisper-server-is-away)
 - [Check a title from its menu](#check-a-title-from-its-menu)
 - [Status page](#status-page)
+  - [Reports](#reports)
 
 ## Subtitles written from the audio
 
@@ -356,33 +357,6 @@ pause would run past HolyArrs's hour. A sync stops and is tried again
 later, and so is one that lost windows to the connection and then had too
 few windows to decide: it is not counted as left alone.
 
-### Reports
-
-On HolyArrs 1.4.0 and newer, each check keeps a report, which shows what
-you would otherwise check by eye in a player. **Report** on a recent sync
-opens it, and a title's **Check this title's subtitles** page shows its
-subtitles' newest reports. A report shows:
-
-- **A timeline** of the video with each piece heard, coloured by how far
-  the subtitle still is there after the fix: within 0.3 s, within 1 s, or
-  more. Grey means nothing was measured: no line matched, another
-  language, or a lost piece. Breaks show as dashed lines, and lines still
-  off as dots. Hover over a piece or dot for its numbers.
-- **The fix** sent (or that would be, with **Check only**), the timing
-  used, and how much of the video was heard, such as "18 of 101 minutes".
-  It samples the video, like a careful spot check; it doesn't cover all
-  of it.
-- **The numbers the sync decided by**, beside what it needs: agreeing
-  windows, matched lines that fit, spread.
-- **With word timings,** how many matched lines are within 0.3 s and 1 s
-  of the speech after the fix. With phrase timings only pieces are
-  measured, since phrase starts can be off by up to 0.5 s.
-- **Spots to check,** by time: lines still more than 0.3 s early or late
-  (with their text), pieces still more than 1 s off, and breaks.
-
-The status page's own access applies: only the owner unless the owner
-lets admins or everyone in. Reports hold short excerpts of the lines.
-
 ## Check a title from its menu
 
 On HolyArrs 1.4.0 and newer, the **More** menu of each movie and show in
@@ -431,12 +405,12 @@ Downloads and History, and can be moved from there. It shows:
   frame-rate change, the breaks, and the most lines unconfirmed at any one
   break. Five or more are flagged as worth checking by eye. On HolyArrs
   1.4.0 and newer, selecting a subtitle's name opens its title in the
-  Library, and **Report** opens the check's report (see below).
+  Library, and **Report** opens the subtitle's newest report (see
+  [Reports](#reports)).
 - **Recent transcriptions:** the newest 50, with how many lines each got
   and how long it took, or why it failed.
 - **The data folder:** its size, and how much each part takes. Sync
   reports are the plugin's notes on each subtitle it checked: where each
-  piece still was after the sync, the numbers it decided by, and, with
   piece still was after the sync, the numbers it decided by, and, with
   word timings, the furthest 50 lines still more than 0.3 s early or late
   (with up to 70 characters of each one's text). With phrase timings only
@@ -461,3 +435,33 @@ Version 1.4.0 added the page, so updating to it asks once for **Can add
 pages and tools** (`pages.add`). HolyArrs keeps the plugin stopped until
 you approve it on the plugin's card, so no syncing or writing happens in
 between.
+
+### Reports
+
+On HolyArrs 1.4.0 and newer, each check that hears its windows keeps a
+report, which shows what you would otherwise check by eye in a player.
+One report is kept per subtitle, its newest check's: **Report** on the
+newest row of a subtitle under recent syncs opens it, and a title's
+**Check this title's subtitles** page shows its subtitles' newest reports.
+A report shows:
+
+- **A timeline** of the video with each piece heard, coloured by how far
+  the subtitle still is there after the fix: within 0.3 s, within 1 s, or
+  more. Grey means nothing was measured: no line matched, another
+  language, or a lost piece. Breaks show as dashed lines, and lines still
+  off as dots. Hover over a piece or dot for its numbers.
+- **The fix** sent (or that would be, with **Check only**), the timing
+  used, and how much of the video was heard, such as "18 of 101 minutes".
+  It samples the video, like a careful spot check; it doesn't cover all
+  of it.
+- **The numbers the sync decided by**, beside what it needs: agreeing
+  windows, matched lines that fit, spread.
+- **With word timings,** how many matched lines are within 0.3 s and 1 s
+  of the speech after the fix. With phrase timings only pieces are
+  measured, since phrase starts can be off by up to 0.5 s.
+- **Spots to check,** by time: lines still more than 0.3 s early or late
+  (with their text), pieces still more than 1 s off, and breaks.
+
+The status page's own access applies: only the owner unless the owner
+lets admins or everyone in; people with an age limit also need the owner
+to let kids in. Reports hold short excerpts of the lines.
