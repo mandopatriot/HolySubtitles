@@ -185,3 +185,114 @@ func TestBuildSRTLinesKeepWords(t *testing.T) {
 		t.Errorf("a pause between two lines read as a run-on: %v", rep.Counts)
 	}
 }
+
+// The reference checks find what Whisper-Pro-ASR's subtitle_checks.py finds
+// on a synthetic pair (testdata/ref_*.srt): run_ons on written lines 0, 1
+// and 3 (three reference lines; two 3 s apart; five), not line 2 (two
+// lines 1 s apart); notes_on_spoken on line 7 only; and dropouts, with the
+// reference as the baseline, in the window from 30 s (5 reference lines, 1
+// written) but not from 60 s (4 and 2). The expected values come from the
+// script.
+func TestReferenceChecksLikeScript(t *testing.T) {
+	read := func(name string) []Cue {
+		b, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := readCues(b, "srt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	written, ref := read("ref_written.srt"), read("ref_reference.srt")
+	x := newRefIndex(ref)
+	var runOns, notes []int
+	for i, c := range written {
+		if refRunOn(c, x) {
+			runOns = append(runOns, i)
+		}
+		if refNotesOnSpoken(c, x) {
+			notes = append(notes, i)
+		}
+	}
+	if fmt.Sprint(runOns) != "[0 1 3]" || fmt.Sprint(notes) != "[7]" || fmt.Sprint(refDropouts(written, ref)) != "[30000]" {
+		t.Errorf("run-ons %v, notes %v, dropouts %v; want [0 1 3], [7], [30000] (subtitle_checks.py)", runOns, notes, refDropouts(written, ref))
+	}
+	rep := &writeReport{Spots: []writeSpot{{AtMs: 50_000, Kind: "stretched"}}}
+	rep.addReference(written, ref, "Film (2020)/Film (2020).de.srt", "de")
+	if rep.Ref == nil || rep.Ref.File != "Film (2020).de.srt" || rep.Ref.RunOns != 3 || rep.Ref.Notes != 1 || len(rep.Ref.Dropouts) != 1 || rep.Ref.Lines != len(ref) {
+		t.Fatalf("ref %+v", rep.Ref)
+	}
+	var kinds []string
+	for _, s := range rep.Spots {
+		kinds = append(kinds, s.Kind)
+	}
+	if want := "[ref-run-on ref-run-on dropout ref-run-on stretched notes]"; fmt.Sprint(kinds) != want {
+		t.Errorf("spots %v, want %v (by time, the earlier ones kept)", kinds, want)
+	}
+}
+
+// When HolyArrs saves a subtitle this plugin wrote, its event adds the
+// reference checks against a subtitle a person made for the same video, in
+// any language; never against another written one, a forced one, or twice.
+func TestRunJobReferencesWritten(t *testing.T) {
+	a, _ := testApp(t, readySettings(), t.TempDir())
+	lib := a.folders[0].Path
+	copyTo := func(src, rel string) {
+		b, err := os.ReadFile(filepath.Join("testdata", src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(lib, rel), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyTo("ref_written.srt", "Arrival (2016)/Arrival (2016).fr.srt")
+	copyTo("ref_reference.srt", "Arrival (2016)/Arrival (2016).nl.srt")
+	a.reports.putWrite(&writeReport{FileID: 311, Language: "fr", Lines: 8})
+	str := func(s string) *string { return &s }
+	made := madeTranscribed
+	files := []FileView{{FileID: 311, RelativePath: "Arrival (2016)/Arrival (2016).mkv", Subtitles: []SubRow{
+		{ID: 1, Language: "de", Place: "beside", State: "present", RelativePath: str("Arrival (2016)/Arrival (2016).de.srt"), Made: &made},
+		{ID: 2, Language: "es", Place: "beside", State: "present", RelativePath: str("Arrival (2016)/Arrival (2016).es.srt"), Forced: true},
+		{ID: 3, Language: "nl", Place: "beside", State: "present", RelativePath: str("Arrival (2016)/Arrival (2016).nl.srt")},
+		{ID: 4, Language: "fr", Place: "beside", State: "present", RelativePath: str("Arrival (2016)/Arrival (2016).fr.srt"), Made: &made},
+	}}}
+	j := Job{TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).fr.srt", Kind: "movie"}
+	a.referenceWritten(files, j)
+	rep, ok := a.reports.getWrite(311, "fr")
+	if !ok || rep.Ref == nil || rep.Ref.Language != "nl" || rep.Ref.File != "Arrival (2016).nl.srt" || rep.Ref.RunOns != 3 {
+		t.Fatalf("report %+v %v", rep, ok)
+	}
+	// A second event changes nothing; a person's subtitle's event never
+	// adds one.
+	os.Remove(filepath.Join(lib, "Arrival (2016)/Arrival (2016).nl.srt"))
+	a.referenceWritten(files, j)
+	a.referenceWritten(files, Job{TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).nl.srt"})
+	if again, _ := a.reports.getWrite(311, "fr"); again.Ref == nil || again.Ref.RunOns != 3 {
+		t.Errorf("after: %+v", again.Ref)
+	}
+}
+
+// A line keeps only its usable words within its span: an empty word, one
+// ending before it starts, or one timed far outside the line can't fake a
+// pause or a held word.
+func TestBuildSRTLinesUsableWords(t *testing.T) {
+	segs := []tSeg{{StartMs: 1000, EndMs: 2500, Text: "Come in now.", Words: []tWord{
+		{1000, 1300, " Come"}, {1350, 1600, " in"}, {1650, 2000, " now."},
+		{5000, 5200, " "},       // empty
+		{6000, 5800, " stray"},  // ends before it starts
+		{9000, 12_500, " late"}, // far outside the line, and held 3.5 s
+	}}}
+	_, _, lines, err := buildSRTLines(segs, 60_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 1 || len(lines[0].words) != 3 {
+		t.Fatalf("lines %+v", lines)
+	}
+	if rep := buildWriteReport(makeReq{FileID: 1, Language: "en"}, lines, nil, 60_000); rep.Counts["run-on"] != 0 || rep.Counts["stretched"] != 0 {
+		t.Errorf("stray words counted: %v", rep.Counts)
+	}
+}

@@ -479,8 +479,23 @@ spots worth reading:
 - **What was left out** while writing: segments dropped as not speech,
   and fillers at a piece's edge, per piece.
 
-Whether dialogue was dropped can't be judged without a subtitle made by a
-person to compare with, and the report says so.
+When HolyArrs saves the written subtitle and the same video also has a
+subtitle a person made, in any language, the plugin compares the two by
+timing (a line's language doesn't matter for when it's said) and adds to
+the report:
+
+- **Lines run together:** a written line over three or more of the
+  person's lines, or over two more than 2 s apart.
+- **Dialogue missing:** a 30 s stretch where the person's subtitle has
+  four or more lines and the written one at most a quarter as many.
+- **Notes over speech:** a written line marked ♪ where the person's lines
+  at that time have no notes.
+
+These are `subtitle_checks.py`'s `run_ons`, `dropouts` and
+`notes_on_spoken`, with the person's subtitle in place of the script's
+baseline run. Forced subtitles and other written ones are never used. With
+no subtitle a person made, whether dialogue was dropped can't be judged,
+and the report says so.
 
 The status page's own access applies: only the owner unless the owner
 lets admins or everyone in; people with an age limit also need the owner

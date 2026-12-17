@@ -357,11 +357,13 @@ type madeLine struct {
 	words []tWord
 }
 
-// wordsOf is s's words from..to, in ms of the video.
+// wordsOf is s's words from..to, in ms of the video: only words that
+// cuesByWords would use (some text, not ending before they start), so an
+// empty or badly timed word can't fake a pause or a held word.
 func wordsOf(s tSeg, from, to int64) []tWord {
 	var out []tWord
 	for _, w := range s.Words {
-		if w.StartMs >= from && w.StartMs <= to {
+		if strings.TrimSpace(w.Text) != "" && w.EndMs >= w.StartMs && w.StartMs >= from && w.StartMs <= to {
 			out = append(out, w)
 		}
 	}
@@ -376,10 +378,6 @@ func buildSRTLines(segs []tSeg, videoMs int64) ([]byte, int, []madeLine, error) 
 	for _, s := range segs {
 		cs := segCues(s)
 		for i, c := range cs {
-			if len(cs) == 1 {
-				lines = append(lines, madeLine{c, s.Words})
-				continue
-			}
 			to := c.EndMs
 			if i+1 < len(cs) {
 				to = cs[i+1].StartMs - 1
