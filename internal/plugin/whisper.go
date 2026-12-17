@@ -109,6 +109,8 @@ type Whisper struct {
 	// (subgen): untagged tracks can't be checked with it, so nothing more
 	// is sent to /detect-language until the plugin restarts.
 	noDetect atomic.Bool
+	// busyMax and busyEvery replace busyWaitMax and busyRecheck in tests.
+	busyMax, busyEvery time.Duration
 }
 
 type uploadKey struct{}
@@ -449,7 +451,7 @@ func (w *Whisper) transcribeOnce(ctx context.Context, hc *http.Client, path, lan
 	if clean {
 		q += noCleanQuery
 	}
-	body, retry, err := w.postFile(ctx, hc, "/asr?"+q, path)
+	body, retry, err := w.postFile(ctx, hc, "/asr?"+q, path, true)
 	if err != nil {
 		return tr, retry, err
 	}
@@ -463,8 +465,21 @@ func (w *Whisper) transcribeOnce(ctx context.Context, hc *http.Client, path, lan
 // postFile uploads the file at path to endpoint (a path with its query) as
 // the one part audio_file, and returns the answer's body. Errors are typed as
 // for Transcribe; retry says whether the connection dropped and the upload
-// may be sent again.
-func (w *Whisper) postFile(ctx context.Context, hc *http.Client, endpoint, path string) (body []byte, retry bool, err error) {
+// may be sent again. With waitBusy, hc's time limit isn't a timeout while
+// the server is busy with someone else's long job (watchUpload).
+func (w *Whisper) postFile(ctx context.Context, hc *http.Client, endpoint, path string, waitBusy bool) (body []byte, retry bool, err error) {
+	parent, limit := ctx, hc.Timeout
+	var expired atomic.Bool
+	if waitBusy && limit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		defer w.watchUpload(ctx, cancel, &expired, limit, filepath.Base(path), uploadName(parent))()
+		c := *hc
+		c.Timeout = 0 // the watch is the limit
+		hc = &c
+	}
+	timedOut := func(err error) bool { return expired.Load() || isTimeout(err) }
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, false, err
@@ -497,25 +512,28 @@ func (w *Whisper) postFile(ctx context.Context, hc *http.Client, endpoint, path 
 	resp, err := hc.Do(req)
 	pr.Close()
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, false, ctx.Err()
+		if parent.Err() != nil {
+			return nil, false, parent.Err()
+		}
+		if expired.Load() {
+			return nil, false, fmt.Errorf("%w (%s): %v", errASRTimeout, limit, err)
 		}
 		if isUnreachable(err) {
 			return nil, false, fmt.Errorf("%w (%s): %v", errASRDown, w.Base, err)
 		}
 		if isTimeout(err) {
-			return nil, false, fmt.Errorf("%w (%s): %v", errASRTimeout, hc.Timeout, err)
+			return nil, false, fmt.Errorf("%w (%s): %v", errASRTimeout, limit, err)
 		}
 		return nil, true, fmt.Errorf("%w: upload to %s failed: %v", errASRLost, w.Base, err)
 	}
 	defer resp.Body.Close()
 	body, err = io.ReadAll(io.LimitReader(resp.Body, maxASRBody+1))
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, false, ctx.Err()
+		if parent.Err() != nil {
+			return nil, false, parent.Err()
 		}
-		if isTimeout(err) {
-			return nil, false, fmt.Errorf("%w (%s): %v", errASRTimeout, hc.Timeout, err)
+		if timedOut(err) {
+			return nil, false, fmt.Errorf("%w (%s): %v", errASRTimeout, limit, err)
 		}
 		return nil, true, fmt.Errorf("%w: reading the answer: %v", errASRLost, err)
 	}
@@ -825,7 +843,7 @@ func (w *Whisper) DetectLanguage(ctx context.Context, path string) (string, floa
 	}
 	c := *w.HTTP
 	c.Timeout = asrDetectTimeout
-	body, _, err := w.postFile(ctx, &c, "/detect-language", path)
+	body, _, err := w.postFile(ctx, &c, "/detect-language", path, false)
 	if err != nil {
 		return "", 0, err
 	}

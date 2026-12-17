@@ -508,9 +508,16 @@ func TestCheckUploadTimeoutPauses(t *testing.T) {
 func TestTranscribeTimeoutNotRetried(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/asr" {
+			http.NotFound(w, r) // no /status: not Whisper Pro ASR
+			return
+		}
 		calls.Add(1)
 		io.Copy(io.Discard, r.Body)
-		time.Sleep(300 * time.Millisecond)
+		select {
+		case <-time.After(5 * time.Second):
+		case <-r.Context().Done():
+		}
 	}))
 	defer srv.Close()
 	w := newWhisper(srv.URL)
