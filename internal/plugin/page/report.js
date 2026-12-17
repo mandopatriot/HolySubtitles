@@ -103,6 +103,69 @@
     return out;
   }
 
+  var writeKinds = {
+    lowercase: { cls: 'wait', words: function (s) { return s.lines + ' lines in a row with no capital or punctuation'; } },
+    'run-on': { cls: 'fail', words: function () { return 'two lines run together (a pause over 2 s inside one line)'; } },
+    stretched: { cls: 'wait', words: function () { return 'a word held over 2 s (text over a silence?)'; } }
+  };
+
+  // whisperRenderWriteReport fills box with a written subtitle's report;
+  // rep null says there is none.
+  window.whisperRenderWriteReport = function (rep, box) {
+    while (box.firstChild) box.removeChild(box.firstChild);
+    if (!rep || typeof rep !== 'object') {
+      box.appendChild(el('p', 'muted', 'No report is kept for this subtitle yet. Reports start with plugin 2.0, and the newest 500 are kept.'));
+      return;
+    }
+    var head = el('div', 'report-head');
+    head.appendChild(el('b', '', rep.file || 'Video'));
+    head.appendChild(el('span', 'muted small', [rep.language, 'written from the audio', num(rep.lines) + ' lines'].filter(Boolean).join(' · ')));
+    box.appendChild(head);
+    var dur = num(rep.duration_ms);
+    (rep.chunks || []).forEach(function (c) { dur = Math.max(dur, num(c.end_ms)); });
+    if (dur <= 0) dur = 1;
+    var x = function (ms) { return Math.max(0, Math.min(1000, num(ms) / dur * 1000)); };
+    var s = svg('svg', { viewBox: '0 0 1000 64', preserveAspectRatio: 'none', role: 'img' }, 'tl');
+    s.setAttribute('aria-label', 'Pieces heard along the video, with the spots worth reading');
+    s.appendChild(svg('rect', { x: 0, y: 22, width: 1000, height: 6, rx: 3 }, 'tl-base'));
+    (rep.chunks || []).forEach(function (c) {
+      var left = num(c.dropped) + num(c.fillers);
+      var r = svg('rect', { x: x(c.start_ms), y: 14, width: Math.max(2, x(c.end_ms) - x(c.start_ms) - 1), height: 22, rx: 2 }, 'tl-win ' + (left ? 'tl-none' : 'tl-other'));
+      var t = svg('title', {});
+      t.textContent = clock(c.start_ms) + '–' + clock(c.end_ms) + (left ? ': ' + left + ' left out' : '');
+      r.appendChild(t);
+      s.appendChild(r);
+    });
+    (rep.spots || []).forEach(function (sp) {
+      var k = writeKinds[sp.kind] || { cls: 'info', words: function () { return sp.kind; } };
+      var c = svg('circle', { cx: x(sp.at_ms), cy: 52, r: 3 }, 'tl-spot ' + k.cls);
+      var t = svg('title', {});
+      t.textContent = clock(sp.at_ms) + ': ' + k.words(sp);
+      c.appendChild(t);
+      s.appendChild(c);
+    });
+    box.appendChild(s);
+    var n = rep.counts || {};
+    box.appendChild(el('p', 'small', num(n.lowercase) + ' lowercase streams · ' + num(n['run-on']) + ' lines run together · ' + num(n.stretched) + ' words held over 2 s'));
+    box.appendChild(el('p', 'small muted', 'Dropped dialogue can’t be judged without a subtitle made by a person to compare with. Left out while writing: ' +
+      num(rep.dropped) + ' segments as not speech, ' + num(rep.fillers) + ' as filler at a piece’s edge.'));
+    var list = rep.spots || [];
+    if (list.length) {
+      box.appendChild(el('h3', '', 'Spots to read'));
+      var ul = el('ul', 'list spots');
+      list.slice(0, 20).forEach(function (sp) {
+        var k = writeKinds[sp.kind] || { cls: 'info', words: function () { return sp.kind; } };
+        var li = el('li');
+        li.appendChild(el('span', 'pill ' + k.cls, clock(sp.at_ms)));
+        li.appendChild(el('span', '', k.words(sp)));
+        if (sp.text) li.appendChild(el('span', 'muted', '“' + sp.text + '”'));
+        ul.appendChild(li);
+      });
+      box.appendChild(ul);
+      if (list.length > 20) box.appendChild(el('p', 'small muted', (list.length - 20) + ' more not shown.'));
+    }
+  };
+
   // whisperRenderReport fills box with rep; rep null says there is none.
   window.whisperRenderReport = function (rep, box) {
     while (box.firstChild) box.removeChild(box.firstChild);

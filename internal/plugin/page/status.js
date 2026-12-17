@@ -69,46 +69,58 @@
   // whisperReport(report or null). Only a click loads it, and only the
   // number reaches the file name.
   // Only the newest ask counts: a slower earlier answer, or one that comes
-  // after Close, is dropped. reportFrom is the link to give focus back to.
-  var reportWant = 0, reportFrom = null;
+  // after Close, is dropped. reportWant is the key asked for (report/<id>
+  // or write/<file id>/<language>), reportFrom the link to give focus back to.
+  var reportWant = '', reportFrom = null;
+  function loadReport(key, file, b) {
+    reportWant = key;
+    reportFrom = b;
+    var s = document.createElement('script');
+    s.addEventListener('load', function () { s.remove(); });
+    s.addEventListener('error', function () { s.remove(); if (reportWant === key) showReport(undefined, null); });
+    s.setAttribute('src', file);
+    document.body.appendChild(s);
+  }
   function reportLink(id) {
     var b = el('button', 'link', 'Report');
     b.type = 'button';
     b.setAttribute('data-key', 'report/' + id);
-    b.addEventListener('click', function () {
-      reportWant = id;
-      reportFrom = b;
-      var s = document.createElement('script');
-      s.addEventListener('load', function () { s.remove(); });
-      s.addEventListener('error', function () { s.remove(); if (reportWant === id) showReport(undefined); });
-      s.setAttribute('src', 'report-' + id + '.js');
-      document.body.appendChild(s);
-    });
+    b.addEventListener('click', function () { loadReport('report/' + id, 'report-' + id + '.js', b); });
     return b;
   }
-  function showReport(rep) {
+  // writeLink opens a written subtitle's report; only a plain id and a
+  // language code reach the file name.
+  function writeLink(id, lang) {
+    var b = el('button', 'link', 'Report');
+    b.type = 'button';
+    b.setAttribute('data-key', 'write/' + id + '/' + lang);
+    b.addEventListener('click', function () { loadReport('write/' + id + '/' + lang, 'report-write-' + id + '-' + lang + '.js', b); });
+    return b;
+  }
+  function showReport(rep, render) {
     var card = $('report-card'), box = $('report');
     if (!card || !box || !window.whisperRenderReport) return;
     if (rep === undefined) {
       while (box.firstChild) box.removeChild(box.firstChild);
       box.appendChild(el('p', 'fail', 'Couldn’t load the report. Open this page again from Add-ons.'));
     } else {
-      window.whisperRenderReport(rep, box);
+      (render || window.whisperRenderReport)(rep, box);
     }
     card.hidden = false;
     card.scrollIntoView({ block: 'nearest' });
   }
-  window.whisperReport = function (rep) {
-    if (!reportWant) return; // closed
-    if (rep && typeof rep === 'object') {
-      if (rep.subtitle_id !== reportWant) return; // an earlier ask's answer
-      showReport(rep);
-    } else {
-      showReport(null);
-    }
+  // Each answer names what it answers (its second argument, also for
+  // none), so an earlier ask's answer, or one after Close, is dropped.
+  window.whisperReport = function (rep, id) {
+    if (reportWant !== 'report/' + id) return;
+    showReport(rep && typeof rep === 'object' ? rep : null);
+  };
+  window.whisperWriteReport = function (rep, key) {
+    if (reportWant !== 'write/' + key || !window.whisperRenderWriteReport) return;
+    showReport(rep && typeof rep === 'object' ? rep : null, window.whisperRenderWriteReport);
   };
   if ($('report-close')) $('report-close').addEventListener('click', function () {
-    reportWant = 0;
+    reportWant = '';
     $('report-card').hidden = true;
     var back = reportFrom && document.querySelector('[data-key="' + reportFrom.getAttribute('data-key') + '"]');
     if (back) back.focus();
@@ -216,6 +228,7 @@
     var ul = $('makes'); clear(ul);
     var xs = d.makes || [];
     if (!xs.length) { ul.appendChild(el('li', 'empty', 'No subtitle has been written from the audio yet.')); return; }
+    var linkedW = {};
     xs.forEach(function (x) {
       var li = el('li');
       li.appendChild(fileName(x.file, 0));
@@ -224,6 +237,13 @@
       if (x.cues) parts.push([x.cues, 'lines']);
       parts.push('took ' + span(x.seconds || 0));
       var m = meta(parts); m.title = when(x.at); li.appendChild(m);
+      // One written report is kept per file and language, its newest.
+      var wkey = x.file_id + '/' + x.language;
+      if (!inline && window.whisperRenderWriteReport && x.outcome === 'written' && Number.isSafeInteger(x.file_id) && x.file_id > 0 &&
+          /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(x.language || '') && !linkedW[wkey]) {
+        linkedW[wkey] = true;
+        m.appendChild(writeLink(x.file_id, x.language));
+      }
       if (x.note) li.appendChild(el('div', 'note', x.note));
       ul.appendChild(li);
     });

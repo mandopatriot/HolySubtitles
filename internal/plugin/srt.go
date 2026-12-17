@@ -345,16 +345,57 @@ func collapseLoops(segs []tSeg) []tSeg {
 
 // buildSRT writes the kept speech of a video of videoMs as an SRT file.
 func buildSRT(segs []tSeg, videoMs int64) ([]byte, int, error) {
-	segs = collapseLoops(segs)
-	var cues []Cue
-	for _, s := range segs {
-		cues = append(cues, segCues(s)...)
-		if len(cues) > maxMadeCues {
-			return nil, 0, fmt.Errorf("over %d lines", maxMadeCues)
+	b, n, _, err := buildSRTLines(segs, videoMs)
+	return b, n, err
+}
+
+// madeLine is one line written, with the words heard in it: the words of
+// the segment it was made from that fall in its time there, before the
+// lines are nudged apart, so a word never moves to a neighbouring line.
+type madeLine struct {
+	Cue
+	words []tWord
+}
+
+// wordsOf is s's words from..to, in ms of the video.
+func wordsOf(s tSeg, from, to int64) []tWord {
+	var out []tWord
+	for _, w := range s.Words {
+		if w.StartMs >= from && w.StartMs <= to {
+			out = append(out, w)
 		}
 	}
-	sort.SliceStable(cues, func(i, j int) bool { return cues[i].StartMs < cues[j].StartMs })
-	cues = mergeShort(cues)
+	return out
+}
+
+// buildSRTLines is buildSRT, and the lines written with their words (for
+// the written report).
+func buildSRTLines(segs []tSeg, videoMs int64) ([]byte, int, []madeLine, error) {
+	segs = collapseLoops(segs)
+	var lines []madeLine
+	for _, s := range segs {
+		cs := segCues(s)
+		for i, c := range cs {
+			if len(cs) == 1 {
+				lines = append(lines, madeLine{c, s.Words})
+				continue
+			}
+			to := c.EndMs
+			if i+1 < len(cs) {
+				to = cs[i+1].StartMs - 1
+			}
+			lines = append(lines, madeLine{c, wordsOf(s, c.StartMs, to)})
+		}
+		if len(lines) > maxMadeCues {
+			return nil, 0, nil, fmt.Errorf("over %d lines", maxMadeCues)
+		}
+	}
+	sort.SliceStable(lines, func(i, j int) bool { return lines[i].StartMs < lines[j].StartMs })
+	lines = mergeShortLines(lines)
+	cues := make([]Cue, len(lines))
+	for i := range lines {
+		cues[i] = lines[i].Cue
+	}
 	for i := range cues {
 		if i > 0 && cues[i].StartMs <= cues[i-1].StartMs {
 			cues[i].StartMs = cues[i-1].StartMs + 1
@@ -377,16 +418,17 @@ func buildSRT(segs []tSeg, videoMs int64) ([]byte, int, error) {
 		}
 	}
 	if len(cues) == 0 || (videoMs > longVideoMs && len(cues) < minCuesLong) {
-		return nil, len(cues), errNoSpeech
+		return nil, len(cues), nil, errNoSpeech
 	}
 	var b strings.Builder
 	for i, c := range cues {
 		fmt.Fprintf(&b, "%d\n%s --> %s\n%s\n\n", i+1, srtStamp(c.StartMs), srtStamp(c.EndMs), c.Text)
 		if b.Len() > maxMadeBytes {
-			return nil, len(cues), fmt.Errorf("the subtitle is over %d bytes", maxMadeBytes)
+			return nil, len(cues), nil, fmt.Errorf("the subtitle is over %d bytes", maxMadeBytes)
 		}
+		lines[i].Cue = c
 	}
-	return []byte(b.String()), len(cues), nil
+	return []byte(b.String()), len(cues), lines, nil
 }
 
 // joinText joins two lines' text: with a space, unless both sides are in a
@@ -410,17 +452,31 @@ const cueShortMs = 250
 // me," then "I thought we were going to undo"), and the two fit one cue: two
 // lines of cueLineRunes and cueMaxMs. Cues are sorted by start.
 func mergeShort(cues []Cue) []Cue {
-	out := make([]Cue, 0, len(cues))
-	for i := 0; i < len(cues); i++ {
-		c := cues[i]
-		for i+1 < len(cues) && cues[i+1].StartMs-c.StartMs < cueMinMs+cueGapMs {
-			n := cues[i+1]
+	lines := make([]madeLine, len(cues))
+	for i, c := range cues {
+		lines[i].Cue = c
+	}
+	lines = mergeShortLines(lines)
+	out := make([]Cue, len(lines))
+	for i := range lines {
+		out[i] = lines[i].Cue
+	}
+	return out
+}
+
+// mergeShortLines is mergeShort, keeping each line's words.
+func mergeShortLines(lines []madeLine) []madeLine {
+	out := make([]madeLine, 0, len(lines))
+	for i := 0; i < len(lines); i++ {
+		c := lines[i]
+		for i+1 < len(lines) && lines[i+1].StartMs-c.StartMs < cueMinMs+cueGapMs {
+			n := lines[i+1]
 			ts := toks(cleanText(joinText(strings.ReplaceAll(c.Text, "\n", " "), strings.ReplaceAll(n.Text, "\n", " "))))
 			end := max(c.EndMs, n.EndMs)
 			if !fits(ts) || end-c.StartMs > cueMaxMs {
 				break
 			}
-			c = Cue{StartMs: c.StartMs, EndMs: end, Text: strings.Join(wrap(ts), "\n")}
+			c = madeLine{Cue{StartMs: c.StartMs, EndMs: end, Text: strings.Join(wrap(ts), "\n")}, append(append([]tWord(nil), c.words...), n.words...)}
 			i++
 		}
 		out = append(out, c)

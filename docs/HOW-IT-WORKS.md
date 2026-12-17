@@ -462,6 +462,26 @@ A report shows:
 - **Spots to check,** by time: lines still more than 0.3 s early or late
   (with their text), pieces still more than 1 s off, and breaks.
 
+A subtitle written from the audio keeps a report too, one per video and
+language (its newest): on HolyArrs 1.4.0 and newer, **Report** on a
+written row under recent transcriptions opens it. It shows the pieces heard along the video and the
+spots worth reading:
+
+- **Lowercase streams:** three or more lines in a row, each of three or
+  more words with no capital and no `. , ! ? ; :`, as when Whisper started
+  a piece mid-sentence and ran on. Scripts without capitals (Korean,
+  Arabic) never count. This is the same rule as Whisper Pro ASR's
+  `scripts/subtitle_checks.py`.
+- **With word timings, lines run together:** a pause of more than 2 s
+  between two words of one line, so two things said apart share a line.
+- **With word timings, words held over 2 s:** often text placed over a
+  silence.
+- **What was left out** while writing: segments dropped as not speech,
+  and fillers at a piece's edge, per piece.
+
+Whether dialogue was dropped can't be judged without a subtitle made by a
+person to compare with, and the report says so.
+
 The status page's own access applies: only the owner unless the owner
 lets admins or everyone in; people with an age limit also need the owner
 to let kids in. Reports hold short excerpts of the lines.

@@ -143,6 +143,8 @@ type maker struct {
 	detect *langDetector
 	// pieceMs is the audio each upload owns; 0 means chunkMs.
 	pieceMs int64
+	// reports, when set, keeps a report of each subtitle written.
+	reports *reportStore
 }
 
 func (m *maker) piece() int64 {
@@ -251,6 +253,7 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 	}
 	name := filepath.Base(r.Path)
 	var segs []tSeg
+	var chunks []writeChunk // for the written report
 	var dropped, fillers int
 	start, i, reused := int64(0), 0, 0
 	// The make's word timing, settled by the first chunk that can tell
@@ -297,13 +300,14 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 		}
 		dropped += countNote(ch.Notes, droppedNote)
 		fillers += countNote(ch.Notes, fillerNote)
+		chunks = append(chunks, writeChunk{StartMs: ch.Start, EndMs: ch.Next, Dropped: countNote(ch.Notes, droppedNote), Fillers: countNote(ch.Notes, fillerNote)})
 		segs = append(segs, ch.Segs...)
 		start, i = ch.Next, i+1
 	}
 	if reused > 0 && reused == i {
 		m.logf("%s, %s: all %d chunks reused from before", name, k.Lang, reused)
 	}
-	body, n, err := buildSRT(segs, dur)
+	body, n, lines, err := buildSRTLines(segs, dur)
 	if err != nil {
 		if errors.Is(err, errNoSpeech) {
 			return nil, fmt.Errorf("%w in %s (%d lines)", err, k.Lang, n)
@@ -312,6 +316,9 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 	}
 	if err := m.cache.put(id, r.FileID, r.Key, body); err != nil {
 		m.logf("could not keep the finished subtitle: %v", err)
+	}
+	if m.reports != nil {
+		m.reports.putWrite(buildWriteReport(r, lines, chunks, dur))
 	}
 	m.logf("%s, %s: wrote %d lines in %d chunks; %d segments dropped as not speech, %d as filler at a piece edge", name, k.Lang, n, i, dropped, fillers)
 	return body, nil
