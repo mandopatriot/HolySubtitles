@@ -82,12 +82,12 @@ func TestTranscribeSendsLanguage(t *testing.T) {
 	if !strings.Contains(asrQuery, "word_timestamps=true") || strings.Contains(asrQuery, "language=") {
 		t.Fatalf("asrQuery %q", asrQuery)
 	}
-	fw := &fakeWhisper{t: t, query: asrQuery + "&language=en"}
+	fw := &fakeWhisper{t: t, query: asrQuery + "&language=en" + noCleanQuery}
 	w := testWhisper(t, fw)
 	if _, err := w.Transcribe(context.Background(), windowFile(t, []byte("mka")), "en"); err != nil {
 		t.Fatal(err)
 	}
-	fw.query = asrQuery
+	fw.query = asrQuery + noCleanQuery
 	if _, err := w.Transcribe(context.Background(), windowFile(t, []byte("mka")), ""); err != nil {
 		t.Fatal(err)
 	}
@@ -159,10 +159,11 @@ type fakeWhisper struct {
 	absURI string // the request line's target, as a proxy sees it
 	query  string // the query string wanted; asrQuery (with or without vad_filter) when empty
 	// refuseVAD answers 422 to every request asking for vad_filter, as a
-	// server that doesn't know the option might.
-	refuseVAD bool
-	mu        sync.Mutex
-	queries   []string
+	// server that doesn't know the option might; refuseClean the same for
+	// clean_audio.
+	refuseVAD, refuseClean bool
+	mu                     sync.Mutex
+	queries                []string
 }
 
 // seen is a copy of the queries the server got, taken under its lock.
@@ -185,12 +186,19 @@ func (f *fakeWhisper) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	want := f.query
 	if want == "" {
 		want = asrQueryFor(r.URL.Query().Get("language"), strings.Contains(r.URL.RawQuery, "vad_filter"))
+		if strings.Contains(r.URL.RawQuery, "clean_audio") {
+			want += noCleanQuery
+		}
 	}
 	if r.Method != http.MethodPost || r.URL.Path != "/asr" || r.URL.RawQuery != want {
 		f.t.Errorf("request %s %s?%s", r.Method, r.URL.Path, r.URL.RawQuery)
 	}
 	if f.refuseVAD && strings.Contains(r.URL.RawQuery, "vad_filter") {
 		http.Error(w, `{"detail":"unknown field vad_filter"}`, http.StatusUnprocessableEntity)
+		return
+	}
+	if f.refuseClean && strings.Contains(r.URL.RawQuery, "clean_audio") {
+		http.Error(w, `{"detail":"unknown field clean_audio"}`, http.StatusUnprocessableEntity)
 		return
 	}
 	if r.ContentLength <= 0 || r.Header.Get("Content-Length") == "" || len(r.TransferEncoding) != 0 {
@@ -259,11 +267,13 @@ func TestTranscribeRetries(t *testing.T) {
 		{[]int{503}, 1, false},
 		{[]int{502}, 1, false},
 		{[]int{504}, 1, false},
-		// 400 and 422 can be an option the server doesn't know: sent once
-		// more without vad_filter (TestTranscribeVADRefused).
+		// 400 and 422 can be an option the server doesn't know: sent again
+		// without clean_audio, then without vad_filter too
+		// (TestTranscribeCleanRefused, TestTranscribeVADRefused).
 		{[]int{400}, 2, true},
 		{[]int{422}, 2, true},
-		{[]int{400, 400}, 2, false},
+		{[]int{400, 400}, 3, true},
+		{[]int{400, 400, 400}, 3, false},
 		// The server's own 500 (a crashed worker): sent once more, and
 		// a second failure is a lost window.
 		{[]int{500}, 2, true},
@@ -356,7 +366,7 @@ func TestTranscribeThroughProxy(t *testing.T) {
 	if _, err := w.Transcribe(context.Background(), windowFile(t, []byte("mka")), ""); err != nil {
 		t.Fatal(err)
 	}
-	if fw.absURI != "http://whisper.example.lan:9000/asr?"+asrQuery {
+	if fw.absURI != "http://whisper.example.lan:9000/asr?"+asrQuery+noCleanQuery {
 		t.Errorf("proxy saw %q", fw.absURI)
 	}
 }
@@ -525,21 +535,62 @@ func TestTranscribeVADRefused(t *testing.T) {
 			t.Fatalf("call %d: %v", i, err)
 		}
 	}
-	want := []string{asrQueryFor("en", true), asrQueryFor("en", false), asrQueryFor("en", false), asrQueryFor("en", false)}
+	// The first call drops clean_audio, then vad_filter; clean_audio, never
+	// refused on its own, is still sent.
+	c := noCleanQuery
+	want := []string{asrQueryFor("en", true) + c, asrQueryFor("en", true), asrQueryFor("en", false), asrQueryFor("en", false) + c, asrQueryFor("en", false) + c}
 	if got := fw.seen(); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("queries %v\nwant %v", got, want)
 	}
-	if len(log) != 1 || !strings.Contains(log[0], "refused vad_filter") {
-		t.Errorf("log %q", log)
+	if len(log) != 1 || !strings.Contains(log[0], "refused vad_filter") || w.noClean.Load() {
+		t.Errorf("log %q, noClean %v", log, w.noClean.Load())
 	}
 
-	both := &fakeWhisper{t: t, status: []int{422, 422}}
-	w = testWhisper(t, both)
-	if _, err := w.Transcribe(context.Background(), windowFile(t, []byte("mka")), ""); err == nil || w.noVAD.Load() {
-		t.Errorf("refused both ways: %v, noVAD %v", err, w.noVAD.Load())
+	all := &fakeWhisper{t: t, status: []int{422, 422, 422}}
+	w = testWhisper(t, all)
+	if _, err := w.Transcribe(context.Background(), windowFile(t, []byte("mka")), ""); err == nil || w.noVAD.Load() || w.noClean.Load() {
+		t.Errorf("refused every way: %v, noVAD %v, noClean %v", err, w.noVAD.Load(), w.noClean.Load())
 	}
-	if _, err := w.Transcribe(context.Background(), windowFile(t, []byte("mka")), ""); err != nil || !strings.Contains(both.seen()[2], "vad_filter=true") {
-		t.Errorf("next call: %v, queries %q", err, both.seen())
+	if _, err := w.Transcribe(context.Background(), windowFile(t, []byte("mka")), ""); err != nil || all.seen()[3] != asrQuery+noCleanQuery {
+		t.Errorf("next call: %v, queries %q", err, all.seen())
+	}
+}
+
+// A server that refuses clean_audio gets the sync upload again without it,
+// keeping vad_filter, and never again until restart; the log says so once.
+func TestTranscribeCleanRefused(t *testing.T) {
+	fw := &fakeWhisper{t: t, refuseClean: true}
+	w := testWhisper(t, fw)
+	var log []string
+	w.Logf = func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) }
+	for i := range 2 {
+		if _, err := w.Transcribe(context.Background(), windowFile(t, []byte("mka")), "en"); err != nil {
+			t.Fatalf("call %d: %v", i, err)
+		}
+	}
+	want := []string{asrQueryFor("en", true) + noCleanQuery, asrQueryFor("en", true), asrQueryFor("en", true)}
+	if got := fw.seen(); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("queries %v\nwant %v", got, want)
+	}
+	if len(log) != 1 || !strings.Contains(log[0], "refused clean_audio=false") || !w.noClean.Load() || w.noVAD.Load() {
+		t.Errorf("log %q, noClean %v, noVAD %v", log, w.noClean.Load(), w.noVAD.Load())
+	}
+}
+
+// Subtitles written from the audio leave clean_audio out, so they follow
+// the server's own vocal isolation setting; sync uploads send
+// clean_audio=false.
+func TestTranscribeChunkFollowsServerIsolation(t *testing.T) {
+	fw := &fakeWhisper{t: t}
+	w := testWhisper(t, fw)
+	if _, err := w.TranscribeChunk(context.Background(), windowFile(t, []byte("mka")), "en"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Transcribe(context.Background(), windowFile(t, []byte("mka")), "en"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fw.seen(); len(got) != 2 || strings.Contains(got[0], "clean_audio") || got[1] != asrQueryFor("en", true)+"&clean_audio=false" {
+		t.Errorf("queries %q", got)
 	}
 }
 
@@ -575,7 +626,8 @@ func TestTranscribeVADAfterDrop(t *testing.T) {
 	mu.Lock()
 	got := append([]string(nil), queries...)
 	mu.Unlock()
-	want := []string{asrQueryFor("en", true), asrQueryFor("en", true), asrQueryFor("en", false)}
+	c := noCleanQuery
+	want := []string{asrQueryFor("en", true) + c, asrQueryFor("en", true) + c, asrQueryFor("en", true), asrQueryFor("en", false)}
 	if fmt.Sprint(got) != fmt.Sprint(want) || !w.noVAD.Load() {
 		t.Errorf("queries %v, noVAD %v; want %v and remembered", got, w.noVAD.Load(), want)
 	}
