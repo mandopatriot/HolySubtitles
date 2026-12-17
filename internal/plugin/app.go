@@ -23,6 +23,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path"
 	"runtime/debug"
 	"sync"
 	"syscall"
@@ -385,6 +386,7 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 			a.logf("%s: %s", j, s)
 		}
 	} else {
+		a.referenceWritten(files, j)
 		c, err := pickForEvent(files, j, a.set, a.ours())
 		if err != nil {
 			a.logf("%s: %v", j, err)
@@ -590,4 +592,67 @@ func Main() {
 		fail(fmt.Errorf("reading events: %w", err))
 	}
 	a.logf("whisper-subtitles stopped")
+}
+
+// referenceWritten adds the reference checks to the written report of the
+// subtitle an event names, when it is one this plugin wrote from the audio
+// and the same video has a subtitle a person made, in any language, to
+// compare with. HolyArrs saves a written subtitle after the make, and only
+// its event names the title, so this is where the other subtitles can be
+// listed.
+func (a *app) referenceWritten(files []FileView, j Job) {
+	if a.reports == nil {
+		return
+	}
+	for _, f := range files {
+		if f.FileID != j.FileID || f.RelativePath == "" {
+			continue
+		}
+		var written, ref *SubRow
+		for i := range f.Subtitles {
+			r := &f.Subtitles[i]
+			if r.Place != "beside" || r.State != "present" || r.RelativePath == nil || *r.RelativePath == "" || !retimeFormats[format(*r.RelativePath)] {
+				continue
+			}
+			switch {
+			case *r.RelativePath == j.Path && !r.Forced && r.Made != nil && *r.Made == madeTranscribed:
+				written = r
+			case r.Made == nil && !r.Forced && ref == nil:
+				ref = r
+			}
+		}
+		if written == nil || ref == nil {
+			return
+		}
+		rep, ok := a.reports.getWrite(f.FileID, written.Language)
+		if !ok || rep.Ref != nil {
+			return
+		}
+		read := func(rel string) ([]Cue, error) {
+			loc, err := locate(a.folders, f.RelativePath, rel)
+			if err != nil {
+				return nil, err
+			}
+			b, _, err := readSub(loc.Sub)
+			if err != nil {
+				return nil, err
+			}
+			return readCues(b, format(rel))
+		}
+		w, err := read(*written.RelativePath)
+		if err != nil {
+			a.logf("%s: reading the written subtitle for its report: %v", j, err)
+			return
+		}
+		r, err := read(*ref.RelativePath)
+		if err != nil {
+			a.logf("%s: reading the reference %s: %v", j, path.Base(*ref.RelativePath), err)
+			return
+		}
+		rep.addReference(w, r, *ref.RelativePath, ref.Language)
+		a.reports.putWrite(rep)
+		a.logf("%s: written report compared with %s (%s): %d lines run together, %d windows with dropped dialogue, %d notes over speech",
+			j, path.Base(*ref.RelativePath), ref.Language, rep.Ref.RunOns, len(rep.Ref.Dropouts), rep.Ref.Notes)
+		return
+	}
 }

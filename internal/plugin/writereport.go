@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"unicode"
 )
 
@@ -42,6 +43,10 @@ type writeReport struct {
 	// at a piece's edge.
 	Dropped int `json:"dropped"`
 	Fillers int `json:"fillers"`
+	// Ref is the reference checks, once a subtitle a person made for the
+	// same video was there to compare with (added after HolyArrs saved
+	// this one); nil before or without one.
+	Ref *writeRef `json:"reference,omitempty"`
 }
 
 // writeChunk is one piece heard, with what was left out of it.
@@ -200,4 +205,146 @@ func (s *reportStore) getWrite(fileID int64, lang string) (*writeReport, bool) {
 		return nil, false
 	}
 	return &rep, true
+}
+
+// Reference checks: with a subtitle a person made for the same video, in
+// any language, its lines' timing marks where speech is. These are
+// subtitle_checks.py's run_ons, dropouts and notes_on_spoken, the plugin's
+// own reference standing in for the script's baseline run in dropouts.
+const (
+	refOverlapShare = 0.3    // a reference line is inside a written one when this much of it overlaps
+	refRunOnLines   = 3      // a written line over this many reference lines runs them together
+	refRunOnGapMs   = 2000   // or over two that far apart
+	refWindowMs     = 30_000 // dropouts are counted in windows this long
+	refWindowMin    = 4      // reference lines a window needs
+	refNotes        = "♪♫"
+)
+
+// writeRef is what the reference checks found.
+type writeRef struct {
+	File     string  `json:"file"` // the reference's file name only
+	Language string  `json:"language"`
+	Lines    int     `json:"lines"`
+	RunOns   int     `json:"run_ons"`
+	Dropouts []int64 `json:"dropouts"` // window starts, ms
+	Notes    int     `json:"notes_on_spoken"`
+}
+
+// refIndex finds the reference lines that touch a time span, quickly.
+type refIndex struct {
+	refs   []Cue // by start
+	maxDur int64
+}
+
+func newRefIndex(refs []Cue) refIndex {
+	r := append([]Cue(nil), refs...)
+	sort.SliceStable(r, func(i, j int) bool { return r[i].StartMs < r[j].StartMs })
+	var m int64
+	for _, c := range r {
+		m = max(m, c.EndMs-c.StartMs)
+	}
+	return refIndex{r, m}
+}
+
+// touching is the reference lines that start before end and end after
+// start, plus margin, in order.
+func (x refIndex) touching(start, end, margin int64) []Cue {
+	lo := sort.Search(len(x.refs), func(i int) bool { return x.refs[i].StartMs >= start-margin-x.maxDur })
+	var out []Cue
+	for i := lo; i < len(x.refs) && x.refs[i].StartMs < end+margin; i++ {
+		if x.refs[i].EndMs > start-margin {
+			out = append(out, x.refs[i])
+		}
+	}
+	return out
+}
+
+// refRunOn: the written line covers 3 or more reference lines, or 2 more
+// than 2 s apart (subtitle_checks.py _is_run_on).
+func refRunOn(c Cue, x refIndex) bool {
+	var inside []Cue
+	for _, r := range x.touching(c.StartMs, c.EndMs, 0) {
+		shared := min(r.EndMs, c.EndMs) - max(r.StartMs, c.StartMs)
+		if shared > 0 && float64(shared) >= refOverlapShare*float64(max(r.EndMs-r.StartMs, 10)) {
+			inside = append(inside, r)
+		}
+	}
+	return len(inside) >= refRunOnLines || len(inside) == 2 && inside[1].StartMs-inside[0].EndMs > refRunOnGapMs
+}
+
+// refDropouts is the starts of 30 s windows where the reference has 4 or
+// more lines and the written subtitle at most a quarter as many.
+func refDropouts(written, refs []Cue) []int64 {
+	var end int64
+	for _, r := range refs {
+		end = max(end, r.EndMs)
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	n := int(end/refWindowMs) + 1
+	per := func(cs []Cue) []int {
+		out := make([]int, n)
+		for _, c := range cs {
+			if i := int(c.StartMs / refWindowMs); i >= 0 && i < n {
+				out[i]++
+			}
+		}
+		return out
+	}
+	r, w := per(refs), per(written)
+	var out []int64
+	for i := range n {
+		if r[i] >= refWindowMin && float64(w[i]) <= float64(r[i])/4 {
+			out = append(out, int64(i)*refWindowMs)
+		}
+	}
+	return out
+}
+
+// refNotesOnSpoken: a written line marked with music notes where every
+// reference line it touches has none.
+func refNotesOnSpoken(c Cue, x refIndex) bool {
+	if !strings.ContainsAny(c.Text, refNotes) {
+		return false
+	}
+	over := x.touching(c.StartMs, c.EndMs, 0)
+	if len(over) == 0 {
+		return false
+	}
+	for _, r := range over {
+		if strings.ContainsAny(r.Text, refNotes) {
+			return false
+		}
+	}
+	return true
+}
+
+// addReference runs the reference checks on rep's written lines against
+// refs, adding their counts and spots.
+func (rep *writeReport) addReference(written, refs []Cue, refFile, refLang string) {
+	x := newRefIndex(refs)
+	ref := &writeRef{File: filepath.Base(refFile), Language: refLang, Lines: len(refs), Dropouts: []int64{}}
+	var spots []writeSpot
+	for _, c := range written {
+		if refRunOn(c, x) {
+			ref.RunOns++
+			spots = append(spots, writeSpot{AtMs: c.StartMs, Kind: "ref-run-on", Text: excerpt(c.Text)})
+		}
+		if refNotesOnSpoken(c, x) {
+			ref.Notes++
+			spots = append(spots, writeSpot{AtMs: c.StartMs, Kind: "notes", Text: excerpt(c.Text)})
+		}
+	}
+	for _, at := range refDropouts(written, refs) {
+		ref.Dropouts = append(ref.Dropouts, at)
+		spots = append(spots, writeSpot{AtMs: at, Kind: "dropout"})
+	}
+	rep.Ref = ref
+	// Keep the spots already found, then these, by time, capped.
+	rep.Spots = append(rep.Spots, spots...)
+	sort.SliceStable(rep.Spots, func(i, j int) bool { return rep.Spots[i].AtMs < rep.Spots[j].AtMs })
+	if len(rep.Spots) > writeSpotsMax {
+		rep.Spots = rep.Spots[:writeSpotsMax]
+	}
 }

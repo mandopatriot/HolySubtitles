@@ -106,7 +106,10 @@
   var writeKinds = {
     lowercase: { cls: 'wait', words: function (s) { return s.lines + ' lines in a row with no capital or punctuation'; } },
     'run-on': { cls: 'fail', words: function () { return 'two lines run together (a pause over 2 s inside one line)'; } },
-    stretched: { cls: 'wait', words: function () { return 'a word held over 2 s (text over a silence?)'; } }
+    stretched: { cls: 'wait', words: function () { return 'a word held over 2 s (text over a silence?)'; } },
+    'ref-run-on': { cls: 'fail', words: function () { return 'lines the person’s subtitle keeps apart, run together'; } },
+    dropout: { cls: 'fail', words: function () { return 'dialogue missing: 30 s where the person’s subtitle has 4+ lines and this one a quarter as many'; } },
+    notes: { cls: 'wait', words: function () { return 'music notes over speech'; } }
   };
 
   // whisperRenderWriteReport fills box with a written subtitle's report;
@@ -114,7 +117,7 @@
   window.whisperRenderWriteReport = function (rep, box) {
     while (box.firstChild) box.removeChild(box.firstChild);
     if (!rep || typeof rep !== 'object') {
-      box.appendChild(el('p', 'muted', 'No report is kept for this subtitle yet. Reports start with plugin 2.0, and the newest 500 are kept.'));
+      box.appendChild(el('p', 'muted', 'No report is kept for this subtitle: it was written before reports were kept, or it is older than the newest 500.'));
       return;
     }
     var head = el('div', 'report-head');
@@ -147,8 +150,14 @@
     box.appendChild(s);
     var n = rep.counts || {};
     box.appendChild(el('p', 'small', num(n.lowercase) + ' lowercase streams · ' + num(n['run-on']) + ' lines run together · ' + num(n.stretched) + ' words held over 2 s'));
-    box.appendChild(el('p', 'small muted', 'Dropped dialogue can’t be judged without a subtitle made by a person to compare with. Left out while writing: ' +
-      num(rep.dropped) + ' segments as not speech, ' + num(rep.fillers) + ' as filler at a piece’s edge.'));
+    var ref = rep.reference;
+    if (ref && typeof ref === 'object') {
+      box.appendChild(el('p', 'small', 'Compared with ' + (ref.file || 'a subtitle a person made') + ' (' + (ref.language || '?') + ', ' + num(ref.lines) + ' lines): ' +
+        num(ref.run_ons) + ' lines run together, ' + ((ref.dropouts || []).length) + ' windows with dialogue missing, ' + num(ref.notes_on_spoken) + ' notes over speech.'));
+    } else {
+      box.appendChild(el('p', 'small muted', 'Dropped dialogue can’t be judged without a subtitle made by a person to compare with.'));
+    }
+    box.appendChild(el('p', 'small muted', 'Left out while writing: ' + num(rep.dropped) + ' segments as not speech, ' + num(rep.fillers) + ' as filler at a piece’s edge.'));
     var list = rep.spots || [];
     if (list.length) {
       box.appendChild(el('h3', '', 'Spots to read'));
@@ -170,7 +179,7 @@
   window.whisperRenderReport = function (rep, box) {
     while (box.firstChild) box.removeChild(box.firstChild);
     if (!rep || typeof rep !== 'object') {
-      box.appendChild(el('p', 'muted', 'No report is kept for this subtitle yet. Reports start with plugin 2.0, and the newest 500 are kept.'));
+      box.appendChild(el('p', 'muted', 'No report is kept for this subtitle: it was checked before reports were kept, or it is older than the newest 500.'));
       return;
     }
     var head = el('div', 'report-head');
