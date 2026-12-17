@@ -352,7 +352,8 @@ func (w *Whisper) TranscribeChunk(ctx context.Context, path, lang string) (Trans
 	return w.transcribe(ctx, &c, path, lang, false)
 }
 
-// transcribe sends one upload; sync asks for no vocal isolation.
+// transcribe sends the upload, and sends it again after a server failure
+// or a dropped connection; sync asks for no vocal isolation.
 func (w *Whisper) transcribe(ctx context.Context, hc *http.Client, path, lang string, sync bool) (Transcript, error) {
 	if lang != "" && !validLang(lang) {
 		return Transcript{}, fmt.Errorf("%w: language %q is not a language code", ErrASR, lang)
