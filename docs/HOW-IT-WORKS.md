@@ -357,6 +357,28 @@ pause would run past HolyArrs's hour. A sync stops and is tried again
 later, and so is one that lost windows to the connection and then had too
 few windows to decide: it is not counted as left alone.
 
+An upload gets 10 minutes to be answered. When that runs out, the plugin
+first reads the server's `GET /status` (Whisper Pro ASR has it) to see
+why. If the server is busy with another client's work, the upload keeps
+waiting instead of timing out, with no pause while it waits. That is when
+this upload is listed as queued behind another client's task, or when
+another client's task of at least 10 minutes of audio is running (a whole
+film sent by Bazarr, say), beside this upload or ahead of it. `/status` is
+read again every 2 minutes. The log names the other task by file name and
+length only: `Whisper server busy with a long job (Sleepy Hollow
+(1999).mkv, 1h44m10s of audio), waiting; this upload has waited 10m0s, at
+most 1h15m0s`.
+
+The wait has limits. An upload waits 75 minutes at most in all, counting
+every time it is sent. If it is still unanswered then, or the server stops
+looking busy while it still has no answer, it times out, and the usual
+pause follows. HolyArrs's hour for a subtitle being written and the
+plugin's job limit still apply. An upload is never kept waiting just for
+being slow: one the server is working on alone, an idle server, and a
+server with no `/status` (other Whisper servers) all time out at 10
+minutes as before. Only the task list at the start of `/status` is read;
+the history of finished tasks after it is never downloaded.
+
 ## Check a title from its menu
 
 On HolyArrs 1.4.0 and newer, the **More** menu of each movie and show in
