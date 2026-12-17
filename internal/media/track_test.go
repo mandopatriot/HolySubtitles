@@ -92,6 +92,12 @@ func TestPickAudio(t *testing.T) {
 		{"only a commentary in the language", []Track{
 			audio(1, "spa", "A_EAC3", 6, 0, true, ""),
 			audio(2, "eng", "A_AAC", 2, 0, false, "Commentary")}, "en", 0, false, "eng (commentary or description)"},
+		// A tag that is set but not known names some language, just not one
+		// this reader knows: never taken for an unrelated subtitle.
+		{"an unknown tag is not untagged", []Track{audio(1, "xyz", "A_AAC", 2, 0, true, "")}, "en", 0, false, "the audio is xyz"},
+		{"untagged beats an unknown tag", []Track{
+			audio(1, "tlh", "A_AAC", 2, 0, true, ""),
+			audio(2, "mis", "A_AAC", 2, 0, false, "")}, "en", 2, true, ""},
 		{"untagged commentary is not dialogue", []Track{audio(1, "und", "A_AAC", 2, 0, true, "Commentary")}, "en", 0, false, "commentary"},
 		{"no audio", []Track{video}, "en", 0, false, "no audio track"},
 		{"unknown subtitle language", []Track{audio(1, "eng", "A_AAC", 2, 0, true, "")}, "xx", 0, false, "unknown"},

@@ -66,9 +66,7 @@ func (t Track) Dialogue() bool { return t.Audio && t.Enabled && t.isDialogue() }
 func UntaggedDialogue(tracks []Track) []Track {
 	var out []Track
 	for _, t := range tracks {
-		switch strings.ToLower(strings.TrimSpace(t.Language)) {
-		case "", "und", "zxx", "mul", "mis":
-		default:
+		if !untaggedTag(t.Language) {
 			continue
 		}
 		if t.Dialogue() {
@@ -77,6 +75,17 @@ func UntaggedDialogue(tracks []Track) []Track {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Default && !out[j].Default })
 	return out
+}
+
+// untaggedTag says whether a track's language tag names no language: empty,
+// und, zxx, mul or mis. A tag that is set but not recognised (BaseLanguage
+// gives "" for it too) is not untagged.
+func untaggedTag(lang string) bool {
+	switch strings.ToLower(strings.TrimSpace(lang)) {
+	case "", "und", "zxx", "mul", "mis":
+		return true
+	}
+	return false
 }
 
 // TaggedDialogueLanguage says whether a dialogue track tagged with lang's
@@ -146,7 +155,8 @@ type Choice struct {
 //     description) whose language has subLang's base (pt-BR matches por);
 //     of those, the smallest: by stated bitrate when every one states it,
 //     else by codec, then fewer channels; default first, then file order;
-//   - else such an untagged track (und or empty), the default one first;
+//   - else such an untagged track (empty, und, zxx, mul or mis; a tag that
+//     is set but not recognised is not untagged), the default one first;
 //   - else ErrNoTrack, naming the languages the file has.
 func PickAudio(tracks []Track, subLang string) (Choice, error) {
 	want := BaseLanguage(subLang)
@@ -167,10 +177,10 @@ func PickAudio(tracks []Track, subLang string) (Choice, error) {
 		if !t.isDialogue() {
 			continue
 		}
-		switch BaseLanguage(t.Language) {
-		case want:
+		switch {
+		case BaseLanguage(t.Language) == want:
 			match = append(match, t)
-		case "":
+		case untaggedTag(t.Language):
 			untagged = append(untagged, t)
 		}
 	}
