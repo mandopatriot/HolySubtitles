@@ -487,7 +487,14 @@ func TestCheckTitlesOnce(t *testing.T) {
 		pr, pw := io.Pipe()
 		done := make(chan error, 1)
 		go func() { done <- a.run(context.Background(), pr) }()
-		waitFor(t, "check_titles", func() bool { a.mu.Lock(); defer a.mu.Unlock(); return len(a.st.Pending) == 0 })
+		// Queued (CheckTitlesDone is set with the queueing, under the same
+		// lock) and run: a job leaves Pending only when it has finished. An
+		// empty queue alone can be seen before anything was queued.
+		waitFor(t, "check_titles", func() bool {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return a.st.CheckTitlesDone == set.CheckTitlesRaw && len(a.st.Pending) == 0
+		})
 		pw.Close()
 		<-done
 	}
