@@ -1,0 +1,324 @@
+package plugin
+
+import (
+	"encoding/json"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"whisper-subtitles/internal/media"
+)
+
+// A sync report says, for one checked subtitle, what a person checking it by
+// eye would want to know: the fix, how far each window still is after it,
+// which windows disagree, the lines that still start early or late, and how
+// sure the check was. Everything comes from what the check heard anyway; the
+// report only keeps it. It samples: the windows cover a part of the video,
+// and the report says which.
+const (
+	reportsDirName  = "reports"
+	reportsKeep     = 500 // newest reports kept
+	reportLinesMax  = 50  // lines listed as early or late
+	reportExcerpt   = 70  // characters of a line's text kept
+	reportLineOffMs = 300 // a line further off than this after the fix is listed
+)
+
+// syncReport is one check's report, saved as reports/<subtitle id>.json.
+type syncReport struct {
+	At         int64  `json:"at"` // Unix seconds
+	SubtitleID int64  `json:"subtitle_id"`
+	TitleID    int64  `json:"title_id"`
+	FileID     int64  `json:"file_id"`
+	Language   string `json:"language"`
+	File       string `json:"file"`    // the subtitle's file name only
+	Outcome    string `json:"outcome"` // as on the status page
+	Note       string `json:"note,omitempty"`
+	Timing     string `json:"timing,omitempty"` // "words" or "phrases"
+	// Fix is what was sent (or would be, with Check only); nil when nothing
+	// was. Errors after the fix are measured against it, or against the
+	// subtitle as it is without one.
+	Fix        *SyncFix       `json:"fix,omitempty"`
+	DurationMs int64          `json:"duration_ms"`
+	HeardMs    int64          `json:"heard_ms"` // video covered by windows heard in the language
+	Windows    []reportWindow `json:"windows"`
+	// Lines measured: lines matched to speech heard with word timings. With
+	// phrase timings lines aren't measured one by one (phrase starts were
+	// off by up to 0.5 s), only windows.
+	LinesMeasured int          `json:"lines_measured"`
+	LinesIn300    int          `json:"lines_in_300"`
+	LinesIn1000   int          `json:"lines_in_1000"`
+	Lines         []reportLine `json:"lines,omitempty"` // the furthest off, at most reportLinesMax
+	Confidence    reportSure   `json:"confidence"`
+	Fit           *reportFit   `json:"fit,omitempty"` // the integrity check's numbers
+}
+
+// reportWindow is one window heard.
+type reportWindow struct {
+	StartMs int64 `json:"start_ms"`
+	EndMs   int64 `json:"end_ms"`
+	// State: "measured", "no match" (heard in the language, no line
+	// matched), "language" (another language, or unsure), "lost".
+	State   string `json:"state"`
+	Anchors int    `json:"anchors,omitempty"`
+	// ErrMs is the median of (where a matched line was heard - where the
+	// fix puts it), for a measured window: positive when the subtitle is
+	// early there.
+	ErrMs  int64 `json:"err_ms"`
+	Agrees bool  `json:"agrees"` // within fitInlierTolMs of the median of all windows
+}
+
+// reportLine is a line still early or late after the fix.
+type reportLine struct {
+	AtMs  int64  `json:"at_ms"`  // where the fix puts it in the video
+	ErrMs int64  `json:"err_ms"` // positive: it starts before the speech
+	Text  string `json:"text"`
+}
+
+// reportSure is the numbers the sync decided by, beside what it needs.
+type reportSure struct {
+	LangWindows  int     `json:"lang_windows"`
+	Usable       int     `json:"usable"`
+	Inliers      int     `json:"agreeing"`
+	NeedInliers  int     `json:"need_agreeing"`
+	NeedShare    float64 `json:"need_share"`
+	FitAfter     float64 `json:"fit_after"`
+	NeedFitAfter float64 `json:"need_fit_after"`
+	SpreadMs     int64   `json:"spread_ms"`
+}
+
+// reportFit is the integrity check's numbers.
+type reportFit struct {
+	Judged  bool     `json:"judged"`
+	Flags   []string `json:"flags,omitempty"`
+	Speech  int      `json:"speech_windows"`
+	Density float64  `json:"density"`
+	Match   float64  `json:"match"`
+}
+
+// fixedAt is where fix puts a subtitle time ms in the video, as HolyArrs's
+// Sync applies it: the break by the line's own time, then the frame rate,
+// then the shift.
+func fixedAt(fix SyncFix, ms int64) int64 {
+	off := fix.OffsetMS
+	for _, b := range fix.Breaks {
+		if ms >= b.FromMS {
+			off = b.OffsetMS
+		}
+	}
+	if fix.FromFPS != 0 && fix.ToFPS != 0 {
+		ms = int64(float64(ms)*fix.FromFPS/fix.ToFPS + 0.5)
+	}
+	return ms + off
+}
+
+// buildReport keeps what a check heard and decided. fix is nil when nothing
+// was sent; r and ig are nil when the check didn't get that far.
+func buildReport(c Candidate, cues []Cue, wins []WindowText, durMs int64, r *FitResult, fix *SyncFix, ig *integrity) *syncReport {
+	rep := &syncReport{SubtitleID: c.SubtitleID, TitleID: c.TitleID, FileID: c.FileID, Language: c.Language,
+		File: filepath.Base(c.SubRel), DurationMs: durMs}
+	var use SyncFix
+	if fix != nil {
+		f := *fix
+		rep.Fix, use = &f, f
+	}
+	want := media.BaseLanguage(c.Language)
+	counts := make([]bool, len(wins))
+	for i, w := range wins {
+		counts[i] = w.Err == nil && want != "" && media.BaseLanguage(w.Tr.Language) == want && w.Tr.Probability >= fitLangProbMin
+	}
+	words := wordTimings(wins, counts)
+	rep.Timing = "phrases"
+	if words {
+		rep.Timing = "words"
+	}
+	k := 1.0
+	if r != nil {
+		if r.k != 0 {
+			k = r.k
+		}
+		rep.Confidence = reportSure{LangWindows: r.LangWindows, Usable: r.Usable, Inliers: r.Inliers, NeedInliers: fitMinInliers,
+			NeedShare: fitMinInlierShare, FitAfter: r.FitAfter, NeedFitAfter: fitMinFitShare, SpreadMs: r.SpreadMs}
+	}
+	// Each matched line: where it was heard against where the fix puts it.
+	errs := make([][]float64, len(wins))
+	perCue := map[int]int64{}
+	for _, a := range anchorsFor(candidates(cues), wins, counts, k, words) {
+		e := int64(math.Round(a.at)) - fixedAt(use, cues[a.first].StartMs)
+		errs[a.window] = append(errs[a.window], float64(e))
+		if words {
+			if old, ok := perCue[a.first]; !ok || abs64(e) < abs64(old) {
+				perCue[a.first] = e // a line matched twice counts where it fits best
+			}
+		}
+	}
+	var medians []float64
+	for i, w := range wins {
+		rw := reportWindow{StartMs: w.BaseMs, EndMs: w.BaseMs + windowSpanMs(w)}
+		switch {
+		case w.Err != nil:
+			rw.State = "lost"
+		case !counts[i]:
+			rw.State = "language"
+		case len(errs[i]) == 0:
+			rw.State = "no match"
+		default:
+			rw.State, rw.Anchors = "measured", len(errs[i])
+			rw.ErrMs = int64(math.Round(median(errs[i])))
+			medians = append(medians, float64(rw.ErrMs))
+		}
+		rep.Windows = append(rep.Windows, rw)
+	}
+	if len(medians) > 0 {
+		mid := median(medians)
+		for i := range rep.Windows {
+			if rep.Windows[i].State == "measured" {
+				rep.Windows[i].Agrees = math.Abs(float64(rep.Windows[i].ErrMs)-mid) <= fitInlierTolMs
+			}
+		}
+	}
+	rep.HeardMs = heardSpan(rep.Windows)
+	for ci, e := range perCue {
+		rep.LinesMeasured++
+		if abs64(e) <= reportLineOffMs {
+			rep.LinesIn300++
+		}
+		if abs64(e) <= 1000 {
+			rep.LinesIn1000++
+		}
+		if abs64(e) > reportLineOffMs {
+			rep.Lines = append(rep.Lines, reportLine{AtMs: fixedAt(use, cues[ci].StartMs), ErrMs: e, Text: excerpt(cues[ci].Text)})
+		}
+	}
+	// The furthest off first, then by time; at most reportLinesMax.
+	sort.Slice(rep.Lines, func(i, j int) bool {
+		a, b := abs64(rep.Lines[i].ErrMs), abs64(rep.Lines[j].ErrMs)
+		if a != b {
+			return a > b
+		}
+		return rep.Lines[i].AtMs < rep.Lines[j].AtMs
+	})
+	if len(rep.Lines) > reportLinesMax {
+		rep.Lines = rep.Lines[:reportLinesMax]
+	}
+	if ig != nil {
+		rep.Fit = &reportFit{Judged: ig.Judged, Flags: ig.Flags, Speech: ig.Speech, Density: ig.Density, Match: ig.Match}
+	}
+	return rep
+}
+
+// windowSpanMs is how much of the video a window's answer covers: the
+// audio Whisper decoded, or the window's length when it didn't say.
+func windowSpanMs(w WindowText) int64 {
+	if w.Tr.Duration > 0 {
+		return int64(w.Tr.Duration * 1000)
+	}
+	return media.WindowMs
+}
+
+// heardSpan is the video covered by windows heard in the language, with
+// overlaps (refine windows) counted once.
+func heardSpan(ws []reportWindow) int64 {
+	var spans [][2]int64
+	for _, w := range ws {
+		if w.State == "measured" || w.State == "no match" {
+			spans = append(spans, [2]int64{w.StartMs, w.EndMs})
+		}
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+	var total, end int64 = 0, math.MinInt64
+	for _, s := range spans {
+		if s[0] > end {
+			total += s[1] - s[0]
+		} else if s[1] > end {
+			total += s[1] - end
+		}
+		end = max(end, s[1])
+	}
+	return total
+}
+
+// excerpt is a line's text on one line, at most reportExcerpt characters.
+func excerpt(s string) string {
+	s = strings.Join(strings.Fields(hiNotes.ReplaceAllString(s, " ")), " ")
+	if utf8.RuneCountInString(s) <= reportExcerpt {
+		return s
+	}
+	r := []rune(s)
+	return strings.TrimSpace(string(r[:reportExcerpt-1])) + "…"
+}
+
+// reportStore keeps the newest reports in the data folder.
+type reportStore struct {
+	dir  string
+	now  func() time.Time
+	logf func(string, ...any)
+}
+
+func newReportStore(dataDir string, logf func(string, ...any)) *reportStore {
+	return &reportStore{dir: filepath.Join(dataDir, reportsDirName), now: time.Now, logf: logf}
+}
+
+// put saves rep, replacing the subtitle's earlier one, and keeps the
+// newest reportsKeep.
+func (s *reportStore) put(rep *syncReport) {
+	if rep == nil || rep.SubtitleID <= 0 {
+		return
+	}
+	rep.At = s.now().Unix()
+	b, err := json.Marshal(rep)
+	if err == nil {
+		if err = os.MkdirAll(s.dir, 0o755); err == nil {
+			err = writeFileAtomic(s.dir, strconv.FormatInt(rep.SubtitleID, 10)+".json", b)
+		}
+	}
+	if err != nil {
+		if s.logf != nil {
+			s.logf("saving the report of subtitle %d: %v", rep.SubtitleID, err)
+		}
+		return
+	}
+	s.prune()
+}
+
+// get reads the report of subtitle id; false when there is none.
+func (s *reportStore) get(id int64) (*syncReport, bool) {
+	b, err := os.ReadFile(filepath.Join(s.dir, strconv.FormatInt(id, 10)+".json"))
+	if err != nil {
+		return nil, false
+	}
+	var rep syncReport
+	if json.Unmarshal(b, &rep) != nil {
+		return nil, false
+	}
+	return &rep, true
+}
+
+// prune removes all but the newest reportsKeep reports, by save time.
+func (s *reportStore) prune() {
+	ents, err := os.ReadDir(s.dir)
+	if err != nil || len(ents) <= reportsKeep {
+		return
+	}
+	type f struct {
+		name string
+		mod  time.Time
+	}
+	var fs []f
+	for _, e := range ents {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		if fi, err := e.Info(); err == nil {
+			fs = append(fs, f{e.Name(), fi.ModTime()})
+		}
+	}
+	sort.Slice(fs, func(i, j int) bool { return fs[i].mod.After(fs[j].mod) })
+	for _, x := range fs[min(len(fs), reportsKeep):] {
+		_ = os.Remove(filepath.Join(s.dir, x.name))
+	}
+}

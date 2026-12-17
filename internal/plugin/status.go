@@ -140,6 +140,8 @@ type syncOutcome struct {
 	// Misfit is set when the integrity check flagged the subtitle;
 	// TurnedDown when HolyArrs turned it down (WouldTurnDown: check only).
 	Misfit, TurnedDown, WouldTurnDown bool
+	// Report is what the check heard and decided, kept by runJob.
+	Report *syncReport
 }
 
 type outcomeKey struct{}
@@ -293,6 +295,7 @@ func dataUsage(dataDir string) (total dataPart, parts []dataPart) {
 		{"Language checks", filepath.Join(dataDir, detectFile)},
 		{"Waiting syncs and settings", filepath.Join(dataDir, stateFile)},
 		{"This page's history", filepath.Join(dataDir, statusFile)},
+		{"Sync reports", filepath.Join(dataDir, reportsDirName)},
 	}
 	for _, x := range named {
 		parts = append(parts, size(x.name, x.p))

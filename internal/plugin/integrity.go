@@ -56,6 +56,8 @@ type integrity struct {
 	Speech, Uncovered, Tail, Heard int
 	Density, Match                 float64
 	LastLineMs                     int64
+	// fit is the fit it read the subtitle with, for the report.
+	fit FitResult
 }
 
 func (ig integrity) has(flag string) bool {
@@ -188,6 +190,7 @@ func integMatches(cues []Cue, wins []WindowText, counts []bool) []int {
 func checkIntegrity(cues []Cue, subLang string, wins []WindowText) integrity {
 	var ig integrity
 	fit := fitSubtitle(cues, subLang, wins)
+	ig.fit = fit
 	reads, backed := fitReading(fit)
 	want := media.BaseLanguage(subLang)
 	counts := make([]bool, len(wins))
