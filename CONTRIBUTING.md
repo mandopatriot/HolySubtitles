@@ -41,6 +41,6 @@ your own Whisper server.
 - A rule that could change a good subtitle needs numbers: what it was
   measured on, and what it got right and wrong.
 
-Every pull request gets an automatic AI code review, then a person
-reviews it. Reply to each comment, and fix it or say why not. Pull
+Pull requests may get an automated code review, and the maintainer
+reviews every one. Reply to each comment, and fix it or say why not. Pull
 requests are squash-merged.
