@@ -193,9 +193,12 @@ given up. A subtitle that was checked and left alone is not tried again.
 ### Timing: words or phrases
 
 - **Word timings give precise sync.** When the server returns a time for
-  every word, the plugin fixes offsets from 0.3 seconds up. Servers built on
-  Faster-Whisper return them (Whisper Pro ASR's FASTER-WHISPER engine,
-  whisper-asr-webservice with `ASR_ENGINE=faster_whisper`), and so does
+  every word, the plugin fixes lines late by 0.3 seconds or more, and lines
+  early by 0.65 seconds or more: people's subtitles often show a line a
+  little before it is spoken, and in testing correct ones read up to 0.6
+  seconds early. Servers built on Faster-Whisper return them (Whisper Pro
+  ASR's FASTER-WHISPER engine, whisper-asr-webservice with
+  `ASR_ENGINE=faster_whisper`), and so does
   Whisper Pro ASR's INTEL-WHISPER engine in builds that have
   `INTEL_WORD_TIMESTAMPS`, once it is set to `true`.
 - **Whisper's word times run early.** Whisper engines that time words by

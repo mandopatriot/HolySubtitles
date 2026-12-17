@@ -66,6 +66,10 @@ using your own Whisper server. It needs HolyArrs 1.3.23 or later.
 | whisper-asr-webservice | `openai_whisper` | Words (not tested) | 0.3 s |
 | [subgen](https://github.com/McCloudS/subgen) | `whispercpp`; `faster-whisper` (not tested) | Phrases (within 0.22 s of words on 7 subtitles) | 0.5 s |
 
+With word timings, a subtitle whose lines come up to 0.65 s before the
+speech is left alone: people's subtitles often show a line a little before
+it is spoken. Lines late by 0.3 s or more are fixed.
+
 subgen sends no word times and no language confidence: after its first
 language answer, untagged audio tracks aren't offered until the plugin
 restarts (see [How it works](docs/HOW-IT-WORKS.md#subtitles-written-from-the-audio)).

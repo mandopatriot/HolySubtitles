@@ -99,16 +99,19 @@ func TestManifest(t *testing.T) {
 			t.Errorf("folder %d = %+v, want %s, read only, optional, with a reason", i, f, name)
 		}
 	}
+	// HolyArrs puts every field that isn't a toggle or a secret under
+	// Connection, in this order: the server, then which subtitles to check,
+	// then the limits.
 	want := []struct{ key, typ, def string }{
 		{"asr_url", "text", `""`},
 		{"transcribe", "toggle", strconv.Quote(strconv.FormatBool(defTranscribe))},
 		{"sync", "toggle", strconv.Quote(strconv.FormatBool(defSync))},
+		{"check_titles", "text", `""`},
 		{"threshold_episodes", "number", strconv.Itoa(defThresholdEpisodes)},
 		{"threshold_movies_v14", "number", strconv.Itoa(defThresholdMovies14)},
 		{"threshold_movies", "number", strconv.Itoa(defThresholdMovies)},
 		{"jobs", "number", strconv.Itoa(defJobs)},
 		{"job_timeout_minutes", "number", strconv.Itoa(defJobTimeoutMinutes)},
-		{"check_titles", "text", `""`},
 		{"check_only", "toggle", `"false"`},
 		{"turn_down_misfits", "toggle", strconv.Quote(strconv.FormatBool(defTurnDown))},
 		{"recheck_synced", "toggle", strconv.Quote(strconv.FormatBool(defRecheckSynced))},
