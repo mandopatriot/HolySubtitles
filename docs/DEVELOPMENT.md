@@ -23,3 +23,5 @@ The manifest test checks `holyarrs-plugin.json` field by field, and that
 every setting is described in [SETTINGS.md](SETTINGS.md).
 `TestWhatsNewMovesOn` fails when a new version keeps an older release's
 `whats_new`.
+
+How to propose a change: [CONTRIBUTING.md](../CONTRIBUTING.md).
