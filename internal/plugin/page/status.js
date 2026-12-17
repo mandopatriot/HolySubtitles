@@ -60,13 +60,17 @@
     return s.charAt(0).toUpperCase() + s.slice(1);
   }
   // Rows are built again on each update: an expander someone opened stays
-  // open, by its row's key.
+  // open, by its row's key, and gets the keyboard focus back. On the inline
+  // page (HolyArrs before 1.4.0) the whole page reloads instead, and an
+  // opened expander closes again.
   var openNotes = {};
   function noteLine(note, key) {
     var short = plainReason(note);
-    if (short === note) return el('div', 'note', note);
+    if (short.toLowerCase() === note.toLowerCase()) return el('div', 'note', note);
     var d = el('details', 'note');
-    d.appendChild(el('summary', '', short));
+    var sum = el('summary', '', short);
+    sum.setAttribute('data-key', 'note/' + key);
+    d.appendChild(sum);
     d.appendChild(el('div', 'more', note));
     d.open = !!openNotes[key];
     d.addEventListener('toggle', function () { if (d.open) openNotes[key] = true; else delete openNotes[key]; });
@@ -242,7 +246,7 @@
       ul.appendChild(li);
     });
     if (key) {
-      var again = Array.prototype.filter.call(ul.querySelectorAll('.go, .link'), function (b) { return b.getAttribute('data-key') === key; })[0];
+      var again = Array.prototype.filter.call(ul.querySelectorAll('.go, .link, summary'), function (b) { return b.getAttribute('data-key') === key; })[0];
       if (again) again.focus();
     }
   }

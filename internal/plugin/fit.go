@@ -546,12 +546,6 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 		return tooFew("a frame-rate change needs %d agreeing windows, has %d", fitMinInliersFPS, r.Inliers)
 	case best.k == 1 && abs64(r.OffsetMs) < oneShiftMin:
 		return fail("already in sync (offset %d ms is under %d ms with %s timings)", r.OffsetMs, oneShiftMin, r.Timing)
-	// People's subtitles often show a line a little before it is spoken:
-	// correct ones read up to +600 ms as is in the 42-title test (2.0), and
-	// moving them would make every line late. Lines really that early go
-	// unfixed instead; lines late by 300 ms or more are still fixed.
-	case best.k == 1 && words && r.OffsetMs > 0 && r.OffsetMs < fitPreRollMs:
-		return fail("already in sync (offset %+d ms: with words timings, lines up to %d ms before the speech are left alone, as people's subtitles often start early)", r.OffsetMs, fitPreRollMs)
 	case r.FitAfter < fitMinFitShare:
 		return fail("only %.0f%% of matched lines fit the fix (need %.0f%%)", r.FitAfter*100, fitMinFitShare*100)
 	case best.k != 1 && r.FitAfter-r.FitBefore < fitMinImprove:
@@ -559,6 +553,13 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 		// so this rule only judges frame-rate changes. An offset is backed by
 		// the agreeing windows and the minimum shift instead.
 		return fail("the frame-rate change improves the fit by only %.2f (need %.2f)", r.FitAfter-r.FitBefore, fitMinImprove)
+	// People's subtitles often show a line a little before it is spoken:
+	// correct ones read up to +600 ms as is in the 42-title test (2.0), and
+	// moving them would make every line late. Lines really that early go
+	// unfixed instead; lines late by 300 ms or more are still fixed. It
+	// comes after the fit rules, so a subtitle that doesn't fit says so.
+	case best.k == 1 && words && r.OffsetMs > 0 && r.OffsetMs < fitPreRollMs:
+		return fail("already in sync (offset %+d ms: with words timings, lines up to %d ms before the speech are left alone, as people's subtitles often start early)", r.OffsetMs, fitPreRollMs)
 	case abs64(r.OffsetMs) > fitMaxOffsetMs:
 		return fail("offset %d ms is over HolyArrs's %d ms limit", r.OffsetMs, fitMaxOffsetMs)
 	}
