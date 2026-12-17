@@ -109,8 +109,9 @@ type Whisper struct {
 	// (subgen): untagged tracks can't be checked with it, so nothing more
 	// is sent to /detect-language until the plugin restarts.
 	noDetect atomic.Bool
-	// busyMax and busyEvery replace busyWaitMax and busyRecheck in tests.
-	busyMax, busyEvery time.Duration
+	// busyMax and busyEvery replace busyWaitMax and busyRecheck in tests,
+	// and detectLimit asrDetectTimeout.
+	busyMax, busyEvery, detectLimit time.Duration
 }
 
 type uploadKey struct{}
@@ -360,6 +361,7 @@ func (w *Whisper) transcribe(ctx context.Context, hc *http.Client, path, lang st
 	if lang != "" && !validLang(lang) {
 		return Transcript{}, fmt.Errorf("%w: language %q is not a language code", ErrASR, lang)
 	}
+	ctx = withBusyStart(ctx) // every try below shares one busy-wait cap
 	tr, retry, err := w.sendVAD(ctx, hc, path, lang, sync)
 	if code, ok := serverFailed(err); ok {
 		// The server took the upload and failed on it (a crashed worker
@@ -843,6 +845,9 @@ func (w *Whisper) DetectLanguage(ctx context.Context, path string) (string, floa
 	}
 	c := *w.HTTP
 	c.Timeout = asrDetectTimeout
+	if w.detectLimit > 0 {
+		c.Timeout = w.detectLimit
+	}
 	body, _, err := w.postFile(ctx, &c, "/detect-language", path, false)
 	if err != nil {
 		return "", 0, err

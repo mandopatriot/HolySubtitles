@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 // When an upload hasn't been answered within its time limit, the plugin
@@ -67,11 +69,12 @@ func readStatusTasks(r io.Reader) (tasks []statusTask, ok bool) {
 
 // busyWith says whether tasks show the server busy with someone else's
 // work while this upload (its file name, ours) waits, and names that work
-// by file name and length only.
+// by file name and length only. It is busy when this upload is listed as
+// queued behind another task, or when another client's task of at least
+// longJobSec of audio is running (with this upload running beside it, or
+// not listed yet).
 func busyWith(tasks []statusTask, ours string) (bool, string) {
-	var mine *statusTask
-	var longest *statusTask
-	others := 0
+	var mine, longest, longestActive *statusTask
 	for i := range tasks {
 		t := &tasks[i]
 		if t.Status != "active" && t.Status != "queued" {
@@ -81,22 +84,55 @@ func busyWith(tasks []statusTask, ours string) (bool, string) {
 			mine = t
 			continue
 		}
-		others++
 		if longest == nil || t.VideoDuration > longest.VideoDuration {
 			longest = t
 		}
+		if t.Status == "active" && (longestActive == nil || t.VideoDuration > longestActive.VideoDuration) {
+			longestActive = t
+		}
 	}
-	if others == 0 {
-		return false, "" // idle, or working only on this upload
-	}
-	why := fmt.Sprintf("%s, %s of audio", longest.Filename, (time.Duration(longest.VideoDuration) * time.Second).Round(time.Second))
 	switch {
-	case mine == nil || mine.Status == "queued":
-		return true, why // this upload waits behind another client's task
-	case longest.Status == "active" && longest.VideoDuration >= longJobSec:
-		return true, why // another client's long job runs alongside
+	case longest == nil:
+		return false, "" // idle, or working only on this upload
+	case mine != nil && mine.Status == "queued":
+		return true, taskWhy(longest) // waits behind another client's task
+	case longestActive != nil && longestActive.VideoDuration >= longJobSec:
+		return true, taskWhy(longestActive) // another client's long job runs
 	}
 	return false, ""
+}
+
+// taskWhy names a task for the log: its file name, with anything that
+// isn't printable taken out and at most 120 characters, and its length.
+func taskWhy(t *statusTask) string {
+	name := strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, t.Filename)
+	if r := []rune(name); len(r) > 120 {
+		name = string(r[:120]) + "…"
+	}
+	return fmt.Sprintf("%s, %s of audio", name, (time.Duration(t.VideoDuration) * time.Second).Round(time.Second))
+}
+
+type busyStartKey struct{}
+
+// withBusyStart marks when an upload's first try began, unless a caller
+// already did, so the cap counts every try of one upload together.
+func withBusyStart(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(busyStartKey{}).(time.Time); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, busyStartKey{}, time.Now())
+}
+
+func busyStart(ctx context.Context) time.Time {
+	if t, ok := ctx.Value(busyStartKey{}).(time.Time); ok {
+		return t
+	}
+	return time.Now()
 }
 
 // serverBusy asks /status whether the server is busy with someone else's
@@ -130,11 +166,12 @@ func (w *Whisper) serverBusy(ctx context.Context, ours string, limit time.Durati
 
 // watchUpload is an upload's time limit. After limit it reads /status:
 // while the server is busy with someone else's work, the upload keeps
-// waiting (read again every busyRecheck) up to busyWaitMax in all;
-// otherwise, or then, expired is set and cancel stops the upload. who
-// names the upload in the log. stop ends the watch.
+// waiting (read again every busyRecheck) up to busyWaitMax in all, counted
+// from the upload's first try (withBusyStart); otherwise, or then, expired
+// is set and cancel stops the upload. who names the upload in the log.
+// stop ends the watch.
 func (w *Whisper) watchUpload(ctx context.Context, cancel context.CancelFunc, expired *atomic.Bool, limit time.Duration, ours, who string) (stop func()) {
-	start := time.Now()
+	start := busyStart(ctx)
 	maxWait, every := w.busyMax, w.busyEvery
 	if maxWait <= 0 {
 		maxWait = busyWaitMax

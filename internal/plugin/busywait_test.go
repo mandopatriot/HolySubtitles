@@ -99,9 +99,13 @@ func TestBusyWith(t *testing.T) {
 		{"ours queued behind a film", []statusTask{st("Sleepy Hollow (1999).mkv", "active", 6250), st(ours, "queued", 120)}, true, "Sleepy Hollow (1999).mkv, 1h44m10s of audio"},
 		{"ours queued behind a short task", []statusTask{st("clip.mka", "active", 30), st(ours, "queued", 120)}, true, "clip.mka, 30s of audio"},
 		{"ours not listed yet, film active", []statusTask{st("Sleepy Hollow (1999).mkv", "active", 6250)}, true, "Sleepy Hollow (1999).mkv, 1h44m10s of audio"},
+		{"ours not listed yet, a short task active", []statusTask{st("clip.mka", "active", 30)}, false, ""},
+		{"exactly 10 minutes is long", []statusTask{st(ours, "active", 120), st("ten.mkv", "active", 600)}, true, "ten.mkv, 10m0s of audio"},
+		{"the active long job counts, not a longer queued one", []statusTask{st(ours, "active", 120), st("Episode.mkv", "active", 2700), st("Film.mkv", "queued", 7200)}, true, "Episode.mkv, 45m0s of audio"},
 		{"ours active beside a film", []statusTask{st(ours, "active", 120), st("Sleepy Hollow (1999).mkv", "active", 6250)}, true, "Sleepy Hollow (1999).mkv, 1h44m10s of audio"},
 		{"ours active, a short task beside it", []statusTask{st(ours, "active", 120), st("clip.mka", "active", 30)}, false, ""},
 		{"ours active, a film queued after it", []statusTask{st(ours, "active", 120), st("Sleepy Hollow (1999).mkv", "queued", 6250)}, false, ""},
+		{"a name cleaned for the log", []statusTask{st("evil\nFAKE LOG LINE\x1b[31m.mkv", "active", 6000)}, true, "evilFAKE LOG LINE[31m.mkv, 1h40m0s of audio"},
 		{"finished tasks don't count", []statusTask{st(ours, "active", 120), st("old.mkv", "completed", 6250)}, false, ""},
 	}
 	for _, c := range cases {
@@ -271,6 +275,27 @@ func TestUploadBusyWaitStatusHangs(t *testing.T) {
 	}
 }
 
+// Every try of one upload shares the cap: a try that starts with the cap
+// already used up (a resend after a long wait) times out at its limit.
+func TestUploadBusyWaitOneCapPerUpload(t *testing.T) {
+	srv := &busyServer{answerAfter: time.Minute, status: queuedBehindFilm}
+	w, logs, mu := busyWhisper(t, srv, 400*time.Millisecond)
+	ctx := context.WithValue(context.Background(), busyStartKey{}, time.Now().Add(-time.Second))
+	start := time.Now()
+	_, err := w.Transcribe(ctx, windowFile(t, []byte("mka")), "en")
+	if took := time.Since(start); !errors.Is(err, errASRTimeout) || took > time.Second {
+		t.Errorf("%v after %s; want a timeout at the 100 ms limit", err, took)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(*logs) != 0 {
+		t.Errorf("waited again: %q", *logs)
+	}
+	if got := withBusyStart(ctx).Value(busyStartKey{}); got != ctx.Value(busyStartKey{}) {
+		t.Errorf("a later try restarted the cap")
+	}
+}
+
 // The film finishes but the upload still gets no answer: it times out at
 // the next look, without waiting out the cap.
 func TestUploadBusyThenStuck(t *testing.T) {
@@ -312,11 +337,9 @@ func TestDetectLanguageDoesNotWait(t *testing.T) {
 	}))
 	t.Cleanup(hs.Close)
 	w := newWhisper(hs.URL)
-	// DetectLanguage sets its own limit; shorten it through the client.
-	c := *w.HTTP
-	c.Timeout = 100 * time.Millisecond
+	w.detectLimit = 100 * time.Millisecond
 	start := time.Now()
-	_, _, err := w.postFile(context.Background(), &c, "/detect-language", windowFile(t, []byte("mka")), false)
+	_, _, err := w.DetectLanguage(context.Background(), windowFile(t, []byte("mka")))
 	if !errors.Is(err, errASRTimeout) || time.Since(start) > 2*time.Second || srv.statusCalls.Load() != 0 {
 		t.Errorf("%v after %s, /status read %d times", err, time.Since(start), srv.statusCalls.Load())
 	}
