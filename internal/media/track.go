@@ -34,6 +34,15 @@ var baseOfCode = func() map[string]string {
 		m[l[0]], m[l[1]], m[l[2]] = l[0], l[0], l[0]
 	}
 	m["iw"], m["in"] = "he", "id" // old codes
+	// ISO 639-3 codes a track may carry for a language of the table (the
+	// usual member of a macrolanguage), which HolyArrs's table has no need
+	// of for subtitles.
+	for code, base := range map[string]string{
+		"cmn": "zh", "fil": "tl", "arb": "ar", "pes": "fa", "zsm": "ms", "ekk": "et", "lvs": "lv",
+		"khk": "mn", "npi": "ne", "swh": "sw", "uzn": "uz", "kmr": "ku", "ckb": "ku", "als": "sq",
+	} {
+		m[code] = base
+	}
 	return m
 }()
 
@@ -81,7 +90,11 @@ func UntaggedDialogue(tracks []Track) []Track {
 // und, zxx, mul or mis. A tag that is set but not recognised (BaseLanguage
 // gives "" for it too) is not untagged.
 func untaggedTag(lang string) bool {
-	switch strings.ToLower(strings.TrimSpace(lang)) {
+	lang = strings.ToLower(strings.TrimSpace(lang))
+	if i := strings.IndexAny(lang, "-_"); i > 0 {
+		lang = lang[:i] // und-Latn, a BCP 47 tag with a script but no language
+	}
+	switch lang {
 	case "", "und", "zxx", "mul", "mis":
 		return true
 	}

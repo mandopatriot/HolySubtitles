@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,6 +72,11 @@ func realPath(p string) (string, error) {
 		} else if !os.IsNotExist(err) {
 			return "", err
 		}
+		if _, err := os.Lstat(dir); err == nil {
+			// It exists but can't be followed: a link to nowhere (yet),
+			// whose target can't be known.
+			return "", fmt.Errorf("%s: a link that can't be followed", dir)
+		}
 		if filepath.Dir(dir) == dir {
 			return abs, nil
 		}
@@ -111,7 +117,8 @@ func TestProtectedBySymlinks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	links := map[string]string{"to-lib": filepath.Join(lib, "Movies"), "to-prot": prot, "prot-link": prot}
+	links := map[string]string{"to-lib": filepath.Join(lib, "Movies"), "to-prot": prot, "prot-link": prot,
+		"dangling": filepath.Join(root, "later")}
 	for name, target := range links {
 		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
 			t.Skipf("no symlinks here: %v", err)
@@ -119,6 +126,17 @@ func TestProtectedBySymlinks(t *testing.T) {
 	}
 	rlib, _ := filepath.EvalSymlinks(lib)
 	rprot, _ := filepath.EvalSymlinks(prot)
+	// A protected link to nowhere yet: its target can't be known, so
+	// everything counts as protected rather than the target slipping by.
+	t.Setenv("WHISPER_SUBTITLES_PROTECT", filepath.Join(root, "dangling"))
+	for _, out := range []string{filepath.Join(root, "later", "x"), free} {
+		if got := protectedBy(out, lib); got == "" {
+			t.Errorf("with a dangling protected link, %q passed", out)
+		}
+	}
+	if got := protectedBy(filepath.Join(root, "dangling", "x"), "/nonexistent-lib"); got == "" {
+		t.Errorf("an output below a dangling link passed")
+	}
 	t.Setenv("WHISPER_SUBTITLES_PROTECT", filepath.Join(root, "prot-link"))
 	for out, want := range map[string]string{
 		filepath.Join(root, "to-lib"):             rlib,
