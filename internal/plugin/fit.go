@@ -27,6 +27,7 @@ const (
 	fitMinInliersFPS     = 6      // agreeing windows for a frame-rate change
 	fitFPSAdvantage      = 2      // inliers a frame-rate change must beat no change by
 	fitMinShiftWordsMs   = 300    // with word timings, smaller offsets (and no frame-rate change) are left alone; real files read up to 190 ms as is
+	fitPreRollMs         = 650    // with word timings, one shift moving lines later by less is left alone too: people's subtitles often start before the speech
 	fitMinShiftPhrasesMs = 1000   // with phrase timings only: INTEL-WHISPER's were off by up to 0.5 s per file
 	fitMinShiftSubgenMs  = 500    // one shift with subgen's phrases: within 0.22 s of word timings on 7 subtitles (parts keep 1000)
 	fitLeadTokens        = 3      // a cue's first tokens, found in the words to time its start
@@ -552,6 +553,13 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 		// so this rule only judges frame-rate changes. An offset is backed by
 		// the agreeing windows and the minimum shift instead.
 		return fail("the frame-rate change improves the fit by only %.2f (need %.2f)", r.FitAfter-r.FitBefore, fitMinImprove)
+	// People's subtitles often show a line a little before it is spoken:
+	// correct ones read up to +600 ms as is in the 42-title test (2.0), and
+	// moving them would make every line late. Lines really that early go
+	// unfixed instead; lines late by 300 ms or more are still fixed. It
+	// comes after the fit rules, so a subtitle that doesn't fit says so.
+	case best.k == 1 && words && r.OffsetMs > 0 && r.OffsetMs < fitPreRollMs:
+		return fail("already in sync (offset %+d ms: with words timings, lines up to %d ms before the speech are left alone, as people's subtitles often start early)", r.OffsetMs, fitPreRollMs)
 	case abs64(r.OffsetMs) > fitMaxOffsetMs:
 		return fail("offset %d ms is over HolyArrs's %d ms limit", r.OffsetMs, fitMaxOffsetMs)
 	}

@@ -371,8 +371,13 @@ func TestFitNegativeCues(t *testing.T) {
 }
 
 // With word timings the offset is exact although the segments are as rough
-// as phrase timings, and the 300 ms minimum applies.
+// as phrase timings, and the 300 ms minimum applies. Lines early by less
+// than fitPreRollMs (speech after them, b > 0) are left alone too, as
+// people's subtitles often start before the speech.
 func TestFitWordTimings(t *testing.T) {
+	if fitPreRollMs != 650 {
+		t.Fatal("lines up to 650 ms early are left alone")
+	}
 	cues := film(11, filmMs)
 	for _, c := range []struct {
 		name string
@@ -381,8 +386,12 @@ func TestFitWordTimings(t *testing.T) {
 	}{
 		{"2.5 s early", 2500, true},
 		{"7.34 s late", -7340, true},
-		{"400 ms off: over the 300 ms word minimum", 400, true},
-		{"250 ms off: under it", 250, false},
+		{"400 ms late: over the 300 ms word minimum", -400, true},
+		{"250 ms late: under it", -250, false},
+		{"250 ms early: under it", 250, false},
+		{"400 ms early: under the 650 ms for early lines", 400, false},
+		{"620 ms early: still under it", 620, false},
+		{"700 ms early: over it", 700, true},
 		{"in sync", 0, false},
 	} {
 		r := fitSubtitle(cues, "en", hearWords(cues, filmMs, 1, c.b, "en", 12))

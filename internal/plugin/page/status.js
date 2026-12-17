@@ -50,6 +50,33 @@
     return (n < 10 ? n.toFixed(1) : Math.round(n)) + ' ' + u[i];
   }
   function pill(text, cls) { return el('span', 'pill ' + cls, text); }
+  // noteLine shows a check's note as one plain line, its reason only, with
+  // the whole note (the numbers behind it) in a Details expander.
+  function plainReason(note) {
+    var s = note.replace(/^no sync \((?:[^()]|\([^()]*\))*\): /, '');
+    var cut = s.indexOf('; ');
+    if (cut > 0) s = s.slice(0, cut);
+    s = s.replace(/ \((?:[^()]|\([^()]*\))*\)/g, '');
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+  // Rows are built again on each update: an expander someone opened stays
+  // open, by its row's key, and gets the keyboard focus back. On the inline
+  // page (HolyArrs before 1.4.0) the whole page reloads instead, and an
+  // opened expander closes again.
+  var openNotes = {};
+  function noteLine(note, key) {
+    var short = plainReason(note);
+    if (short.toLowerCase() === note.toLowerCase()) return el('div', 'note', note);
+    var d = el('details', 'note');
+    var sum = el('summary', '', short);
+    sum.setAttribute('data-key', 'note/' + key);
+    d.appendChild(sum);
+    d.appendChild(el('div', 'more', note));
+    d.open = !!openNotes[key];
+    d.addEventListener('toggle', function () { if (d.open) openNotes[key] = true; else delete openNotes[key]; });
+    return d;
+  }
+
   function meta(parts) {
     var m = el('div', 'meta');
     parts.forEach(function (p) {
@@ -215,11 +242,11 @@
         m.appendChild(reportLink(x.subtitle_id));
       }
       if (x.breaks && x.unconfirmed >= 5) li.appendChild(el('div', 'note wait', 'Worth checking by eye: where the shift changes among those lines is a guess.'));
-      if (x.note) li.appendChild(el('div', 'note', x.note));
+      if (x.note) li.appendChild(noteLine(x.note, x.at + '/' + x.language + '/' + x.file));
       ul.appendChild(li);
     });
     if (key) {
-      var again = Array.prototype.filter.call(ul.querySelectorAll('.go, .link'), function (b) { return b.getAttribute('data-key') === key; })[0];
+      var again = Array.prototype.filter.call(ul.querySelectorAll('.go, .link, summary'), function (b) { return b.getAttribute('data-key') === key; })[0];
       if (again) again.focus();
     }
   }
@@ -244,7 +271,7 @@
         linkedW[wkey] = true;
         m.appendChild(writeLink(x.file_id, x.language));
       }
-      if (x.note) li.appendChild(el('div', 'note', x.note));
+      if (x.note) li.appendChild(noteLine(x.note, x.at + '/' + x.language + '/' + x.file));
       ul.appendChild(li);
     });
   }
