@@ -102,6 +102,15 @@ pieces agree, it uses HolyArrs's own Sync fix. The old file goes to the
 holding folder and History shows the change. If it is not sure, it leaves
 the subtitle alone and logs why.
 
+Sync pieces ask the server not to isolate vocals (`clean_audio=false`). A
+sync only needs to place the speech, and with
+`ENABLE_VOCAL_SEPARATION=true` Whisper Pro ASR otherwise runs UVR on each
+upload: about 8 to 9 s more per 90 s piece, which makes a sync check
+roughly three times slower. Subtitles written from the audio don't send
+it, so they follow the server's own setting. A server that refuses the
+option gets the upload again without it, and sync sends no `clean_audio`
+from then on, until the plugin restarts.
+
 ### Another cut
 
 A subtitle made for another cut of the video, such as the extended edition,

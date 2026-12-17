@@ -34,6 +34,14 @@ import (
 // and none of it from then on (Whisper.noVAD).
 const asrQuery = "output=json&task=transcribe&encode=true&vad_filter=true&word_timestamps=true"
 
+// noCleanQuery is added to sync uploads: no vocal isolation. Whisper Pro
+// ASR isolates vocals with UVR when the owner set
+// ENABLE_VOCAL_SEPARATION=true, which adds about 8 to 9 s to each 90 s
+// window, roughly three times a sync check's time, and a sync only needs
+// to place the speech. Subtitles written from the audio don't send it, so
+// they follow the server's setting.
+const noCleanQuery = "&clean_audio=false"
+
 // asrQueryFor adds language=lang (a two- or three-letter code from
 // media.BaseLanguage) when it is set, and leaves out vad_filter when vad
 // is false.
@@ -91,6 +99,9 @@ type Whisper struct {
 	// Logf, when set, logs an upload sent again after a dropped connection,
 	// named by uploadName(ctx).
 	Logf func(string, ...any)
+	// noClean is set once the server refused clean_audio=false and took the
+	// same request without it: it isn't sent again until restart.
+	noClean atomic.Bool
 	// noVAD is set once the server refused vad_filter and took the same
 	// request without it: it is not sent again until the plugin restarts.
 	noVAD atomic.Bool
@@ -324,8 +335,10 @@ func (w *Whisper) Ready(ctx context.Context) error {
 // answer in time is errASRTimeout, both returned at once. A connection lost
 // during the upload is tried once more after RetryWait; any other failure is
 // returned at once.
+//
+// Transcribe is for sync: it asks for no vocal isolation (noCleanQuery).
 func (w *Whisper) Transcribe(ctx context.Context, path, lang string) (Transcript, error) {
-	return w.transcribe(ctx, w.HTTP, path, lang)
+	return w.transcribe(ctx, w.HTTP, path, lang, true)
 }
 
 // TranscribeChunk is Transcribe for a transcription chunk, with its longer
@@ -336,14 +349,16 @@ func (w *Whisper) TranscribeChunk(ctx context.Context, path, lang string) (Trans
 	}
 	c := *w.HTTP
 	c.Timeout = asrChunkTimeout
-	return w.transcribe(ctx, &c, path, lang)
+	return w.transcribe(ctx, &c, path, lang, false)
 }
 
-func (w *Whisper) transcribe(ctx context.Context, hc *http.Client, path, lang string) (Transcript, error) {
+// transcribe sends the upload, and sends it again after a server failure
+// or a dropped connection; sync asks for no vocal isolation.
+func (w *Whisper) transcribe(ctx context.Context, hc *http.Client, path, lang string, sync bool) (Transcript, error) {
 	if lang != "" && !validLang(lang) {
 		return Transcript{}, fmt.Errorf("%w: language %q is not a language code", ErrASR, lang)
 	}
-	tr, retry, err := w.sendVAD(ctx, hc, path, lang)
+	tr, retry, err := w.sendVAD(ctx, hc, path, lang, sync)
 	if code, ok := serverFailed(err); ok {
 		// The server took the upload and failed on it (a crashed worker
 		// answers 500): sent once more after RetryWait, and a second
@@ -354,7 +369,7 @@ func (w *Whisper) transcribe(ctx context.Context, hc *http.Client, path, lang st
 			return Transcript{}, ctx.Err()
 		case <-time.After(w.RetryWait):
 		}
-		tr, _, err = w.sendVAD(ctx, hc, path, lang)
+		tr, _, err = w.sendVAD(ctx, hc, path, lang, sync)
 		if code, ok := serverFailed(err); ok {
 			w.logf("%s: sent again, Whisper answered %d too", uploadName(ctx), code)
 			return Transcript{}, fmt.Errorf("%w (%v)", errASRFailed, err)
@@ -373,27 +388,39 @@ func (w *Whisper) transcribe(ctx context.Context, hc *http.Client, path, lang st
 		return Transcript{}, ctx.Err()
 	case <-time.After(w.RetryWait):
 	}
-	tr, _, err = w.sendVAD(ctx, hc, path, lang)
+	tr, _, err = w.sendVAD(ctx, hc, path, lang, sync)
 	if err != nil && ctx.Err() == nil {
 		w.logf("%s: sent again, it failed too: %v", uploadName(ctx), err)
 	}
 	return tr, err
 }
 
-// sendVAD sends the upload once, with vad_filter unless the server refused
-// it before. A refusal (400 or 422) gets the same request without it; when
-// that is taken, vad_filter isn't sent to this server again until restart.
-// retry says whether the connection dropped.
-func (w *Whisper) sendVAD(ctx context.Context, hc *http.Client, path, lang string) (Transcript, bool, error) {
-	if w.noVAD.Load() {
-		return w.transcribeOnce(ctx, hc, path, lang, false)
-	}
-	tr, retry, err := w.transcribeOnce(ctx, hc, path, lang, true)
+// sendVAD sends the upload once, with vad_filter, and for sync with
+// clean_audio=false, unless the server refused them before. A refusal (400
+// or 422) gets the same request without clean_audio, then without
+// vad_filter too; one that is taken that way isn't sent again to this
+// server until restart. retry says whether the connection dropped.
+func (w *Whisper) sendVAD(ctx context.Context, hc *http.Client, path, lang string, sync bool) (Transcript, bool, error) {
+	vad, clean := !w.noVAD.Load(), sync && !w.noClean.Load()
+	tr, retry, err := w.transcribeOnce(ctx, hc, path, lang, vad, clean)
 	if !refusedOption(err) {
 		return tr, retry, err
 	}
+	if clean {
+		// The server may not know clean_audio: the same request without it.
+		tr, retry, err = w.transcribeOnce(ctx, hc, path, lang, vad, false)
+		if err == nil && !w.noClean.Swap(true) {
+			w.logf("Whisper server %s refused clean_audio=false but took the request without it; sync uploads follow the server's own vocal isolation setting, until the plugin restarts", w.Base)
+		}
+		if !refusedOption(err) {
+			return tr, retry, err
+		}
+	}
+	if !vad {
+		return tr, retry, err
+	}
 	// The server may not know vad_filter: the same request without it.
-	tr, retry, err = w.transcribeOnce(ctx, hc, path, lang, false)
+	tr, retry, err = w.transcribeOnce(ctx, hc, path, lang, false, false)
 	if err == nil && !w.noVAD.Swap(true) {
 		w.logf("Whisper server %s refused vad_filter but took the request without it; silence is no longer skipped before decoding, until the plugin restarts", w.Base)
 	}
@@ -417,8 +444,12 @@ type statusError struct {
 func (e statusError) Error() string   { return e.msg }
 func (e statusError) Is(t error) bool { return t == ErrASR }
 
-func (w *Whisper) transcribeOnce(ctx context.Context, hc *http.Client, path, lang string, vad bool) (tr Transcript, retry bool, err error) {
-	body, retry, err := w.postFile(ctx, hc, "/asr?"+asrQueryFor(lang, vad), path)
+func (w *Whisper) transcribeOnce(ctx context.Context, hc *http.Client, path, lang string, vad, clean bool) (tr Transcript, retry bool, err error) {
+	q := asrQueryFor(lang, vad)
+	if clean {
+		q += noCleanQuery
+	}
+	body, retry, err := w.postFile(ctx, hc, "/asr?"+q, path)
 	if err != nil {
 		return tr, retry, err
 	}
