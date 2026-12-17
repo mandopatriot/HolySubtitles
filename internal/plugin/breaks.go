@@ -28,6 +28,16 @@ import (
 // it is the third. Any stretch that two or more of its own windows contradict
 // is left alone rather than given a shift they don't hear.
 //
+// The ends are stricter, since the lines before the first line heard at the
+// first part's shift, and after the last heard at the last part's
+// (unheardEnds), take that part's shift with nothing to confirm it. Where
+// more than breakEndHeardShare of the lines lie there, one usable window
+// there that hears another shift leaves the subtitle alone (outsideEnd);
+// where more than breakMaxUnheardShare do, the subtitle is left alone even
+// with no window there at all: a third part no window made out, as where a
+// film's last stretch is music, would otherwise be given the shift of the
+// part before it.
+//
 // Where the shift changes is then found with probe windows between the two
 // parts, halving the stretch each time (or, when the middle was heard and
 // told nothing new, hearing the widest stretch no window has), until the
@@ -44,6 +54,17 @@ const (
 	// most breakMaxProbesLong.
 	breakMaxProbesLong = 12
 	confirmMaxTries    = 3 // extra windows to find a short part's third
+	// With breaks, at most this share of the lines may lie before the first
+	// line heard at the first part's shift, and as much after the last heard
+	// at the last part's. In testing, good fixes had up to 26% there (a
+	// film's opening battle no window made out) and a missed third part 38%.
+	breakMaxUnheardShare = 0.30
+	// Past this share of the lines beyond an end part, one usable window
+	// there at another shift leaves the subtitle alone. Closer to the end a
+	// lone window is noise as elsewhere: in testing one heard 770 ms off over
+	// the last 13% of a subtitle the fix got right, and missed parts lay
+	// beyond 26% and 32%.
+	breakEndHeardShare = 0.20
 	// A line no anchor settled is said at a shift when saidMinShare of its
 	// words are in a segment heard there, starting at most saidSlackMs after.
 	saidMinShare   = 0.5
@@ -251,6 +272,26 @@ func fitWithBreaks(r FitResult, segs []fitSegment, anchors, before []anchor, can
 	if w, n := contradicted(segs, anchors); n >= 2 {
 		return fail("%d windows in %s heard lines at none of the shifts there; it is not given a shift they don't hear", n, w)
 	}
+	head, tail := unheardEnds(segs, anchors, len(cues))
+	n := float64(len(cues))
+	for _, e := range []struct {
+		last  bool
+		lines int
+		where string
+	}{{false, head, "before the first part"}, {true, tail, "after the last part"}} {
+		if float64(e.lines) <= breakEndHeardShare*n {
+			continue
+		}
+		if w, m, g, ok := outsideEnd(segs, anchors, e.last); ok {
+			return fail("window %d, %s, heard lines at %+d ms, not at that part's %+d ms, and %d lines (%.0f%%) lie there; the end of the subtitle is not given a shift it doesn't hear", w+1, e.where, m, g, e.lines, 100*float64(e.lines)/n)
+		}
+	}
+	if float64(tail) > breakMaxUnheardShare*n {
+		return fail("the last %d lines (%.0f%%) come after the last line heard at the last part's shift, %+d ms, and no window heard them; they are not given a shift nobody heard", tail, 100*float64(tail)/n, segs[len(segs)-1].OffsetMs)
+	}
+	if float64(head) > breakMaxUnheardShare*n {
+		return fail("the first %d lines (%.0f%%) come before the first line heard at the first part's shift, %+d ms, and no window heard them; they are not given a shift nobody heard", head, 100*float64(head)/n, segs[0].OffsetMs)
+	}
 	for i := 1; i < len(segs); i++ {
 		if d := segs[i].OffsetMs - segs[i-1].OffsetMs; abs64(d) > fitMaxOffsetMs {
 			return fail("the jump of %d ms at window %d is over HolyArrs's %d ms limit", d, segs[i].FirstWin+1, fitMaxOffsetMs)
@@ -357,6 +398,65 @@ func contradicted(segs []fitSegment, anchors []anchor) (string, int) {
 		return fmt.Sprintf("the stretch between the parts at %+d ms and %+d ms", segs[worst.part].OffsetMs, segs[worst.part+1].OffsetMs), n
 	}
 	return fmt.Sprintf("the stretch of the part at %+d ms", segs[worst.part].OffsetMs), n
+}
+
+// outsideEnd finds a usable window before the first part (last false) or
+// after the last one (last true) whose median is over fitInlierTolMs from
+// that part's shift: the lines there would get a shift that window doesn't
+// hear. It gives the window, its shift and the part's (rounded to 10 ms),
+// the one nearest that end's part first.
+func outsideEnd(segs []fitSegment, anchors []anchor, last bool) (w int, heard, part int64, ok bool) {
+	per := map[int][]float64{}
+	for _, a := range anchors {
+		per[a.window] = append(per[a.window], a.d)
+	}
+	g := segs[0]
+	if last {
+		g = segs[len(segs)-1]
+	}
+	ws := make([]int, 0, len(per))
+	for w, ds := range per {
+		if len(ds) >= fitMinAnchors && (last && w > g.LastWin || !last && w < g.FirstWin) {
+			ws = append(ws, w)
+		}
+	}
+	slices.Sort(ws)
+	if !last {
+		slices.Reverse(ws)
+	}
+	for _, w := range ws {
+		if m := median(per[w]); math.Abs(m-g.raw) > fitInlierTolMs {
+			return w, int64(math.Round(m/10) * 10), g.OffsetMs, true
+		}
+	}
+	return 0, 0, 0, false
+}
+
+// unheardEnds counts the lines before the first line heard at the first
+// part's shift (within fitInlierTolMs, in one of its windows) and after the
+// last heard at the last part's. Those lines get that part's shift though no
+// window heard them at it.
+func unheardEnds(segs []fitSegment, anchors []anchor, nCues int) (head, tail int) {
+	firstHeard, lastHeard := -1, -1
+	heardAt := func(g fitSegment, a anchor) bool {
+		return slices.Contains(g.wins, a.window) && math.Abs(a.d-g.raw) <= fitInlierTolMs
+	}
+	first, last := segs[0], segs[len(segs)-1]
+	for _, a := range anchors {
+		if heardAt(first, a) && (firstHeard < 0 || a.first < firstHeard) {
+			firstHeard = a.first
+		}
+		if heardAt(last, a) && a.last > lastHeard {
+			lastHeard = a.last
+		}
+	}
+	if firstHeard >= 0 {
+		head = firstHeard
+	}
+	if lastHeard >= 0 {
+		tail = nCues - 1 - lastHeard
+	}
+	return head, tail
 }
 
 // confirmParts hears, for each short part of r, extra windows in its
