@@ -193,12 +193,14 @@ func TestCheckPageFiles(t *testing.T) {
 }
 
 // check.js loads check-<id>.js only from the Check now click, never as the
-// page loads, and renders with textContent.
+// page loads, and renders with textContent. The only other file it loads is
+// the title's reports, which queue nothing.
 func TestCheckScriptLoadsOnClick(t *testing.T) {
 	s := string(checkScript)
 	click := strings.Index(s, "addEventListener('click'")
 	load := strings.Index(s, "setAttribute('src', 'check-'")
-	if click < 0 || load < click || strings.Count(s, "setAttribute('src'") != 1 {
+	if click < 0 || load < click || strings.Count(s, "setAttribute('src', 'check-'") != 1 || strings.Count(s, "setAttribute('src'") != 2 ||
+		strings.Count(s, "setAttribute('src', 'report-title-'") != 1 {
 		t.Error("check.js must load check-<id>.js only inside its click handler")
 	}
 	for _, risky := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "fetch(", "XMLHttpRequest", "location.href =", ".src"} {

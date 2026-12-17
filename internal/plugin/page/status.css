@@ -83,3 +83,14 @@ ul.list li:first-child { border-top: 0; padding-top: 2px; }
   .grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .card { padding: 16px; border-radius: 14px; }
 }
+/* Reports */
+.link { appearance: none; border: 0; background: none; padding: 0 0 0 8px; font: inherit; font-size: 13px; color: var(--link); cursor: pointer; text-decoration: underline; }
+.link:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.report-head { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; }
+.report + .report { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+svg.tl { width: 100%; height: 64px; display: block; margin: 8px 0 4px; }
+.tl-base { fill: var(--surface-3); }
+.tl-win.ok, .tl-spot.ok { fill: var(--ok); } .tl-win.wait, .tl-spot.wait { fill: var(--wait); } .tl-win.fail, .tl-spot.fail { fill: var(--fail); }
+.tl-win.tl-none { fill: var(--text-muted); opacity: 0.45; } .tl-win.tl-other { fill: var(--text-muted); opacity: 0.2; }
+.tl-break { stroke: var(--info); stroke-width: 2; stroke-dasharray: 4 3; }
+ul.spots li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }

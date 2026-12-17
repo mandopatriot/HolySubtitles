@@ -309,6 +309,35 @@ func (s *reportStore) get(id int64) (*syncReport, bool) {
 	return &rep, true
 }
 
+// forTitle is the newest reports (at most n) of a title's subtitles.
+func (s *reportStore) forTitle(titleID int64, n int) []*syncReport {
+	out := []*syncReport{}
+	ents, err := os.ReadDir(s.dir)
+	if err != nil {
+		return out
+	}
+	for _, e := range ents {
+		name := e.Name()
+		if !e.Type().IsRegular() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		id, err := strconv.ParseInt(strings.TrimSuffix(name, ".json"), 10, 64)
+		if err != nil {
+			continue
+		}
+		if rep, ok := s.get(id); ok && rep.TitleID == titleID {
+			out = append(out, rep)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].At != out[j].At {
+			return out[i].At > out[j].At
+		}
+		return out[i].SubtitleID > out[j].SubtitleID
+	})
+	return out[:min(len(out), n)]
+}
+
 // prune removes all but the newest reportsKeep reports, by save time.
 func (s *reportStore) prune() {
 	ents, err := os.ReadDir(s.dir)

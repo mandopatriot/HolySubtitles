@@ -65,6 +65,35 @@
   function openTitle(id) {
     window.parent.postMessage({ id: 'whisper-' + (++asks), open: '/library/' + id }, '*');
   }
+  // reportLink loads report-<subtitle id>.js, which answers
+  // whisperReport(report or null). Only a click loads it, and only the
+  // number reaches the file name.
+  function reportLink(id) {
+    var b = el('button', 'link', 'Report');
+    b.type = 'button';
+    b.addEventListener('click', function () {
+      var s = document.createElement('script');
+      s.addEventListener('load', function () { s.remove(); });
+      s.addEventListener('error', function () { s.remove(); showReport(undefined); });
+      s.setAttribute('src', 'report-' + id + '.js');
+      document.body.appendChild(s);
+    });
+    return b;
+  }
+  function showReport(rep) {
+    var card = $('report-card'), box = $('report');
+    if (!card || !box || !window.whisperRenderReport) return;
+    if (rep === undefined) {
+      while (box.firstChild) box.removeChild(box.firstChild);
+      box.appendChild(el('p', 'fail', 'Couldn’t load the report. Open this page again from Add-ons.'));
+    } else {
+      window.whisperRenderReport(rep, box);
+    }
+    card.hidden = false;
+    card.scrollIntoView({ block: 'nearest' });
+  }
+  window.whisperReport = function (rep) { showReport(rep && typeof rep === 'object' ? rep : null); };
+  if ($('report-close')) $('report-close').addEventListener('click', function () { $('report-card').hidden = true; });
   // fileName is a row's file name: a button opening its title where
   // HolyArrs can do that (1.4.0 and newer), else plain text.
   function fileName(file, titleID) {
@@ -147,6 +176,7 @@
         if (x.breaks) parts.push([x.unconfirmed || 0, 'unconfirmed ' + ((x.unconfirmed || 0) === 1 ? 'line' : 'lines') + ' at a break']);
       }
       var m = meta(parts); m.title = when(x.at); li.appendChild(m);
+      if (!inline && window.whisperRenderReport && Number.isSafeInteger(x.subtitle_id) && x.subtitle_id > 0) m.appendChild(reportLink(x.subtitle_id));
       if (x.breaks && x.unconfirmed >= 5) li.appendChild(el('div', 'note wait', 'Worth checking by eye: where the shift changes among those lines is a guess.'));
       if (x.note) li.appendChild(el('div', 'note', x.note));
       ul.appendChild(li);

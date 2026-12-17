@@ -39,6 +39,28 @@
   });
   window.parent.postMessage({ id: 'whisper-title', method: 'GET', path: '/api/v1/titles/' + id }, '*');
 
+  // The title's newest reports: report-title-<id>.js answers
+  // whisperTitleReports([...]). Reading them queues nothing, so they load
+  // with the page.
+  window.whisperTitleReports = function (reps) {
+    if (!Array.isArray(reps) || !reps.length || !window.whisperRenderReport) return;
+    var list = $('report-list');
+    reps.forEach(function (rep) {
+      var box = document.createElement('div');
+      box.className = 'report';
+      window.whisperRenderReport(rep, box);
+      list.appendChild(box);
+    });
+    $('reports').hidden = false;
+  };
+  if (window.whisperRenderReport) {
+    var rs = document.createElement('script');
+    rs.addEventListener('load', function () { rs.remove(); });
+    rs.addEventListener('error', function () { rs.remove(); });
+    rs.setAttribute('src', 'report-title-' + id + '.js');
+    document.body.appendChild(rs);
+  }
+
   window.whisperCheckAnswer = function (a) {
     busy = false;
     $('go').disabled = false;

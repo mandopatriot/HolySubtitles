@@ -1,10 +1,12 @@
 package plugin
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -261,5 +263,72 @@ func TestBuildReportNoFixNoScale(t *testing.T) {
 	}
 	if first == nil || last == first || last.ErrMs < first.ErrMs+60_000 {
 		t.Errorf("unfixed 25 fps subtitle: first window %+v, last %+v; want the error to grow by minutes", first, last)
+	}
+}
+
+// report-<id>.js answers with that subtitle's report (or null), and
+// report-title-<id>.js with a title's newest; only plain ids are asked.
+func TestPageReports(t *testing.T) {
+	dir := t.TempDir()
+	s := newReportStore(dir, t.Logf)
+	at := time.Unix(1_800_000_000, 0)
+	for i, r := range []syncReport{{SubtitleID: 52, TitleID: 7, Outcome: "synced", Lines: []reportLine{{Text: `</script><b>"x"</b>`}}},
+		{SubtitleID: 53, TitleID: 7, Outcome: "left alone"}, {SubtitleID: 60, TitleID: 8}} {
+		s.now = func() time.Time { return at.Add(time.Duration(i) * time.Minute) }
+		r := r
+		s.put(&r)
+	}
+	p := newPageServer(nil, func() any { return statusData{} }, t.Logf)
+	p.reports = s
+	f := p.ask(context.Background(), "report-52.js")
+	body := string(f.Body)
+	if f.Status != 200 || f.Type != typeJS || !strings.HasPrefix(body, "whisperReport({") || strings.ContainsAny(body, "<>") || !strings.Contains(body, `"subtitle_id":52`) {
+		t.Fatalf("report-52.js: %d %q", f.Status, body)
+	}
+	if f := p.ask(context.Background(), "report-99.js"); f.Status != 200 || string(f.Body) != "whisperReport(null);\n" {
+		t.Errorf("no report: %d %q", f.Status, f.Body)
+	}
+	f = p.ask(context.Background(), "report-title-7.js")
+	if body := string(f.Body); f.Status != 200 || !strings.HasPrefix(body, "whisperTitleReports([{") || strings.Index(body, `"subtitle_id":53`) > strings.Index(body, `"subtitle_id":52`) || strings.Contains(body, `"subtitle_id":60`) {
+		t.Errorf("report-title-7.js: newest first, only title 7: %q", body)
+	}
+	if f := p.ask(context.Background(), "report-title-9.js"); string(f.Body) != "whisperTitleReports([]);\n" {
+		t.Errorf("title with none: %q", f.Body)
+	}
+	for _, bad := range []string{"report-0.js", "report-052.js", "report-5a.js", "report-.js", "report-1234567890123.js", "report-52.js.js", "x/report-52.js", "report-title-07.js", "report-title-.js"} {
+		if f := p.ask(context.Background(), bad); f.Status != http.StatusNotFound {
+			t.Errorf("%q answered %d", bad, f.Status)
+		}
+	}
+	if f := p.ask(context.Background(), reportJS); f.Status != 200 || f.Type != typeJS || !bytes.Equal(f.Body, reportScript) {
+		t.Errorf("report.js: %d", f.Status)
+	}
+	// Without a store, a report ask is still a script, with nothing in it.
+	p.reports = nil
+	if f := p.ask(context.Background(), "report-52.js"); string(f.Body) != "whisperReport(null);\n" {
+		t.Errorf("no store: %q", f.Body)
+	}
+}
+
+// report.js writes text only with textContent and fetches nothing; the pages
+// load report files only from plain numbers.
+func TestReportScriptsSafe(t *testing.T) {
+	for name, src := range map[string]string{"report.js": string(reportScript), "status.js": string(statusScript), "check.js": string(checkScript)} {
+		for _, risky := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "fetch(", "XMLHttpRequest", "location.href ="} {
+			if strings.Contains(src, risky) {
+				t.Errorf("%s uses %s", name, risky)
+			}
+		}
+	}
+	if !strings.Contains(string(statusScript), "Number.isSafeInteger(x.subtitle_id) && x.subtitle_id > 0") || !strings.Contains(string(statusScript), "s.setAttribute('src', 'report-' + id + '.js');") {
+		t.Error("status.js must load report-<id>.js from a checked number only")
+	}
+	if !strings.Contains(string(checkScript), "rs.setAttribute('src', 'report-title-' + id + '.js');") {
+		t.Error("check.js must load report-title-<id>.js from the checked id")
+	}
+	// The pages load report.js; the inline page for older HolyArrs, which can
+	// load no files, doesn't.
+	if !bytes.Contains(statusPage, []byte(`<script src="report.js"></script>`)) || !bytes.Contains(checkPage, []byte(`<script src="report.js"></script>`)) || bytes.Contains(statusInlinePage, []byte("report.js")) {
+		t.Error("report.js is loaded by the status and check pages only")
 	}
 }

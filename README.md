@@ -29,7 +29,8 @@ using your own Whisper server. It needs HolyArrs 1.3.23 or later.
   server that goes away is waited for.
 - **Status page** on the plugin's card, and in the sidebar if you pin it
   (HolyArrs 1.4.1 and newer): the server, the queue, and recent
-  syncs and subtitles.
+  syncs and subtitles, each sync with a report: a timeline of where the
+  subtitle still is off, and the spots worth checking by eye.
 - **Check from the title.** On HolyArrs 1.4.0 and newer, a movie's or
   show's menu has **Check this title's subtitles**.
 

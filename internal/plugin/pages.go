@@ -37,6 +37,7 @@ const (
 	statusCSS      = "status.css"
 	statusJS       = "status.js"
 	statusDataJS   = "status-data.js"
+	reportJS       = "report.js" // draws a report (HolyArrs 1.4.0+)
 	statusPageMax  = 1 << 20
 	statusMark     = "<!--whisper-status-->" // where a page takes the status
 	statusHeadMark = "<!--whisper-head-->"
@@ -54,7 +55,21 @@ var (
 	statusStyle []byte
 	//go:embed page/status.js
 	statusScript []byte
+	//go:embed page/report.js
+	reportScript []byte
 )
+
+// reportAsk and titleReportsAsk are the file names that answer with reports:
+// one subtitle's (report-<subtitle id>.js, as whisperReport(report or
+// null)) and a title's newest (report-title-<title id>.js, as
+// whisperTitleReports([...])). Ids are plain numbers with no leading zero.
+var (
+	reportAsk       = regexp.MustCompile(`^report-([1-9][0-9]{0,11})\.js$`)
+	titleReportsAsk = regexp.MustCompile(`^report-title-([1-9][0-9]{0,11})\.js$`)
+)
+
+// titleReportsMax is how many reports a title's page shows.
+const titleReportsMax = 10
 
 // toInline sends the frame to status-inline.html, keeping its address's
 // ?theme and # parts.
@@ -68,7 +83,7 @@ var (
 			"window.whisperFallback = function () { "+toInline+"; };</script>\n"+
 			"<style>.loading body { visibility: hidden; }</style>\n"+
 			`<link rel="stylesheet" href="`+statusCSS+`">`,
-		`<script src="`+statusJS+`" onerror="whisperFallback()"></script>`)
+		`<script src="`+reportJS+`"></script>`+"\n"+`<script src="`+statusJS+`" onerror="whisperFallback()"></script>`)
 	// statusInlinePage holds them, for older HolyArrs.
 	statusInlinePage = fillShell(
 		"<script>"+statusHead+"</script>\n<style>\n"+string(statusStyle)+"</style>",
@@ -108,7 +123,7 @@ var (
 		"<script>"+statusHead+"</script>\n"+
 			"<script>document.documentElement.className = 'loading';</script>\n"+
 			"<style>.loading body { visibility: hidden; }</style>\n"+
-			`<link rel="stylesheet" href="`+statusCSS+`">`, 1))
+			`<link rel="stylesheet" href="`+statusCSS+`">`+"\n"+`<script src="`+reportJS+`"></script>`, 1))
 )
 
 // checkAnswer is what the page shows after Check now. State is "queued",
@@ -154,6 +169,8 @@ type pageServer struct {
 	logf   func(string, ...any)
 	// check queues a title from its menu; nil leaves the check page out.
 	check func(ctx context.Context, titleID int64) checkAnswer
+	// reports gives the reports pages ask for; nil answers none.
+	reports *reportStore
 	// noMenu is set once HolyArrs refused on_titles (before 1.4.0): the
 	// check page is then left out until the plugin starts again.
 	noMenu bool
@@ -187,6 +204,9 @@ func (p *pageServer) menu() bool { return p.check != nil && !p.noMenu }
 
 // ask answers one ask for path: the check of a title, or a file.
 func (p *pageServer) ask(ctx context.Context, path string) pageFile {
+	if r := p.report(path); r != nil {
+		return *r
+	}
 	m := checkAsk.FindStringSubmatch(path)
 	if m == nil {
 		return p.file(path)
@@ -200,6 +220,33 @@ func (p *pageServer) ask(ctx context.Context, path string) pageFile {
 	}
 	b, _ := json.Marshal(p.check(ctx, id))
 	return pageFile{Status: http.StatusOK, Type: typeJS, Body: append(append([]byte("whisperCheckAnswer("), b...), ");\n"...)}
+}
+
+// report answers an ask for a report file, or nil when path isn't one.
+// json.Marshal escapes <, >, & and the line separators, so a line's text
+// can't end the script.
+func (p *pageServer) report(path string) *pageFile {
+	var body []byte
+	if m := reportAsk.FindStringSubmatch(path); m != nil {
+		var rep any // null when there is none
+		if id, err := strconv.ParseInt(m[1], 10, 64); err == nil && p.reports != nil {
+			if r, ok := p.reports.get(id); ok {
+				rep = r
+			}
+		}
+		b, _ := json.Marshal(rep)
+		body = append(append([]byte("whisperReport("), b...), ");\n"...)
+	} else if m := titleReportsAsk.FindStringSubmatch(path); m != nil {
+		reps := []*syncReport{}
+		if id, err := strconv.ParseInt(m[1], 10, 64); err == nil && p.reports != nil {
+			reps = p.reports.forTitle(id, titleReportsMax)
+		}
+		b, _ := json.Marshal(reps)
+		body = append(append([]byte("whisperTitleReports("), b...), ");\n"...)
+	} else {
+		return nil
+	}
+	return &pageFile{Status: http.StatusOK, Type: typeJS, Body: body}
 }
 
 // file answers one ask for path.
@@ -217,6 +264,8 @@ func (p *pageServer) file(path string) pageFile {
 		return pageFile{Status: http.StatusOK, Type: "text/css", Body: statusStyle}
 	case statusJS:
 		return pageFile{Status: http.StatusOK, Type: typeJS, Body: statusScript}
+	case reportJS:
+		return pageFile{Status: http.StatusOK, Type: typeJS, Body: reportScript}
 	case statusHTML, statusInline, statusDataJS:
 	default:
 		return pageFile{Status: http.StatusNotFound}
