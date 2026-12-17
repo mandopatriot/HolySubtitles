@@ -11,7 +11,7 @@ func TestBaseLanguage(t *testing.T) {
 	for in, want := range map[string]string{
 		"en": "en", "eng": "en", "ENG": "en", "en-US": "en", "pt-BR": "pt", "por": "pt", "pob": "pt",
 		"es-419": "es", "es-ES": "es", "spa": "es", "ger": "de", "deu": "de", "fre": "fr", "fra": "fr",
-		"zh-Hant": "zh", "chi": "zh", "zho": "zh", "iw": "he", "nob": "nb",
+		"zh-Hant": "zh", "chi": "zh", "zho": "zh", "iw": "he", "nob": "nb", "cmn": "zh", "cmn-Hans": "zh", "fil": "tl", "ckb": "ku",
 		"und": "", "zxx": "", "mul": "", "": "", "xx": "", "klingon": "",
 	} {
 		if got := BaseLanguage(in); got != want {
@@ -92,6 +92,14 @@ func TestPickAudio(t *testing.T) {
 		{"only a commentary in the language", []Track{
 			audio(1, "spa", "A_EAC3", 6, 0, true, ""),
 			audio(2, "eng", "A_AAC", 2, 0, false, "Commentary")}, "en", 0, false, "eng (commentary or description)"},
+		// A tag that is set but not known names some language, just not one
+		// this reader knows: never taken for an unrelated subtitle.
+		{"an unknown tag is not untagged", []Track{audio(1, "xyz", "A_AAC", 2, 0, true, "")}, "en", 0, false, "the audio is xyz"},
+		{"an ISO 639-3 tag of a known language matches", []Track{audio(1, "cmn", "A_AAC", 2, 0, true, "")}, "zh", 1, false, ""},
+		{"und with a script is untagged", []Track{audio(1, "und-Latn", "A_AAC", 2, 0, true, "")}, "en", 1, true, ""},
+		{"untagged beats an unknown tag", []Track{
+			audio(1, "tlh", "A_AAC", 2, 0, true, ""),
+			audio(2, "mis", "A_AAC", 2, 0, false, "")}, "en", 2, true, ""},
 		{"untagged commentary is not dialogue", []Track{audio(1, "und", "A_AAC", 2, 0, true, "Commentary")}, "en", 0, false, "commentary"},
 		{"no audio", []Track{video}, "en", 0, false, "no audio track"},
 		{"unknown subtitle language", []Track{audio(1, "eng", "A_AAC", 2, 0, true, "")}, "xx", 0, false, "unknown"},
