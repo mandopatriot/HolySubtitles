@@ -209,7 +209,7 @@ func TestPageLoads(t *testing.T) {
 		}
 		return out
 	}
-	if l := got(string(statusPage) + string(statusScript)); !slices.Equal(l, []string{statusCSS, statusJS, statusDataJS}) {
+	if l := got(string(statusPage) + string(statusScript)); !slices.Equal(l, []string{statusCSS, reportJS, statusJS, statusDataJS}) {
 		t.Errorf("status.html loads %q", l)
 	}
 	if l := got(string(statusInlinePage)); !slices.Equal(l, []string{statusDataJS}) {

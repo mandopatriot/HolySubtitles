@@ -53,8 +53,9 @@ type syncReport struct {
 	LinesIn300    int          `json:"lines_in_300"`
 	LinesIn1000   int          `json:"lines_in_1000"`
 	Lines         []reportLine `json:"lines,omitempty"` // the furthest off, at most reportLinesMax
-	Confidence    reportSure   `json:"confidence"`
-	Fit           *reportFit   `json:"fit,omitempty"` // the integrity check's numbers
+	// Confidence is nil when the check didn't get as far as a fit.
+	Confidence *reportSure `json:"confidence,omitempty"`
+	Fit        *reportFit  `json:"fit,omitempty"` // the integrity check's numbers
 }
 
 // reportWindow is one window heard.
@@ -143,7 +144,11 @@ func buildReport(c Candidate, cues []Cue, wins []WindowText, durMs int64, r *Fit
 		if r.k != 0 && fix != nil {
 			k = r.k
 		}
-		rep.Confidence = reportSure{LangWindows: r.LangWindows, Usable: r.Usable, Inliers: r.Inliers, NeedInliers: fitMinInliers,
+		need := fitMinInliers
+		if r.FromFPS != 0 {
+			need = fitMinInliersFPS // a frame-rate change needs more
+		}
+		rep.Confidence = &reportSure{LangWindows: r.LangWindows, Usable: r.Usable, Inliers: r.Inliers, NeedInliers: need,
 			NeedShare: fitMinInlierShare, FitAfter: r.FitAfter, NeedFitAfter: fitMinFitShare, SpreadMs: r.SpreadMs}
 	}
 	// Each matched line: where it was heard against where the fix puts it.
@@ -307,6 +312,42 @@ func (s *reportStore) get(id int64) (*syncReport, bool) {
 		return nil, false
 	}
 	return &rep, true
+}
+
+// forTitle is the newest reports (at most n) of a title's subtitles.
+func (s *reportStore) forTitle(titleID int64, n int) []*syncReport {
+	out := []*syncReport{}
+	saved := map[*syncReport]time.Time{} // the file's time, finer than At
+	ents, err := os.ReadDir(s.dir)
+	if err != nil {
+		return out
+	}
+	for _, e := range ents {
+		name := e.Name()
+		if !e.Type().IsRegular() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		id, err := strconv.ParseInt(strings.TrimSuffix(name, ".json"), 10, 64)
+		if err != nil {
+			continue
+		}
+		if rep, ok := s.get(id); ok && rep.TitleID == titleID {
+			out = append(out, rep)
+			if fi, err := e.Info(); err == nil {
+				saved[rep] = fi.ModTime()
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].At != out[j].At {
+			return out[i].At > out[j].At
+		}
+		if a, b := saved[out[i]], saved[out[j]]; !a.Equal(b) {
+			return a.After(b)
+		}
+		return out[i].SubtitleID > out[j].SubtitleID
+	})
+	return out[:min(len(out), n)]
 }
 
 // prune removes all but the newest reportsKeep reports, by save time.

@@ -1,0 +1,156 @@
+(function () {
+  'use strict';
+  // Draws a sync report (see report.go): a timeline of the windows heard
+  // against the video, the fix and its breaks, the lines still early or
+  // late, and the numbers the sync decided by. Shared by the status page and
+  // the title menu's page. Text goes in with textContent only.
+  var SVG = 'http://www.w3.org/2000/svg';
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+  function svg(tag, attrs, cls) {
+    var e = document.createElementNS(SVG, tag);
+    Object.keys(attrs).forEach(function (k) { e.setAttribute(k, String(attrs[k])); });
+    if (cls) e.setAttribute('class', cls);
+    return e;
+  }
+  function num(x) { return typeof x === 'number' && isFinite(x) ? x : 0; }
+  function clock(ms) {
+    var s = Math.max(0, Math.round(num(ms) / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, r = s % 60;
+    var mm = h ? (m < 10 ? '0' : '') + m : String(m);
+    return (h ? h + ':' : '') + mm + ':' + (r < 10 ? '0' : '') + r;
+  }
+  function secs(ms) { return (Math.round(Math.abs(num(ms)) / 100) / 10).toFixed(1) + ' s'; }
+  function signed(ms) { return (num(ms) >= 0 ? '+' : '−') + secs(ms); }
+  function pct(x) { return Math.round(num(x) * 100) + '%'; }
+  function has(x) { return typeof x === 'number' && isFinite(x); }
+  // atFix is where the fix puts a subtitle time in the video, as fixedAt in
+  // report.go: the break by the line's own time, then the frame rate, then
+  // the shift.
+  function atFix(f, ms) {
+    var off = num(f.offset_ms);
+    (f.breaks || []).forEach(function (b) { if (ms >= num(b.from_ms)) off = num(b.offset_ms); });
+    if (f.from_fps && f.to_fps) ms = Math.round(ms * f.from_fps / f.to_fps);
+    return ms + off;
+  }
+  // Error colours: as on the timeline's legend.
+  function errClass(ms) { var a = Math.abs(num(ms)); return a <= 300 ? 'ok' : a <= 1000 ? 'wait' : 'fail'; }
+  function offWords(ms) {
+    // Positive: the line starts before the speech, so it is early.
+    return num(ms) > 0 ? secs(ms) + ' early' : secs(ms) + ' late';
+  }
+  var stateWords = { measured: 'measured', 'no match': 'no line matched', language: 'not in the language', lost: 'lost' };
+
+  function fixWords(rep) {
+    var f = rep.fix;
+    if (!f) return 'No fix';
+    var bits = ['Shift ' + signed(f.offset_ms)];
+    if (f.from_fps && f.to_fps) bits.push(f.from_fps + ' → ' + f.to_fps + ' fps');
+    if (f.breaks && f.breaks.length) bits.push(f.breaks.length + (f.breaks.length === 1 ? ' break' : ' breaks'));
+    return bits.join(', ');
+  }
+
+  function timeline(rep) {
+    var wins = rep.windows || [], dur = num(rep.duration_ms);
+    wins.forEach(function (w) { dur = Math.max(dur, num(w.end_ms)); });
+    if (dur <= 0) dur = 1;
+    var x = function (ms) { return Math.max(0, Math.min(1000, num(ms) / dur * 1000)); };
+    var s = svg('svg', { viewBox: '0 0 1000 64', preserveAspectRatio: 'none', role: 'img' }, 'tl');
+    s.setAttribute('aria-label', 'Windows heard along the video, coloured by how far off the subtitle still is there');
+    s.appendChild(svg('rect', { x: 0, y: 22, width: 1000, height: 6, rx: 3 }, 'tl-base'));
+    wins.forEach(function (w) {
+      var cls = w.state === 'measured' ? errClass(w.err_ms) : w.state === 'no match' ? 'tl-none' : 'tl-other';
+      var r = svg('rect', { x: x(w.start_ms), y: 14, width: Math.max(3, x(w.end_ms) - x(w.start_ms)), height: 22, rx: 2 }, 'tl-win ' + cls);
+      var t = svg('title', {});
+      t.textContent = clock(w.start_ms) + '–' + clock(w.end_ms) + ': ' +
+        (w.state === 'measured' ? offWords(w.err_ms) + (w.agrees ? '' : ', disagrees with the others') : stateWords[w.state] || w.state);
+      r.appendChild(t);
+      s.appendChild(r);
+    });
+    var f = rep.fix;
+    (f && f.breaks || []).forEach(function (b) {
+      var bx = x(atFix(f, num(b.from_ms)));
+      s.appendChild(svg('line', { x1: bx, x2: bx, y1: 6, y2: 44 }, 'tl-break'));
+    });
+    (rep.lines || []).forEach(function (l) {
+      var c = svg('circle', { cx: x(l.at_ms), cy: 52, r: 3 }, 'tl-spot ' + errClass(l.err_ms));
+      var t = svg('title', {});
+      t.textContent = clock(l.at_ms) + ': ' + offWords(l.err_ms);
+      c.appendChild(t);
+      s.appendChild(c);
+    });
+    return s;
+  }
+
+  function spots(rep) {
+    var out = [];
+    (rep.lines || []).forEach(function (l) {
+      out.push({ at: num(l.at_ms), cls: errClass(l.err_ms), what: 'line starts ' + offWords(l.err_ms), text: l.text || '' });
+    });
+    (rep.windows || []).forEach(function (w, i) {
+      if (w.state === 'measured' && Math.abs(num(w.err_ms)) > 1000) {
+        out.push({ at: num(w.start_ms), cls: 'fail', what: 'window ' + (i + 1) + ' still ' + offWords(w.err_ms), text: '' });
+      }
+    });
+    (rep.fix && rep.fix.breaks || []).forEach(function (b, i) {
+      out.push({ at: atFix(rep.fix, num(b.from_ms)), cls: 'info', what: 'break ' + (i + 1) + ': shift becomes ' + signed(b.offset_ms), text: '' });
+    });
+    out.sort(function (a, b) { return a.at - b.at; });
+    return out;
+  }
+
+  // whisperRenderReport fills box with rep; rep null says there is none.
+  window.whisperRenderReport = function (rep, box) {
+    while (box.firstChild) box.removeChild(box.firstChild);
+    if (!rep || typeof rep !== 'object') {
+      box.appendChild(el('p', 'muted', 'No report is kept for this subtitle yet. Reports start with plugin 2.0, and the newest 500 are kept.'));
+      return;
+    }
+    var head = el('div', 'report-head');
+    head.appendChild(el('b', '', rep.file || 'Subtitle'));
+    head.appendChild(el('span', 'muted small', [rep.language, rep.outcome, fixWords(rep), rep.timing === 'words' ? 'word timings' : 'phrase timings']
+      .filter(Boolean).join(' · ')));
+    box.appendChild(head);
+    var heard = el('p', 'small muted', 'Heard ' + Math.round(num(rep.heard_ms) / 60000) + ' of ' + Math.round(num(rep.duration_ms) / 60000) +
+      ' minutes. Colours show how far the subtitle still is after the fix: within 0.3 s, within 1 s, or more; grey where nothing was measured.');
+    box.appendChild(timeline(rep));
+    box.appendChild(heard);
+    // Confidence is absent when the check didn't get as far as a fit; zero
+    // values that are there are shown.
+    var c = rep.confidence;
+    if (c && typeof c === 'object') {
+      var sure = [];
+      if (has(c.usable)) sure.push(num(c.agreeing) + ' of ' + c.usable + ' usable windows agree (sync needs ' + num(c.need_agreeing) + ' and ' + pct(c.need_share) + ')');
+      if (has(c.fit_after)) sure.push(pct(c.fit_after) + ' of matched lines fit the fix (needs ' + pct(c.need_fit_after) + ')');
+      if (has(c.spread_ms)) sure.push('spread ' + c.spread_ms + ' ms');
+      if (sure.length) box.appendChild(el('p', 'small', sure.join(' · ')));
+    }
+    if (rep.timing === 'words' && num(rep.lines_measured)) {
+      box.appendChild(el('p', 'small', rep.lines_measured + ' lines measured: ' + pct(num(rep.lines_in_300) / rep.lines_measured) +
+        ' within 0.3 s, ' + pct(num(rep.lines_in_1000) / rep.lines_measured) + ' within 1 s.'));
+    } else if (rep.timing === 'phrases') {
+      box.appendChild(el('p', 'small muted', 'Phrase timings: windows are measured, single lines aren’t (phrase starts can be off by up to 0.5 s).'));
+    }
+    var fit = rep.fit;
+    if (fit && fit.flags && fit.flags.length) box.appendChild(el('p', 'small note wait', 'Doesn’t fit the speech: ' + fit.flags.join(', ') + '.'));
+    if (rep.note) box.appendChild(el('p', 'small muted', rep.note));
+    var list = spots(rep);
+    if (list.length) {
+      box.appendChild(el('h3', '', 'Spots to check'));
+      var ul = el('ul', 'list spots');
+      list.slice(0, 20).forEach(function (s) {
+        var li = el('li');
+        li.appendChild(el('span', 'pill ' + s.cls, clock(s.at)));
+        li.appendChild(el('span', '', s.what));
+        if (s.text) li.appendChild(el('span', 'muted', '“' + s.text + '”'));
+        ul.appendChild(li);
+      });
+      box.appendChild(ul);
+      if (list.length > 20) box.appendChild(el('p', 'small muted', (list.length - 20) + ' more not shown.'));
+    }
+  };
+})();

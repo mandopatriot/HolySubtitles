@@ -1,10 +1,12 @@
 package plugin
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -60,7 +62,7 @@ func TestBuildReportShift(t *testing.T) {
 	if rep.LinesMeasured < 100 || float64(rep.LinesIn300) < 0.95*float64(rep.LinesMeasured) || rep.LinesIn1000 != rep.LinesMeasured {
 		t.Errorf("lines: %d measured, %d in 0.3 s, %d in 1 s", rep.LinesMeasured, rep.LinesIn300, rep.LinesIn1000)
 	}
-	if rep.Confidence.Inliers != r.Inliers || rep.Confidence.NeedInliers != fitMinInliers || rep.Confidence.NeedFitAfter != fitMinFitShare {
+	if rep.Confidence == nil || rep.Confidence.Inliers != r.Inliers || rep.Confidence.NeedInliers != fitMinInliers || rep.Confidence.NeedFitAfter != fitMinFitShare {
 		t.Errorf("confidence %+v", rep.Confidence)
 	}
 	if want := int64(len(wins)) * 90_000; rep.HeardMs != want {
@@ -261,5 +263,107 @@ func TestBuildReportNoFixNoScale(t *testing.T) {
 	}
 	if first == nil || last == first || last.ErrMs < first.ErrMs+60_000 {
 		t.Errorf("unfixed 25 fps subtitle: first window %+v, last %+v; want the error to grow by minutes", first, last)
+	}
+}
+
+// report-<id>.js answers with that subtitle's report (or null), and
+// report-title-<id>.js with a title's newest; only plain ids are asked.
+func TestPageReports(t *testing.T) {
+	dir := t.TempDir()
+	s := newReportStore(dir, t.Logf)
+	at := time.Unix(1_800_000_000, 0)
+	for i, r := range []syncReport{{SubtitleID: 52, TitleID: 7, Outcome: "synced", Lines: []reportLine{{Text: `</script><b>"x"</b>`}}},
+		{SubtitleID: 53, TitleID: 7, Outcome: "left alone"}, {SubtitleID: 60, TitleID: 8}} {
+		s.now = func() time.Time { return at.Add(time.Duration(i) * time.Minute) }
+		r := r
+		s.put(&r)
+	}
+	p := newPageServer(nil, func() any { return statusData{} }, t.Logf)
+	p.reports = s
+	f := p.ask(context.Background(), "report-52.js")
+	body := string(f.Body)
+	if f.Status != 200 || f.Type != typeJS || !strings.HasPrefix(body, "whisperReport({") || strings.ContainsAny(body, "<>") || !strings.Contains(body, `"subtitle_id":52`) {
+		t.Fatalf("report-52.js: %d %q", f.Status, body)
+	}
+	if f := p.ask(context.Background(), "report-99.js"); f.Status != 200 || string(f.Body) != "whisperReport(null);\n" {
+		t.Errorf("no report: %d %q", f.Status, f.Body)
+	}
+	f = p.ask(context.Background(), "report-title-7.js")
+	i52, i53 := strings.Index(string(f.Body), `"subtitle_id":52`), strings.Index(string(f.Body), `"subtitle_id":53`)
+	if body := string(f.Body); f.Status != 200 || !strings.HasPrefix(body, "whisperTitleReports([{") || i52 < 0 || i53 < 0 || i53 > i52 || strings.Contains(body, `"subtitle_id":60`) {
+		t.Errorf("report-title-7.js: newest first, only title 7: %q", body)
+	}
+	if f := p.ask(context.Background(), "report-title-9.js"); string(f.Body) != "whisperTitleReports([]);\n" {
+		t.Errorf("title with none: %q", f.Body)
+	}
+	for _, bad := range []string{"report-0.js", "report-052.js", "report-5a.js", "report-.js", "report-1234567890123.js", "report-52.js.js", "x/report-52.js", "report-title-07.js", "report-title-.js"} {
+		if f := p.ask(context.Background(), bad); f.Status != http.StatusNotFound {
+			t.Errorf("%q answered %d", bad, f.Status)
+		}
+	}
+	if f := p.ask(context.Background(), reportJS); f.Status != 200 || f.Type != typeJS || !bytes.Equal(f.Body, reportScript) {
+		t.Errorf("report.js: %d", f.Status)
+	}
+	// Without a store, a report ask is still a script, with nothing in it.
+	p.reports = nil
+	if f := p.ask(context.Background(), "report-52.js"); string(f.Body) != "whisperReport(null);\n" {
+		t.Errorf("no store: %q", f.Body)
+	}
+}
+
+// report.js writes text only with textContent and fetches nothing; the pages
+// load report files only from plain numbers.
+func TestReportScriptsSafe(t *testing.T) {
+	for name, src := range map[string]string{"report.js": string(reportScript), "status.js": string(statusScript), "check.js": string(checkScript)} {
+		for _, risky := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "fetch(", "XMLHttpRequest", "location.href ="} {
+			if strings.Contains(src, risky) {
+				t.Errorf("%s uses %s", name, risky)
+			}
+		}
+	}
+	if !strings.Contains(string(statusScript), "Number.isSafeInteger(x.subtitle_id) && x.subtitle_id > 0") || !strings.Contains(string(statusScript), "s.setAttribute('src', 'report-' + id + '.js');") {
+		t.Error("status.js must load report-<id>.js from a checked number only")
+	}
+	if !strings.Contains(string(checkScript), "rs.setAttribute('src', 'report-title-' + id + '.js');") {
+		t.Error("check.js must load report-title-<id>.js from the checked id")
+	}
+	// The pages load report.js; the inline page for older HolyArrs, which can
+	// load no files, doesn't.
+	if !bytes.Contains(statusPage, []byte(`<script src="report.js"></script>`)) || !bytes.Contains(checkPage, []byte(`<script src="report.js"></script>`)) || bytes.Contains(statusInlinePage, []byte("report.js")) {
+		t.Error("report.js is loaded by the status and check pages only")
+	}
+}
+
+// A frame-rate fix needs more agreeing windows, and the report says so; a
+// check that never got to a fit has no confidence numbers at all.
+func TestBuildReportNeeds(t *testing.T) {
+	cues := film(35, filmMs)
+	wins := hearWords(cues, filmMs, 1, 0, "en", 35)
+	r := FitResult{LangWindows: 12, Usable: 12, Inliers: 12, FromFPS: 25, ToFPS: 23.976, k: 25 / 23.976}
+	if rep := buildReport(Candidate{SubtitleID: 1, Language: "en"}, cues, wins, filmMs, &r, &SyncFix{FromFPS: 25, ToFPS: 23.976}, nil); rep.Confidence == nil || rep.Confidence.NeedInliers != fitMinInliersFPS {
+		t.Errorf("frame rate: %+v", rep.Confidence)
+	}
+	if rep := buildReport(Candidate{SubtitleID: 1, Language: "en"}, cues, wins, filmMs, nil, nil, nil); rep.Confidence != nil {
+		t.Errorf("no fit: %+v", rep.Confidence)
+	}
+}
+
+// Reports saved in the same second come out newest first on a title page.
+func TestReportsForTitleSameSecond(t *testing.T) {
+	s := newReportStore(t.TempDir(), t.Logf)
+	at := time.Unix(1_800_000_000, 0)
+	s.now = func() time.Time { return at }
+	s.put(&syncReport{SubtitleID: 90, TitleID: 7})
+	s.put(&syncReport{SubtitleID: 10, TitleID: 7})
+	p90, p10 := filepath.Join(s.dir, "90.json"), filepath.Join(s.dir, "10.json")
+	os.Chtimes(p90, at, at)
+	os.Chtimes(p10, at, at.Add(500*time.Millisecond))
+	got := s.forTitle(7, 10)
+	if len(got) != 2 || got[0].SubtitleID != 10 {
+		ids := []int64{}
+		for _, r := range got {
+			ids = append(ids, r.SubtitleID)
+		}
+		t.Errorf("order %v; want [10 90] (10 saved later)", ids)
 	}
 }
