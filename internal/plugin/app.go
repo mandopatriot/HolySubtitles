@@ -420,8 +420,10 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 			e.Note = scrubPaths(e.Note, c.SubRel, c.VideoRel)
 			a.status.addSync(e)
 			if rep := out.Report; rep != nil {
-				rep.TitleID, rep.Outcome, rep.Note = c.TitleID, e.Outcome, a.scrub(e.Note)
+				rep.TitleID, rep.Outcome, rep.Note = c.TitleID, e.Outcome, clip(a.scrub(e.Note), statusNoteMax)
 				a.reports.put(rep)
+			} else {
+				a.reports.remove(c.SubtitleID)
 			}
 		}
 		if err != nil {

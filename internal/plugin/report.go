@@ -138,7 +138,9 @@ func buildReport(c Candidate, cues []Cue, wins []WindowText, durMs int64, r *Fit
 	}
 	k := 1.0
 	if r != nil {
-		if r.k != 0 {
+		// A frame rate the sync didn't send isn't used to match lines
+		// either: without a fix, the subtitle is measured as it is.
+		if r.k != 0 && fix != nil {
 			k = r.k
 		}
 		rep.Confidence = reportSure{LangWindows: r.LangWindows, Usable: r.Usable, Inliers: r.Inliers, NeedInliers: fitMinInliers,
@@ -272,7 +274,7 @@ func (s *reportStore) put(rep *syncReport) {
 	rep.At = s.now().Unix()
 	b, err := json.Marshal(rep)
 	if err == nil {
-		if err = os.MkdirAll(s.dir, 0o755); err == nil {
+		if err = os.MkdirAll(s.dir, 0o700); err == nil {
 			err = writeFileAtomic(s.dir, strconv.FormatInt(rep.SubtitleID, 10)+".json", b)
 		}
 	}
@@ -283,6 +285,15 @@ func (s *reportStore) put(rep *syncReport) {
 		return
 	}
 	s.prune()
+}
+
+// remove drops the report of subtitle id, for a check that ended before it
+// heard anything: an older report would describe a check the status page
+// no longer shows.
+func (s *reportStore) remove(id int64) {
+	if id > 0 {
+		_ = os.Remove(filepath.Join(s.dir, strconv.FormatInt(id, 10)+".json"))
+	}
 }
 
 // get reads the report of subtitle id; false when there is none.

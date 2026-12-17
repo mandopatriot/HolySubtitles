@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -203,5 +204,62 @@ func TestCheckReports(t *testing.T) {
 	err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc)
 	if !errors.Is(err, errRule) || out.Report == nil || out.Report.Fix != nil || out.Report.Fit == nil || fmt.Sprint(out.Report.Fit.Flags) != "[ends early]" {
 		t.Fatalf("misfit: %v, report %+v", err, out.Report)
+	}
+}
+
+// runJob saves the check's report with the status entry's outcome and
+// clipped, scrubbed note; a check that ended before it heard anything
+// drops the subtitle's older report.
+func TestRunJobSavesReport(t *testing.T) {
+	a, _ := testApp(t, readySettings(), t.TempDir())
+	long := strings.Repeat("why ", 200) + "http://whisper.test:9000"
+	a.check = func(ctx context.Context, c Candidate, loc Located) error {
+		outcomeOf(ctx).Report = &syncReport{SubtitleID: c.SubtitleID, Windows: []reportWindow{{State: "measured"}}}
+		return fmt.Errorf("%w: %s", errRule, long)
+	}
+	j := Job{TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt", Kind: "movie"}
+	a.runJob(context.Background(), j)
+	rep, ok := a.reports.get(9001)
+	if !ok || rep.TitleID != 42 || rep.Outcome != "left alone" || len(rep.Windows) != 1 {
+		t.Fatalf("saved %+v %v", rep, ok)
+	}
+	if len([]rune(rep.Note)) > statusNoteMax || strings.Contains(rep.Note, "whisper.test") {
+		t.Errorf("note %d runes, scrubbed? %q", len([]rune(rep.Note)), rep.Note)
+	}
+	if fi, err := os.Stat(a.reports.dir); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("reports folder %v %v", fi.Mode().Perm(), err)
+	}
+	a.check = func(ctx context.Context, c Candidate, loc Located) error {
+		return fmt.Errorf("%w: no audio track", errRule)
+	}
+	a.runJob(context.Background(), j)
+	if _, ok := a.reports.get(9001); ok {
+		t.Error("an older report kept after a check that heard nothing")
+	}
+}
+
+// A refused frame-rate change isn't used to match lines: with no fix, a
+// subtitle made for 25 fps is measured as it is, drifting along the video.
+func TestBuildReportNoFixNoScale(t *testing.T) {
+	cues := film(34, filmMs)
+	ntsc := 24000.0 / 1001
+	sub := moved(cues, func(_ int, ms int64) int64 { return int64(math.Round(float64(ms) * ntsc / 25)) })
+	wins := hearWords(cues, filmMs, 1, 0, "en", 34)
+	r := fitSubtitle(sub, "en", wins)
+	if r.k == 1 || r.k == 0 {
+		t.Fatalf("fit found no frame rate: %s", r)
+	}
+	rep := buildReport(Candidate{SubtitleID: 1, Language: "en"}, sub, wins, filmMs, &r, nil, nil)
+	var first, last *reportWindow
+	for i := range rep.Windows {
+		if rep.Windows[i].State == "measured" {
+			if first == nil {
+				first = &rep.Windows[i]
+			}
+			last = &rep.Windows[i]
+		}
+	}
+	if first == nil || last == first || last.ErrMs < first.ErrMs+60_000 {
+		t.Errorf("unfixed 25 fps subtitle: first window %+v, last %+v; want the error to grow by minutes", first, last)
 	}
 }

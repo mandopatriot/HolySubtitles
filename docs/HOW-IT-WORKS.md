@@ -409,8 +409,8 @@ Downloads and History, and can be moved from there. It shows:
   and how long it took, or why it failed.
 - **The data folder:** its size, and how much each part takes. Sync
   reports are the plugin's notes on each subtitle it checked: where each
-  piece still was after the sync, the lines still early or late, and the
-  numbers it decided by. It keeps the newest 500, one per subtitle, for a
+  piece still was after the sync, the lines still early or late (with up
+  to 70 characters of each line's text), and the numbers it decided by. It keeps the newest 500, one per subtitle, for a
   report view to come. A part, or
   the whole folder, with over 5,000 files and folders shows as "at least",
   since the page stops counting there.

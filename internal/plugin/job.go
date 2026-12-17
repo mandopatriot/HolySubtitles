@@ -172,9 +172,12 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 			return k.misfit(ctx, c, loc, sum, ig)
 		}
 	}
-	if wins, err = k.refine(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins); err != nil {
+	// A refine that fails keeps the windows already heard for the report.
+	more, err := k.refine(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins)
+	if err != nil {
 		return err
 	}
+	wins = more
 	r := fitSubtitle(cues, c.Language, wins)
 	repFit = &r
 	if !r.Sync {
