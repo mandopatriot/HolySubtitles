@@ -246,6 +246,115 @@ func TestFitContradictedStretch(t *testing.T) {
 	}
 }
 
+// deaf is a window in the subtitle's language that made out no lines, as
+// over a film's music.
+func deaf(w WindowText) WindowText {
+	w.Tr.Segments = nil
+	return w
+}
+
+// twoParts hears the test film at +2000 ms up to window from and at +6500
+// ms after; the windows in quiet made out nothing.
+func twoParts(cues []Cue, from int, quiet ...int) []WindowText {
+	wins := hearWords(cues, filmMs, 1, 2000, "en", 43)
+	copy(wins[from:], hearWords(cues, filmMs, 1, 6500, "en", 43)[from:])
+	for _, i := range quiet {
+		wins[i] = deaf(wins[i])
+	}
+	return wins
+}
+
+// The lines beyond an end part take its shift with nothing to confirm it.
+// Where more than breakEndHeardShare of the lines lie there, one window there
+// at another shift is enough to leave the subtitle alone; nearer the end it
+// is noise, as within the video (TestFitContradictedStretch). In the test
+// film the lines after window 10 are 19% of them, after window 9 27%, and
+// those before window 3 26%.
+func TestFitEndWindowContradicts(t *testing.T) {
+	if breakEndHeardShare != 0.20 {
+		t.Fatal("one window decides past 20% of the lines")
+	}
+	cues := film(43, filmMs)
+	if r := fitSubtitle(cues, "en", twoParts(cues, 3)); !r.Sync || len(r.Segments) != 2 {
+		t.Fatalf("two parts: %s", r)
+	}
+	wins := twoParts(cues, 3, 10)
+	wins[11] = hearWords(cues, filmMs, 1, -3000, "en", 43)[11]
+	r := fitSubtitle(cues, "en", wins)
+	if r.Sync || !strings.Contains(r.Reason, "window 12, after the last part, heard lines at -3000 ms, not at that part's +6500 ms, and ") {
+		t.Fatalf("after the last part: %s", r)
+	}
+	wins = twoParts(cues, 6, 1, 2)
+	wins[0] = hearWords(cues, filmMs, 1, 9000, "en", 43)[0]
+	r = fitSubtitle(cues, "en", wins)
+	if r.Sync || !strings.Contains(r.Reason, "window 1, before the first part, heard lines at +9000 ms, not at that part's +2000 ms, and ") {
+		t.Fatalf("before the first part: %s", r)
+	}
+	// With only the last window beyond the last part it is noise.
+	wins = twoParts(cues, 3)
+	wins[11] = hearWords(cues, filmMs, 1, -3000, "en", 43)[11]
+	if r := fitSubtitle(cues, "en", wins); !r.Sync || len(r.Segments) != 2 {
+		t.Fatalf("one window at the end: %s", r)
+	}
+	// Near the part's shift it agrees, and is part of it.
+	wins = twoParts(cues, 3, 10)
+	wins[11] = hearWords(cues, filmMs, 1, 6900, "en", 43)[11]
+	if r := fitSubtitle(cues, "en", wins); !r.Sync {
+		t.Fatalf("close to the part: %s", r)
+	}
+}
+
+// A part no window made out at the start or the end, such as a third part
+// over a film's last stretch of music, would take the shift of the part
+// next to it: with more than breakMaxUnheardShare of the lines there, the
+// subtitle is left alone even when no window there heard anything. In the
+// test film the lines after window 8 are 42% of them, before window 4 34%,
+// and after window 10 27%.
+func TestFitUnheardEnds(t *testing.T) {
+	if breakMaxUnheardShare != 0.30 {
+		t.Fatal("30% of the lines at either end may go unheard")
+	}
+	cues := film(43, filmMs)
+	r := fitSubtitle(cues, "en", twoParts(cues, 4, 8, 9, 10, 11))
+	if r.Sync || !strings.Contains(r.Reason, "come after the last line heard at the last part's shift, +6500 ms, and no window heard them") {
+		t.Fatalf("unheard end: %s", r)
+	}
+	r = fitSubtitle(cues, "en", twoParts(cues, 7, 0, 1, 2, 3))
+	if r.Sync || !strings.Contains(r.Reason, "come before the first line heard at the first part's shift, +2000 ms, and no window heard them") {
+		t.Fatalf("unheard start: %s", r)
+	}
+	// Two quiet windows at the end leave few enough lines.
+	if r := fitSubtitle(cues, "en", twoParts(cues, 4, 10, 11)); !r.Sync || len(r.Segments) != 2 {
+		t.Fatalf("two quiet windows at the end: %s", r)
+	}
+	// Without breaks the rule doesn't apply: one shift is heard throughout.
+	wins := hearWords(cues, filmMs, 1, 2000, "en", 43)
+	for i := 7; i < 12; i++ {
+		wins[i] = deaf(wins[i])
+	}
+	if r := fitSubtitle(cues, "en", wins); !r.Sync || len(r.Segments) > 1 {
+		t.Fatalf("one shift: %s", r)
+	}
+}
+
+// unheardEnds counts lines by the cues the end parts' own anchors heard.
+func TestUnheardEnds(t *testing.T) {
+	segs := []fitSegment{{FirstWin: 1, LastWin: 2, raw: 2000, wins: []int{1, 2}}, {FirstWin: 4, LastWin: 5, raw: 6500, wins: []int{4, 5}}}
+	as := []anchor{
+		{window: 0, d: 2000, first: 0, last: 0},   // not in a part's windows
+		{window: 1, d: 9000, first: 5, last: 5},   // in the part, at another shift
+		{window: 1, d: 2100, first: 12, last: 13}, // the first heard
+		{window: 5, d: 6400, first: 80, last: 81}, // the last heard
+		{window: 5, d: 2000, first: 95, last: 95}, // at the other part's shift
+	}
+	if head, tail := unheardEnds(segs, as, 100); head != 12 || tail != 18 {
+		t.Errorf("head %d, tail %d; want 12 and 18", head, tail)
+	}
+	if head, tail := unheardEnds(segs, nil, 100); head != 0 || tail != 0 {
+		t.Errorf("no anchors: head %d, tail %d", head, tail)
+	}
+}
+
 func breakRig(t *testing.T, cues []Cue, place func(int64) (float64, bool), words bool, seed uint64) *checkRig {
 	t.Helper()
 	return newRig(t, cutAV(cues, place, words, seed), cues)
