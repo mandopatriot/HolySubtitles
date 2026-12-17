@@ -106,8 +106,12 @@ func fillShell(head, tail string) []byte {
 // by loading one of its files, so its Check now button loads
 // check-<title id>.js, and answering that file queues the title (see
 // app.menuCheck). Only the click loads it.
+//
+// HolyArrs lists a plugin's pages by id, and the Add-ons card's Open button
+// takes the first (HolyArrs/HolyArrs#2491), so this page's id sorts after
+// the status page's: Open shows the status. It was "check" until 1.7.1.
 const (
-	checkPageID    = "check"
+	checkPageID    = "title-check"
 	checkPageTitle = "Check this title's subtitles"
 	checkHTML      = "check.html"
 	checkJS        = "check.js"
