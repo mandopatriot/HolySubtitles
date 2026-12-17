@@ -251,6 +251,26 @@ func TestUploadBusyWaitCapped(t *testing.T) {
 	}
 }
 
+// A /status that never answers can't carry the upload past the cap.
+func TestUploadBusyWaitStatusHangs(t *testing.T) {
+	var looks atomic.Int32
+	hang := make(chan struct{})
+	srv := &busyServer{answerAfter: time.Minute, status: func(ours string) (string, bool) {
+		if looks.Add(1) == 1 {
+			return queuedBehindFilm(ours)
+		}
+		<-hang
+		return "", false
+	}}
+	w, _, _ := busyWhisper(t, srv, 300*time.Millisecond)
+	t.Cleanup(func() { close(hang) }) // before the server's Close, which waits for the handler
+	start := time.Now()
+	_, err := w.Transcribe(context.Background(), windowFile(t, []byte("mka")), "en")
+	if took := time.Since(start); !errors.Is(err, errASRTimeout) || took > time.Second {
+		t.Errorf("%v after %s; want a timeout near the 300 ms cap", err, took)
+	}
+}
+
 // The film finishes but the upload still gets no answer: it times out at
 // the next look, without waiting out the cap.
 func TestUploadBusyThenStuck(t *testing.T) {

@@ -102,8 +102,9 @@ func busyWith(tasks []statusTask, ours string) (bool, string) {
 // serverBusy asks /status whether the server is busy with someone else's
 // work while the upload ours waits. Any failure (no /status, not 200, not
 // the expected JSON) counts as not busy, so the upload times out as before.
-func (w *Whisper) serverBusy(ctx context.Context, ours string) (bool, string) {
-	ctx, cancel := context.WithTimeout(ctx, statusTimeout)
+// The read gets at most limit.
+func (w *Whisper) serverBusy(ctx context.Context, ours string, limit time.Duration) (bool, string) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, w.Base+"/status", nil)
 	if err != nil {
@@ -147,8 +148,15 @@ func (w *Whisper) watchUpload(ctx context.Context, cancel context.CancelFunc, ex
 	var lastLog time.Time
 	lastWhy := ""
 	check := func() {
+		// The read of /status counts toward the cap, so a slow one can't
+		// carry the upload past it.
+		left := maxWait - time.Since(start)
+		busy, why := false, ""
+		if left > 0 {
+			busy, why = w.serverBusy(ctx, ours, min(statusTimeout, left))
+		}
 		waited := time.Since(start)
-		if busy, why := w.serverBusy(ctx, ours); busy && waited+every <= maxWait && ctx.Err() == nil {
+		if busy && waited+every <= maxWait && ctx.Err() == nil {
 			if why != lastWhy || time.Since(lastLog) >= busyLogEvery {
 				w.logf("%s: Whisper server busy with a long job (%s), waiting; this upload has waited %s, at most %s", who, why, waited.Round(time.Second), maxWait)
 				lastWhy, lastLog = why, time.Now()
