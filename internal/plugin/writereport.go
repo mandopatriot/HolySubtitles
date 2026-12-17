@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"unicode"
 )
@@ -106,58 +107,46 @@ func lowercaseStreams(cues []Cue) [][2]int {
 	return out
 }
 
-// wordsIn is the words heard within a line's time.
-func wordsIn(c Cue, words []tWord) []tWord {
-	var out []tWord
-	for _, w := range words {
-		if w.StartMs >= c.StartMs && w.StartMs < c.EndMs {
-			out = append(out, w)
-		}
+// buildWriteReport checks a written subtitle's lines, each with the words
+// it was made from (buildSRTLines), and chunks, what the make heard.
+func buildWriteReport(r makeReq, lines []madeLine, chunks []writeChunk, durMs int64) *writeReport {
+	cues := make([]Cue, len(lines))
+	for i := range lines {
+		cues[i] = lines[i].Cue
 	}
-	return out
-}
-
-// buildWriteReport checks a written subtitle's lines against the words the
-// plugin kept. segs and chunks are what the make heard.
-func buildWriteReport(r makeReq, cues []Cue, segs []tSeg, chunks []writeChunk, durMs int64) *writeReport {
 	rep := &writeReport{FileID: r.FileID, File: filepath.Base(r.Path), Language: r.Language, DurationMs: durMs,
 		Lines: len(cues), Chunks: chunks, Counts: map[string]int{"lowercase": 0, "run-on": 0, "stretched": 0}}
 	for _, ch := range chunks {
 		rep.Dropped += ch.Dropped
 		rep.Fillers += ch.Fillers
 	}
-	var words []tWord
-	for _, s := range segs {
-		words = append(words, s.Words...)
-	}
 	var spots []writeSpot
 	for _, run := range lowercaseStreams(cues) {
 		rep.Counts["lowercase"]++
 		spots = append(spots, writeSpot{AtMs: cues[run[0]].StartMs, Kind: "lowercase", Lines: run[1] - run[0] + 1, Text: excerpt(cues[run[0]].Text)})
 	}
-	if len(words) > 0 {
-		for _, c := range cues {
-			ws := wordsIn(c, words)
-			runOn, stretched := false, false
-			for i, w := range ws {
-				if i > 0 && w.StartMs-ws[i-1].EndMs > runOnGapMs {
-					runOn = true
-				}
-				if w.EndMs-w.StartMs > stretchedWordMs {
-					stretched = true
-				}
+	// With word timings: each line's own words. Without (phrase timings),
+	// lines carry none and only the lowercase rule runs.
+	for _, l := range lines {
+		runOn, stretched := false, 0
+		for i, w := range l.words {
+			if i > 0 && w.StartMs-l.words[i-1].EndMs > runOnGapMs {
+				runOn = true
 			}
-			if runOn {
-				rep.Counts["run-on"]++
-				spots = append(spots, writeSpot{AtMs: c.StartMs, Kind: "run-on", Text: excerpt(c.Text)})
-			}
-			if stretched {
-				rep.Counts["stretched"]++
-				spots = append(spots, writeSpot{AtMs: c.StartMs, Kind: "stretched", Text: excerpt(c.Text)})
+			if w.EndMs-w.StartMs > stretchedWordMs {
+				stretched++
 			}
 		}
+		if runOn {
+			rep.Counts["run-on"]++
+			spots = append(spots, writeSpot{AtMs: l.StartMs, Kind: "run-on", Text: excerpt(l.Text)})
+		}
+		if stretched > 0 {
+			rep.Counts["stretched"] += stretched // words, one spot for the line
+			spots = append(spots, writeSpot{AtMs: l.StartMs, Kind: "stretched", Text: excerpt(l.Text)})
+		}
 	}
-	sortSpots(spots)
+	sort.SliceStable(spots, func(i, j int) bool { return spots[i].AtMs < spots[j].AtMs })
 	if len(spots) > writeSpotsMax {
 		spots = spots[:writeSpotsMax]
 	}
@@ -165,21 +154,15 @@ func buildWriteReport(r makeReq, cues []Cue, segs []tSeg, chunks []writeChunk, d
 	return rep
 }
 
-func sortSpots(s []writeSpot) {
-	for i := 1; i < len(s); i++ { // insertion sort: small, and stable
-		for j := i; j > 0 && s[j].AtMs < s[j-1].AtMs; j-- {
-			s[j], s[j-1] = s[j-1], s[j]
-		}
-	}
-}
-
 // writeReportName is the file a written report is kept in.
 func writeReportName(fileID int64, lang string) string {
 	return "w" + strconv.FormatInt(fileID, 10) + "-" + lang + ".json"
 }
 
-// writeLangRe is a HolyArrs language code as it may appear in a file name.
-var writeLangRe = regexp.MustCompile(`^[a-z]{2,3}(?:-[A-Z]{2})?$`)
+// writeLangRe is a HolyArrs language code as it may appear in a file name:
+// a base language and an optional region or script, such as pt-BR, es-419
+// or zh-Hant.
+var writeLangRe = regexp.MustCompile(`^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$`)
 
 // putWrite saves a written report, replacing the earlier one for the file
 // and language.

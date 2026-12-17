@@ -109,23 +109,15 @@
     card.hidden = false;
     card.scrollIntoView({ block: 'nearest' });
   }
-  window.whisperReport = function (rep) {
-    if (reportWant.indexOf('report/') !== 0) return; // closed, or another ask
-    if (rep && typeof rep === 'object') {
-      if ('report/' + rep.subtitle_id !== reportWant) return; // an earlier ask's answer
-      showReport(rep);
-    } else {
-      showReport(null);
-    }
+  // Each answer names what it answers (its second argument, also for
+  // none), so an earlier ask's answer, or one after Close, is dropped.
+  window.whisperReport = function (rep, id) {
+    if (reportWant !== 'report/' + id) return;
+    showReport(rep && typeof rep === 'object' ? rep : null);
   };
-  window.whisperWriteReport = function (rep) {
-    if (reportWant.indexOf('write/') !== 0 || !window.whisperRenderWriteReport) return;
-    if (rep && typeof rep === 'object') {
-      if ('write/' + rep.file_id + '/' + rep.language !== reportWant) return;
-      showReport(rep, window.whisperRenderWriteReport);
-    } else {
-      showReport(null, window.whisperRenderWriteReport);
-    }
+  window.whisperWriteReport = function (rep, key) {
+    if (reportWant !== 'write/' + key || !window.whisperRenderWriteReport) return;
+    showReport(rep && typeof rep === 'object' ? rep : null, window.whisperRenderWriteReport);
   };
   if ($('report-close')) $('report-close').addEventListener('click', function () {
     reportWant = '';
@@ -248,7 +240,7 @@
       // One written report is kept per file and language, its newest.
       var wkey = x.file_id + '/' + x.language;
       if (!inline && window.whisperRenderWriteReport && x.outcome === 'written' && Number.isSafeInteger(x.file_id) && x.file_id > 0 &&
-          /^[a-z]{2,3}(-[A-Z]{2})?$/.test(x.language || '') && !linkedW[wkey]) {
+          /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(x.language || '') && !linkedW[wkey]) {
         linkedW[wkey] = true;
         m.appendChild(writeLink(x.file_id, x.language));
       }

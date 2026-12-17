@@ -307,7 +307,7 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 	if reused > 0 && reused == i {
 		m.logf("%s, %s: all %d chunks reused from before", name, k.Lang, reused)
 	}
-	body, n, err := buildSRT(segs, dur)
+	body, n, lines, err := buildSRTLines(segs, dur)
 	if err != nil {
 		if errors.Is(err, errNoSpeech) {
 			return nil, fmt.Errorf("%w in %s (%d lines)", err, k.Lang, n)
@@ -318,9 +318,7 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 		m.logf("could not keep the finished subtitle: %v", err)
 	}
 	if m.reports != nil {
-		if cues, err := readCues(body, "srt"); err == nil {
-			m.reports.putWrite(buildWriteReport(r, cues, segs, chunks, dur))
-		}
+		m.reports.putWrite(buildWriteReport(r, lines, chunks, dur))
 	}
 	m.logf("%s, %s: wrote %d lines in %d chunks; %d segments dropped as not speech, %d as filler at a piece edge", name, k.Lang, n, i, dropped, fillers)
 	return body, nil

@@ -463,8 +463,8 @@ A report shows:
   (with their text), pieces still more than 1 s off, and breaks.
 
 A subtitle written from the audio keeps a report too, one per video and
-language (its newest): **Report** on a written row under recent
-transcriptions opens it. It shows the pieces heard along the video and the
+language (its newest): on HolyArrs 1.4.0 and newer, **Report** on a
+written row under recent transcriptions opens it. It shows the pieces heard along the video and the
 spots worth reading:
 
 - **Lowercase streams:** three or more lines in a row, each of three or
@@ -472,9 +472,10 @@ spots worth reading:
   a piece mid-sentence and ran on. Scripts without capitals (Korean,
   Arabic) never count. This is the same rule as Whisper Pro ASR's
   `scripts/subtitle_checks.py`.
-- **Lines run together:** a pause of more than 2 s between two words of
-  one line, so two things said apart share a line.
-- **Words held over 2 s:** often text placed over a silence.
+- **With word timings, lines run together:** a pause of more than 2 s
+  between two words of one line, so two things said apart share a line.
+- **With word timings, words held over 2 s:** often text placed over a
+  silence.
 - **What was left out** while writing: segments dropped as not speech,
   and fillers at a piece's edge, per piece.
 

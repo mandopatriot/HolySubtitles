@@ -285,7 +285,7 @@ func TestPageReports(t *testing.T) {
 	if f.Status != 200 || f.Type != typeJS || !strings.HasPrefix(body, "whisperReport({") || strings.ContainsAny(body, "<>") || !strings.Contains(body, `"subtitle_id":52`) {
 		t.Fatalf("report-52.js: %d %q", f.Status, body)
 	}
-	if f := p.ask(context.Background(), "report-99.js"); f.Status != 200 || string(f.Body) != "whisperReport(null);\n" {
+	if f := p.ask(context.Background(), "report-99.js"); f.Status != 200 || string(f.Body) != "whisperReport(null, 99);\n" {
 		t.Errorf("no report: %d %q", f.Status, f.Body)
 	}
 	f = p.ask(context.Background(), "report-title-7.js")
@@ -306,7 +306,7 @@ func TestPageReports(t *testing.T) {
 	}
 	// Without a store, a report ask is still a script, with nothing in it.
 	p.reports = nil
-	if f := p.ask(context.Background(), "report-52.js"); string(f.Body) != "whisperReport(null);\n" {
+	if f := p.ask(context.Background(), "report-52.js"); string(f.Body) != "whisperReport(null, 52);\n" {
 		t.Errorf("no store: %q", f.Body)
 	}
 }
