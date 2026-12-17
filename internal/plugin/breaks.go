@@ -64,6 +64,11 @@ const (
 	// lone window is noise as elsewhere: in testing one heard 770 ms off over
 	// the last 13% of a subtitle the fix got right, and missed parts lay
 	// beyond 26% and 32%.
+	//
+	// Both shares were tuned on only three harmful fixes, with thin margins
+	// on either side. When new testing doesn't settle them, lower them, not
+	// raise them: a subtitle left alone is a missed fix, one given the wrong
+	// shift is made worse.
 	breakEndHeardShare = 0.20
 	// A line no anchor settled is said at a shift when saidMinShare of its
 	// words are in a segment heard there, starting at most saidSlackMs after.
