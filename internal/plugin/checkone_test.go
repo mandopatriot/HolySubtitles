@@ -91,6 +91,12 @@ func TestMenuCheckOne(t *testing.T) {
 	if got := b.menuCheckOne(ctx, 7, 700); got.State != "unknown" || !strings.Contains(got.Text, "written from the audio") || len(b.st.Pending) != 0 {
 		t.Errorf("written: %+v", got)
 	}
+	// Not a movie or show.
+	c, ft, _ := oneRig(t, siteRow())
+	ft.kind = "artist"
+	if got := c.menuCheckOne(ctx, 7, 700); got.State != "unknown" || !strings.Contains(got.Text, "movie's or show's") || len(c.st.Pending) != 0 {
+		t.Errorf("artist: %+v", got)
+	}
 	// Sync off.
 	b.set.Sync = false
 	if got := b.menuCheckOne(ctx, 7, 700); got.State != "off" {

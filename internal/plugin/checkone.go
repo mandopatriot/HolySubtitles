@@ -131,6 +131,18 @@ func (a *app) menuCheckOne(ctx context.Context, title, sub int64) checkAnswer {
 	a.saveLocked()
 	a.mu.Unlock()
 
+	// As for the whole title: only a movie's or show's subtitles.
+	t, err := a.ha.Title(ctx, title)
+	var ae *APIError
+	switch {
+	case errors.As(err, &ae) && ae.Status == http.StatusNotFound:
+		return checkAnswer{"unknown", "HolyArrs has no title with this id."}
+	case err != nil:
+		a.logf("title %d: Check one subtitle: %v", title, err)
+		return checkAnswer{"unknown", "HolyArrs didn't answer. Try again in a moment."}
+	case t.ID != title || t.Kind != "movie" && t.Kind != "show":
+		return checkAnswer{"unknown", "Only a movie's or show's subtitles can be checked."}
+	}
 	files, err := a.ha.TitleSubtitles(ctx, title)
 	if err != nil {
 		a.logf("title %d: Check one subtitle: %v", title, err)
