@@ -10,9 +10,9 @@ titles**, anything that isn't a title id is left out with a log line.
 | Whisper server address | `asr_url` | Text | (empty) | An `http` or `https` address |
 | Write subtitles from the audio | `transcribe` | Toggle | On | |
 | Line up saved subtitles | `sync` | Toggle | On | |
-| Shows: skip subtitles scoring at or above | `threshold_episodes` | Number | 96 | 0 to 101 |
-| Movies (HolyArrs 1.4+ scores) | `threshold_movies_v14` | Number | 97 | 0 to 101 |
-| Movies (scores from before 1.4) | `threshold_movies` | Number | 86 | 0 to 101 |
+| Shows: trust at or above | `threshold_episodes` | Number | 96 | 0 to 101 |
+| Movies: trust at or above | `threshold_movies_v14` | Number | 97 | 0 to 101 |
+| Movies scored before 1.4: trust at or above | `threshold_movies` | Number | 86 | 0 to 101 |
 | Sync jobs at once | `jobs` | Number | 1 | 1 to 4 |
 | Time limit per job (minutes) | `job_timeout_minutes` | Number | 180 | 1 to 1440 |
 | Check these titles | `check_titles` | Text | (empty) | Title ids |
@@ -58,7 +58,7 @@ skipped as made for that very file, episodes moved by 2 points at most, so
 one threshold serves both. Movies moved more: a subtitle from the same
 group and source at another size went from 83 to 96, so 86 would now skip
 it. The plugin tells the two apart from the score's parts and uses
-**Movies (HolyArrs 1.4+ scores)** (97) for 1.4.0's scores and **Movies
+**Movies: trust at or above** (97) for 1.4.0's scores and **Movies
 (scores from before 1.4)** (86) for older ones, which HolyArrs keeps as
 they were. A score counts as 1.4.0's only when its parts carry a state
 and none of them is a `codec`, `audio` or `trusted` part, which 1.4.0
@@ -70,8 +70,8 @@ release with or without a known frame rate (92 or 93 before, 97 or 100
 now). The one difference is a hash match, which scores 100 from 1.4.0 and
 is skipped, since it was made for that very file.
 
-If **Movies (scores from before 1.4)** is 101 (check every subtitle) and
-**Movies (HolyArrs 1.4+ scores)** is at its default 97, the plugin uses
+If **Movies scored before 1.4: trust at or above** is 101 (check every subtitle) and
+**Movies: trust at or above** is at its default 97, the plugin uses
 101 for both, so checking every movie subtitle carries over from before
 1.5.0, when there was one movie threshold. The log says so at start.
 HolyArrs sends a setting you never saved as its default, so the plugin

@@ -156,15 +156,17 @@
   });
   // fileName is a row's file name: a button opening its title where
   // HolyArrs can do that (1.4.0 and newer), else plain text.
-  function fileName(file, titleID) {
-    var name;
+  // fileName names a row: by label ("Secret Invasion · S01E04 · Beloved")
+  // when the plugin has one, else by file; the file name shows on hover.
+  function fileName(file, titleID, label) {
+    var name, text = label || file;
     if (!inline && Number.isSafeInteger(titleID) && titleID > 0) {
-      name = el('button', 'name go', file);
+      name = el('button', 'name go', text);
       name.type = 'button';
       name.setAttribute('data-key', titleID + '/' + file);
       name.addEventListener('click', function () { openTitle(titleID); });
     } else {
-      name = el('div', 'name', file);
+      name = el('div', 'name', text);
     }
     name.title = file;
     return name;
@@ -227,9 +229,10 @@
     var linked = {};
     xs.forEach(function (x) {
       var li = el('li');
-      li.appendChild(fileName(x.file, x.title_id));
+      li.appendChild(fileName(x.file, x.title_id, x.label));
       li.appendChild(pill(outcomeWord[x.outcome] || x.outcome, outcomeCls[x.outcome] || 'off'));
-      var parts = [ago(x.at, d.now), 'Title ' + x.title_id, x.language];
+      // The title's id only when HolyArrs gave no name for it.
+      var parts = [ago(x.at, d.now), x.label ? '' : 'Title ' + x.title_id, x.language];
       if (x.outcome === 'synced' || x.outcome === 'would sync') {
         parts.push([shift(x.offset_ms || 0), 'shift']);
         if (x.from_fps && x.to_fps) parts.push([fps(x.from_fps) + ' → ' + fps(x.to_fps), 'fps']);

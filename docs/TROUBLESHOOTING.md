@@ -10,7 +10,7 @@ Below, `...` stands for the parts that vary.
 | --- | --- | --- |
 | `set the Whisper server address before subtitles can be checked or written` | **Whisper server address** is empty. | Set it (see [Settings](SETTINGS.md#whisper-server-address)). |
 | `setting ... is not ...; using ...` | A setting is out of range or unreadable, so its default is used. | Fix the value on the settings sheet. |
-| `setting threshold_movies is 101 (check every subtitle) and threshold_movies_v14 is at its default 97, so 101 is used for HolyArrs 1.4 scores too ...` | Checking every movie subtitle carries over to HolyArrs 1.4's scores (see [Score thresholds](SETTINGS.md#score-thresholds)). | Nothing, if that's what you want. Otherwise set **Movies (HolyArrs 1.4+ scores)** to any value but 97. |
+| `setting threshold_movies is 101 (check every subtitle) and threshold_movies_v14 is at its default 97, so 101 is used for HolyArrs 1.4 scores too ...` | Checking every movie subtitle carries over to HolyArrs 1.4's scores (see [Score thresholds](SETTINGS.md#score-thresholds)). | Nothing, if that's what you want. Otherwise set **Movies: trust at or above** to any value but 97. |
 | `... is not reachable: ...` / `... jobs wait and try when they run (add the server as one of your own hosts)` | The server can't be reached, often because HolyArrs's proxy doesn't allow it. | Add the server's name and port under **Also allow your own server**. |
 | `Whisper server ... is ready` | The server answered at start. | Nothing. |
 | `Whisper server went away (...); uploads wait, trying GET /asr every 30s` / `Whisper server is back after ...; uploads carry on` | The server stopped answering, then came back. Nothing failed in between. | See [When the Whisper server is away](HOW-IT-WORKS.md#when-the-whisper-server-is-away). |
@@ -41,8 +41,8 @@ fit.
 
 | Reason | What it means |
 | --- | --- |
-| `already in sync (offset N ms is under 300 ms with words timings)` (or `under 1000 ms with phrases timings`; `under 500 ms with phrases timings` when every piece came from subgen) | The subtitle is right within the minimum shift. Nothing to do. |
-| `already in sync (offset +N ms: with words timings, lines up to 650 ms before the speech are left alone, …)` | The subtitle's lines come a little before the speech, as people's subtitles often do. Nothing to do. |
+| `already in sync (with word timings, shifts under 300 ms are left alone)` (or `under 1000 ms` with phrase timings; `under 500 ms` when every piece came from subgen) | The subtitle is right within the minimum shift. Nothing to do. |
+| `already in sync (with word timings, lines up to 650 ms before the speech are left alone, …)` | The subtitle's lines come a little before the speech, as people's subtitles often do. Nothing to do. |
 | `only N of M usable windows agree on the offset (need ...)` | The pieces disagree. Often a noisy or music-heavy video, or a subtitle with many unmatched lines. |
 | `only N windows have K or more matched lines (need ...)` | Too few lines matched: quiet audio, a lot of music, or the wrong subtitle. |
 | `only N of M windows are in the subtitle's language ...` | The subtitle's language differs from the audio; it isn't checked. |

@@ -30,6 +30,10 @@ type syncEntry struct {
 	TitleID  int64  `json:"title_id"`
 	Language string `json:"language"`
 	File     string `json:"file"` // the subtitle's file name only
+	// FileID is the video's (0 in entries from before 2.1); Label names
+	// it in a few words (titlelabel.go), set when the page asks.
+	FileID int64  `json:"file_id,omitempty"`
+	Label  string `json:"label,omitempty"`
 	// SubtitleID names the report kept of the check (report-<id>.js).
 	SubtitleID int64 `json:"subtitle_id,omitempty"`
 	// Outcome is "synced", "would sync" (check only), "left alone",
@@ -165,7 +169,7 @@ func outcomeOf(ctx context.Context) *syncOutcome {
 
 // syncEntryFor turns one check's result into a status entry.
 func syncEntryFor(c Candidate, o *syncOutcome, err error, at time.Time) syncEntry {
-	e := syncEntry{At: at.Unix(), TitleID: c.TitleID, SubtitleID: c.SubtitleID, Language: c.Language, File: c.SubRel}
+	e := syncEntry{At: at.Unix(), TitleID: c.TitleID, FileID: c.FileID, SubtitleID: c.SubtitleID, Language: c.Language, File: c.SubRel}
 	switch {
 	case err == nil && o.Synced:
 		e.Outcome = "synced"

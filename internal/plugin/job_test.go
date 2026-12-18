@@ -123,8 +123,10 @@ type fakeTitle struct {
 	// kind is what GET /api/v1/titles/7 says title 7 is; "" is a movie,
 	// "fail" answers 503.
 	kind string
-	// episodes answer GET /api/v1/titles/7/episodes; file 70 is of item 77.
+	// episodes answer GET /api/v1/titles/7/episodes; file 70 is of item 77,
+	// and of Version version.
 	episodes []EpisodeInfo
+	version  string
 }
 
 func (ft *fakeTitle) server(t *testing.T) *HolyArrs {
@@ -146,7 +148,7 @@ func (ft *fakeTitle) server(t *testing.T) *HolyArrs {
 			json.NewEncoder(w).Encode(map[string]any{"id": 7, "kind": kind, "name": "Film"})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/7/subtitles":
 			ft.gets.Add(1)
-			json.NewEncoder(w).Encode(map[string]any{"files": []FileView{{FileID: 70, ItemID: 77, RelativePath: "Film/Film.mkv", Subtitles: []SubRow{ft.row}}}})
+			json.NewEncoder(w).Encode(map[string]any{"files": []FileView{{FileID: 70, ItemID: 77, VersionLabel: ft.version, RelativePath: "Film/Film.mkv", Subtitles: []SubRow{ft.row}}}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/7/episodes" && ft.kind == "show":
 			json.NewEncoder(w).Encode(map[string]any{"episodes": ft.episodes})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/subtitles/700/sync":

@@ -43,6 +43,15 @@
     // Positive: the line starts before the speech, so it is early.
     return num(ms) > 0 ? secs(ms) + ' early' : secs(ms) + ' late';
   }
+  // plainReason is a note's reason in words, without the numbers (as on
+  // the status page).
+  function plainReason(note) {
+    var s = String(note).replace(/^no sync \((?:[^()]|\([^()]*\))*\): /, '');
+    var cut = s.indexOf('; ');
+    if (cut > 0) s = s.slice(0, cut);
+    s = s.replace(/ \((?:[^()]|\([^()]*\))*\)/g, '');
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
   var stateWords = { measured: 'measured', 'no match': 'no line matched', language: 'not in the language', lost: 'lost' };
 
   function fixWords(rep) {
@@ -60,7 +69,7 @@
     if (dur <= 0) dur = 1;
     var x = function (ms) { return Math.max(0, Math.min(1000, num(ms) / dur * 1000)); };
     var s = svg('svg', { viewBox: '0 0 1000 64', preserveAspectRatio: 'none', role: 'img' }, 'tl');
-    s.setAttribute('aria-label', 'Windows heard along the video, coloured by how far off the subtitle still is there');
+    s.setAttribute('aria-label', 'Windows heard along the video, coloured by how far the subtitle is from the speech there');
     s.appendChild(svg('rect', { x: 0, y: 22, width: 1000, height: 6, rx: 3 }, 'tl-base'));
     wins.forEach(function (w) {
       var cls = w.state === 'measured' ? errClass(w.err_ms) : w.state === 'no match' ? 'tl-none' : 'tl-other';
@@ -211,13 +220,21 @@
       return;
     }
     var head = el('div', 'report-head');
-    head.appendChild(el('b', '', rep.file || 'Subtitle'));
+    // The video in a few words when the plugin has them; the file name on
+    // hover and under Details.
+    var name = el('b', '', rep.label || rep.file || 'Subtitle');
+    if (rep.file) name.title = rep.file;
+    head.appendChild(name);
     head.appendChild(el('span', 'muted small', [rep.language, rep.outcome, fixWords(rep), rep.timing === 'words' ? 'word timings' : 'phrase timings']
       .filter(Boolean).join(' · ')));
     box.appendChild(head);
     box.appendChild(scoreBlock(rep.score));
+    // Left alone, there is no fix to measure after: the lines are measured
+    // as they are.
+    var fixed = !!rep.fix;
     var heard = el('p', 'small muted', 'Heard ' + Math.round(num(rep.heard_ms) / 60000) + ' of ' + Math.round(num(rep.duration_ms) / 60000) +
-      ' minutes. Colours show how far the subtitle still is after the fix: within 0.3 s, within 1 s, or more; grey where nothing was measured.');
+      ' minutes. Colours show ' + (fixed ? 'how far each line still is from the audio after the fix' : 'how far each line is from the audio') +
+      ': within 0.3 s, within 1 s, or more; grey where nothing was measured.');
     box.appendChild(timeline(rep));
     box.appendChild(heard);
     // Confidence is absent when the check didn't get as far as a fit; zero
@@ -226,7 +243,7 @@
     if (c && typeof c === 'object') {
       var sure = [];
       if (has(c.usable)) sure.push(num(c.agreeing) + ' of ' + c.usable + ' usable windows agree (sync needs ' + num(c.need_agreeing) + ' and ' + pct(c.need_share) + ')');
-      if (has(c.fit_after)) sure.push(pct(c.fit_after) + ' of matched lines fit the fix (needs ' + pct(c.need_fit_after) + ')');
+      if (has(c.fit_after)) sure.push(pct(c.fit_after) + ' of matched lines fit' + (fixed ? ' the fix' : '') + ' (needs ' + pct(c.need_fit_after) + ')');
       if (has(c.spread_ms)) sure.push('spread ' + c.spread_ms + ' ms');
       if (sure.length) box.appendChild(el('p', 'small', sure.join(' · ')));
     }
@@ -238,7 +255,16 @@
     }
     var fit = rep.fit;
     if (fit && fit.flags && fit.flags.length) box.appendChild(el('p', 'small note wait', 'Doesn’t fit the speech: ' + fit.flags.join(', ') + '.'));
-    if (rep.note) box.appendChild(el('p', 'small muted', rep.note));
+    // The reason in words; the full note, with its numbers, and the file
+    // name once, under Details.
+    if (rep.note || rep.file) {
+      if (rep.note) box.appendChild(el('p', 'small', plainReason(rep.note)));
+      var more = el('details', 'note');
+      more.appendChild(el('summary', '', 'Details'));
+      if (rep.file) more.appendChild(el('div', 'more', 'File: ' + rep.file));
+      if (rep.note) more.appendChild(el('div', 'more', rep.note));
+      box.appendChild(more);
+    }
     var list = spots(rep);
     if (list.length) {
       box.appendChild(el('h3', '', 'Spots to check'));

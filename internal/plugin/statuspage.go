@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"context"
 	"path"
 	"runtime/debug"
 	"time"
@@ -108,6 +109,15 @@ func (a *app) statusData() any {
 		d.Queue.ChecksWaiting = a.detect.waiting()
 	}
 	d.Syncs, d.Makes = a.status.recent()
+	// Each row's video by name; HolyArrs is asked once per title a while
+	// (titlelabel.go), and a slow answer leaves the rest unnamed.
+	ctx, cancel := context.WithTimeout(context.Background(), labelWait)
+	for i := range d.Syncs {
+		if ctx.Err() == nil {
+			d.Syncs[i].Label = a.labels.label(ctx, d.Syncs[i].TitleID, d.Syncs[i].FileID)
+		}
+	}
+	cancel()
 	d.Refresh = []indexEntry{}
 	if a.reports != nil {
 		d.Refresh, d.RefreshTotal = a.reports.refreshList(refreshMax)
