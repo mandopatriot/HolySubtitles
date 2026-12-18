@@ -1,0 +1,295 @@
+package plugin
+
+import (
+	"bufio"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"math"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestOfferKeyGen(t *testing.T) {
+	k := offerKey{Track: 2, Lang: "en", Size: 1000, MTime: 1700000000}
+	if k.String() != "v1:t2:en:1000:1700000000" || k.base() != k.String() {
+		t.Errorf("v1: %s, base %s", k, k.base())
+	}
+	k.Gen = 3
+	if k.String() != "v2:t2:en:1000:1700000000:g3" || k.base() != "v1:t2:en:1000:1700000000" {
+		t.Errorf("v2: %s, base %s", k, k.base())
+	}
+	got, err := parseKey(k.String())
+	if err != nil || got != k {
+		t.Errorf("parse %s: %+v %v", k, got, err)
+	}
+	for _, bad := range []string{"v2:t2:en:1000:1700000000", "v2:t2:en:1000:1700000000:g0", "v1:t2:en:1000:1700000000:g1"} {
+		if _, err := parseKey(bad); err == nil {
+			t.Errorf("%s read as a key", bad)
+		}
+	}
+}
+
+func TestRefreshAction(t *testing.T) {
+	for _, c := range []struct {
+		e    indexEntry
+		want string
+	}{
+		{indexEntry{Kind: "site", Score: 20, Sure: "high"}, "turn down"},
+		{indexEntry{Kind: "written", Score: 39, Sure: "high"}, "write again"},
+		{indexEntry{Kind: "site", Score: 40, Sure: "high"}, ""},
+		{indexEntry{Kind: "site", Score: 10, Sure: "medium"}, ""},
+		{indexEntry{Kind: "chosen", Score: 10, Sure: "high"}, ""},
+		{indexEntry{Kind: "machine", Score: 10, Sure: "high"}, ""},
+		{indexEntry{Kind: "site", Score: 10, Sure: "high", Outcome: "turned down"}, ""},
+		{indexEntry{Kind: "written", Score: 10, Sure: "high", Outcome: "written again"}, ""},
+		{indexEntry{Kind: "site", Score: 10, Sure: "high", Outcome: "failed"}, ""},
+	} {
+		if got := c.e.action(); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.e, got, c.want)
+		}
+	}
+}
+
+// refreshRig is an app with one title (7), video (70) and subtitle (700) in
+// a fake HolyArrs, and a report scoring 20 for it.
+func refreshRig(t *testing.T, set Settings, row SubRow, written bool) (*app, *fakeTitle) {
+	t.Helper()
+	ft := &fakeTitle{row: row}
+	a, err := newApp(t.TempDir(), set, ft.server(t), nil, &syncBuf{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.clock = func() time.Time { return time.Unix(1_800_000_000, 0) }
+	if written {
+		a.reports.putWrite(&writeReport{FileID: 70, TitleID: 7, SubtitleID: 700, File: "Film.mkv", Language: "en", DurationMs: 3_600_000,
+			Chunks: make([]writeChunk, 40), Counts: map[string]int{"run-on": 50, "lowercase": 50, "stretched": 50},
+			Ref: &writeRef{Dropouts: make([]int64, 20)}})
+	} else {
+		rep := scoreRep("words", repeat(12, -2500)...)
+		rep.SubtitleID, rep.TitleID, rep.FileID, rep.File, rep.Language, rep.Kind, rep.Outcome = 700, 7, 70, "Film.en.srt", "en", "site", "left alone"
+		rep.LinesMeasured = 300 // none within a second: 20 off, score 20
+		a.reports.put(rep)
+	}
+	return a, ft
+}
+
+func siteRow() SubRow {
+	rel, key := "Film/Film.en.srt", "site-key"
+	return SubRow{ID: 700, FileID: 70, Language: "en", Place: "beside", RelativePath: &rel, Origin: "fetched", State: "present", SiteKey: &key}
+}
+
+func TestRefreshTurnDown(t *testing.T) {
+	ctx := context.Background()
+	a, ft := refreshRig(t, Settings{}, siteRow(), false)
+	if ans := a.refresh(ctx, "700"); ans.State != "off" {
+		t.Errorf("setting off: %+v", ans)
+	}
+	a.set.RefreshList, a.set.CheckOnly = true, true
+	if ans := a.refresh(ctx, "700"); ans.State != "would" || !strings.Contains(ans.Text, "would turn down Film.en.srt") || len(ft.turnDowns) != 0 {
+		t.Errorf("check only: %+v, %d turned down", ans, len(ft.turnDowns))
+	}
+	a.set.CheckOnly = false
+	ans := a.refresh(ctx, "all")
+	if ans.State != "done" || len(ft.turnDowns) != 1 || !strings.Contains(ft.turnDowns[0], "fit score 20 of 100") {
+		t.Fatalf("turn down: %+v, %v", ans, ft.turnDowns)
+	}
+	if l, _ := a.reports.refreshList(10); len(l) != 0 {
+		t.Errorf("still listed: %+v", l)
+	}
+	if s, _ := a.status.recent(); len(s) != 1 || s[0].Outcome != "turned down" {
+		t.Errorf("status: %+v", s)
+	}
+	if len(a.st.RefreshActs) != 1 {
+		t.Errorf("%d actions counted", len(a.st.RefreshActs))
+	}
+	// Read back from the files, it stays off the list.
+	if l, _ := newReportStore(a.dataDir, t.Logf).refreshList(10); len(l) != 0 {
+		t.Errorf("listed again after a restart: %+v", l)
+	}
+	if ans := a.refresh(ctx, "700"); ans.State != "refused" || len(ft.turnDowns) != 1 {
+		t.Errorf("again: %+v", ans)
+	}
+}
+
+func TestRefreshRefusals(t *testing.T) {
+	ctx := context.Background()
+	on := Settings{RefreshList: true}
+	// Replaced since its check: another id now.
+	row := siteRow()
+	row.ID = 705
+	a, ft := refreshRig(t, on, row, false)
+	if ans := a.refresh(ctx, "700"); ans.State != "refused" || !strings.Contains(ans.Text, "replaced or removed") || len(ft.turnDowns) != 0 {
+		t.Errorf("replaced: %+v", ans)
+	}
+	// Chosen by hand, though the report said a site's.
+	row = siteRow()
+	row.Origin = "by_hand"
+	a, ft = refreshRig(t, on, row, false)
+	if ans := a.refresh(ctx, "700"); ans.State != "refused" || len(ft.turnDowns) != 0 {
+		t.Errorf("by hand: %+v", ans)
+	}
+	// The day's limit, kept in the state.
+	a, ft = refreshRig(t, on, siteRow(), false)
+	for i := range refreshPerDay {
+		a.st.RefreshActs = append(a.st.RefreshActs, a.clock().Add(-time.Duration(i)*time.Hour).UnixMilli())
+	}
+	if ans := a.refresh(ctx, "700"); ans.State != "limited" || len(ft.turnDowns) != 0 {
+		t.Errorf("limit: %+v", ans)
+	}
+	a.st.RefreshActs[0] = a.clock().Add(-25 * time.Hour).UnixMilli() // one falls out of the 24 hours
+	a.st.RefreshActs[1] = a.clock().Add(time.Hour).UnixMilli()       // and one ahead of the clock isn't counted
+	if ans := a.refresh(ctx, "700"); ans.State != "done" || len(ft.turnDowns) != 1 || len(a.st.RefreshActs) != refreshPerDay-1 {
+		t.Errorf("after a day: %+v, %d counted", ans, len(a.st.RefreshActs))
+	}
+	// HolyArrs refuses the turn-down: failed, nothing counted.
+	a, ft = refreshRig(t, on, siteRow(), false)
+	ft.turnDownErr = 409
+	if ans := a.refresh(ctx, "700"); ans.State != "failed" || len(a.st.RefreshActs) != 0 {
+		t.Errorf("refused by HolyArrs: %+v", ans)
+	}
+}
+
+func TestRefreshWriteAgain(t *testing.T) {
+	ctx := context.Background()
+	row := siteRow()
+	made, key := madeTranscribed, "v1:t2:en:1000:1700000000"
+	row.Made, row.SiteKey = &made, &key
+	a, ft := refreshRig(t, Settings{RefreshList: true}, row, true)
+	ans := a.refresh(ctx, "w70-en")
+	if ans.State != "done" || len(ft.turnDowns) != 1 || a.gen(key) != 1 {
+		t.Fatalf("write again: %+v, gen %d", ans, a.gen(key))
+	}
+	// The next search offers generation 1, and a later write again 2.
+	s := &searcher{gen: a.gen}
+	k := offerKey{Track: 2, Lang: "en", Size: 1000, MTime: 1700000000}
+	k.Gen = s.gen(k.base())
+	if k.String() != "v2:t2:en:1000:1700000000:g1" {
+		t.Errorf("offered %s", k)
+	}
+	// A turn-down HolyArrs refuses puts the generation back.
+	a, ft = refreshRig(t, Settings{RefreshList: true}, row, true)
+	ft.turnDownErr = 409
+	if ans := a.refresh(ctx, "w70-en"); ans.State != "failed" || a.gen(key) != 0 {
+		t.Errorf("refused: %+v, gen %d", ans, a.gen(key))
+	}
+	// Not saved by HolyArrs yet: no ids, nothing done.
+	a, ft = refreshRig(t, Settings{RefreshList: true}, row, true)
+	rep, _ := a.reports.getWrite(70, "en")
+	rep.TitleID, rep.SubtitleID = 0, 0
+	a.reports.putWrite(rep)
+	if ans := a.refresh(ctx, "w70-en"); ans.State != "refused" || len(ft.turnDowns) != 0 {
+		t.Errorf("not saved: %+v", ans)
+	}
+}
+
+func TestRefreshPageAsk(t *testing.T) {
+	a, _ := refreshRig(t, Settings{RefreshList: true, CheckOnly: true}, siteRow(), false)
+	for path, want := range map[string]string{
+		"refresh-700.js":    `"state":"would"`,
+		"refresh-all.js":    `"state":"would"`,
+		"refresh-w70-en.js": `"state":"refused"`,
+		"refresh-0700.js":   "",
+		"refresh-x.js":      "",
+	} {
+		f := a.pages.ask(context.Background(), path)
+		switch {
+		case want == "" && f.Status != 404:
+			t.Errorf("%s: %d, want 404", path, f.Status)
+		case want != "" && (f.Status != 200 || !strings.HasPrefix(string(f.Body), "whisperRefreshAnswer(") || !strings.Contains(string(f.Body), want)):
+			t.Errorf("%s: %d %s", path, f.Status, f.Body)
+		}
+	}
+	d := a.statusData().(statusData)
+	if len(d.Refresh) != 1 || d.Refresh[0].Action != "turn down" || !d.Settings.Refresh {
+		t.Errorf("status: %+v", d.Refresh)
+	}
+}
+
+// Every check of the 42-title evaluation (testdata/score-eval.jsonl.gz: the
+// subtitles as released and 11 shifted, frame-rate and break versions,
+// words and phrases, two runs of the server's answers) scored as a
+// site's subtitle: the ones the refresh actions would touch at the default
+// thresholds are all far off. "Far off" is the evaluation's own measure,
+// most lines over a second from where the released subtitle sits; for
+// the titles whose release it couldn't place (ER, Kim's Convenience,
+// Spirited Away), the audio's: the windows' median over a second off.
+// And no subtitle left within 0.3 s, or a released one left alone a
+// little early, is on the list at all.
+func TestRefreshOnEvaluation(t *testing.T) {
+	f, err := os.Open("testdata/score-eval.jsonl.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type fit struct {
+		J       bool
+		F       []string
+		S, U, T int
+	}
+	states := []string{"measured", "no match", "language", "lost"}
+	sc := bufio.NewScanner(zr)
+	sc.Buffer(make([]byte, 1<<16), 1<<20)
+	rows, touched, listedGood := 0, 0, 0
+	for sc.Scan() {
+		var r struct {
+			Run, Title, Variant, Timing, Result string
+			In1000                              float64
+			Med                                 float64
+			Unknown, NoConf                     bool
+			W                                   [][3]int64
+			Lang, LM, L1000, Unc                int
+			Fit                                 *fit
+		}
+		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
+			t.Fatal(err)
+		}
+		rows++
+		rep := &syncReport{Timing: r.Timing, LinesMeasured: r.LM, LinesIn1000: r.L1000, Unconfirmed: r.Unc}
+		if !r.NoConf {
+			rep.Confidence = &reportSure{LangWindows: r.Lang}
+		}
+		var errs []float64
+		for _, w := range r.W {
+			rep.Windows = append(rep.Windows, reportWindow{State: states[w[0]], ErrMs: w[1], Agrees: w[2] == 1})
+			if w[0] == 0 {
+				errs = append(errs, float64(w[1]))
+			}
+		}
+		if r.Fit != nil {
+			rep.Fit = &reportFit{Judged: r.Fit.J, Flags: r.Fit.F, Speech: r.Fit.S, Uncovered: r.Fit.U, Tail: r.Fit.T}
+		}
+		s := scoreSync(rep)
+		outcome := "left alone"
+		if r.Result == "sync" {
+			outcome = "synced"
+		}
+		e := indexEntry{Kind: "site", Score: s.Score, Sure: s.Sure, Outcome: outcome}
+		what := r.Run + " " + r.Title + " " + r.Variant + " " + r.Timing
+		if e.action() != "" {
+			touched++
+			farByAudio := len(errs) > 0 && math.Abs(median(errs)) > 1000
+			if r.In1000 >= 50 && !(r.Unknown && farByAudio) {
+				t.Errorf("would refresh %s (score %d, %s), but %.0f%% of its lines are within 1 s", what, s.Score, s.Why, r.In1000)
+			}
+			t.Logf("would refresh: %s, score %d (%s); %.0f%% of lines within 1 s, median %.0f ms off, windows' median %.0f ms",
+				what, s.Score, s.Why, r.In1000, r.Med, median(errs))
+		}
+		odd := r.Unknown || strings.HasPrefix(r.Title, "ER (1994)") || strings.HasPrefix(r.Title, "My Hero Academia")
+		good := r.Med <= 300 || r.Variant == "as is" && r.Result != "sync" && r.In1000 >= 90
+		if !odd && good && s.Sure != "none" && s.Score < refreshBelow {
+			listedGood++
+			t.Errorf("listed though good: %s, score %d (%s), median %.0f ms off", what, s.Score, s.Why, r.Med)
+		}
+	}
+	if rows != 1840 || touched == 0 {
+		t.Errorf("%d checks read, %d would be refreshed", rows, touched)
+	}
+	t.Logf("%d checks: %d would be refreshed, %d good ones listed", rows, touched, listedGood)
+}

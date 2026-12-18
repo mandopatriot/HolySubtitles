@@ -282,8 +282,56 @@
   // first refreshShown, or all the page got with Show all.
   var refreshShown = 20, refreshAll = false;
   var kindWords = { site: 'from a site', machine: 'machine-made', chosen: 'chosen by hand', written: 'written from the audio' };
+  // Actions (refresh_from_list): a button asks first, in place; Yes loads
+  // refresh-<report>.js (or refresh-all.js), which the plugin answers with
+  // whisperRefreshAnswer. Only a plain report name reaches the file name.
+  var refreshConfirm = '', refreshBusy = '';
+  var actionWords = {
+    'turn down': ['Turn down and search again', 'HolyArrs moves it to its holding folder, never picks it for this video again, and looks for another.'],
+    'write again': ['Write again', 'HolyArrs turns this one down and searches again; this plugin writes a new one from the audio.']
+  };
+  function refreshKey(x) { var k = String(x.key || '').replace(/\.json$/, ''); return /^(\d{1,12}|w\d{1,12}-[a-z]{2,3}(-[A-Za-z0-9]{2,8})?)$/.test(k) ? k : ''; }
+  function askRefresh(key) {
+    refreshBusy = key; refreshConfirm = '';
+    var s = document.createElement('script');
+    s.addEventListener('load', function () { s.remove(); });
+    s.addEventListener('error', function () { s.remove(); window.whisperRefreshAnswer({ key: key, state: 'failed', text: 'Couldn’t reach the plugin. Open this page again from Add-ons.' }); });
+    s.setAttribute('src', 'refresh-' + key + '.js');
+    document.body.appendChild(s);
+    if (last) renderRefresh(last);
+  }
+  window.whisperRefreshAnswer = function (ans) {
+    if (!ans || ans.key !== refreshBusy) return;
+    refreshBusy = '';
+    var p = $('refresh-answer');
+    p.textContent = String(ans.text || '');
+    p.className = 'small ' + ({ done: 'ok', would: 'info', failed: 'fail' }[ans.state] || 'wait');
+    p.hidden = false;
+    if (last) renderRefresh(last);
+  };
+  // confirmBox is the button, or the question with Yes and Cancel.
+  function confirmBox(key, label, question, yes) {
+    var box = el('div', 'note row');
+    if (refreshBusy === key) { box.appendChild(el('span', 'muted', 'Working…')); return box; }
+    if (refreshConfirm !== key) {
+      var b = el('button', 'link', label); b.type = 'button'; b.setAttribute('data-key', 'act/' + key);
+      b.addEventListener('click', function () { refreshConfirm = key; renderRefresh(last); var y = document.querySelector('[data-key="yes/' + key + '"]'); if (y) y.focus(); });
+      box.appendChild(b);
+      return box;
+    }
+    box.appendChild(el('span', '', question));
+    var y = el('button', 'act', yes); y.type = 'button'; y.setAttribute('data-key', 'yes/' + key);
+    y.addEventListener('click', function () { askRefresh(key); });
+    var n = el('button', 'link', 'Cancel'); n.type = 'button'; n.setAttribute('data-key', 'no/' + key);
+    n.addEventListener('click', function () { refreshConfirm = ''; renderRefresh(last); var b = document.querySelector('[data-key="act/' + key + '"]'); if (b) b.focus(); });
+    box.appendChild(y); box.appendChild(n);
+    return box;
+  }
+  var last = null;
   function renderRefresh(d) {
+    last = d;
     var ul = $('refresh'), more = $('refresh-more'); clear(ul); clear(more);
+    var checkOnly = !!(d.settings && d.settings.check_only), acts = 0;
     var xs = Array.isArray(d.refresh) ? d.refresh : [];
     if (!xs.length) { ul.appendChild(el('li', 'empty', 'None: every subtitle checked so far scores 70 or more, or too little speech was heard to judge it.')); return; }
     (refreshAll ? xs : xs.slice(0, refreshShown)).forEach(function (x) {
@@ -303,8 +351,18 @@
         m.appendChild(reportLink(x.subtitle_id, 'refresh/'));
       }
       if (x.why) li.appendChild(el('div', 'note', x.why.charAt(0).toUpperCase() + x.why.slice(1)));
+      var k = refreshKey(x), w = actionWords[x.action];
+      if (!inline && k && w) {
+        acts++;
+        li.appendChild(confirmBox(k, w[0], (checkOnly ? 'Check only is on, so this only says what it would do. ' : '') + w[1], checkOnly ? 'Show what it would do' : 'Yes, ' + w[0].toLowerCase()));
+      }
       ul.appendChild(li);
     });
+    if (!inline && acts > 1) {
+      more.appendChild(confirmBox('all', 'Refresh the lowest ' + Math.min(acts, 3),
+        'Acts on the ' + Math.min(acts, 3) + ' lowest with a button above, at most 10 a day.' + (checkOnly ? ' Check only is on, so this only says what it would do.' : ''),
+        checkOnly ? 'Show what it would do' : 'Yes, refresh them'));
+    }
     var total = Number.isFinite(d.refresh_total) ? d.refresh_total : xs.length;
     if (xs.length > refreshShown) {
       var b = el('button', 'link', refreshAll ? 'Show fewer' : 'Show all ' + xs.length);

@@ -181,6 +181,8 @@ type pageServer struct {
 	check func(ctx context.Context, titleID int64) checkAnswer
 	// reports gives the reports pages ask for; nil answers none.
 	reports *reportStore
+	// refresh acts from the refresh list; nil answers none.
+	refresh func(ctx context.Context, key string) refreshAnswer
 	// noMenu is set once HolyArrs refused on_titles (before 1.4.0): the
 	// check page is then left out until the plugin starts again.
 	noMenu bool
@@ -215,6 +217,9 @@ func (p *pageServer) menu() bool { return p.check != nil && !p.noMenu }
 // ask answers one ask for path: the check of a title, or a file.
 func (p *pageServer) ask(ctx context.Context, path string) pageFile {
 	if r := p.report(path); r != nil {
+		return *r
+	}
+	if r := p.refreshFile(ctx, path); r != nil {
 		return *r
 	}
 	m := checkAsk.FindStringSubmatch(path)

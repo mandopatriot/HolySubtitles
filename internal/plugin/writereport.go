@@ -29,8 +29,15 @@ const (
 // writeReport is one written subtitle's report, saved as
 // reports/w<file id>-<language>.json.
 type writeReport struct {
-	At         int64        `json:"at"`
-	FileID     int64        `json:"file_id"`
+	At     int64 `json:"at"`
+	FileID int64 `json:"file_id"`
+	// Key is the offer the subtitle was written for; TitleID and
+	// SubtitleID are set once HolyArrs saved it (app.referenceWritten).
+	Key        string `json:"key,omitempty"`
+	TitleID    int64  `json:"title_id,omitempty"`
+	SubtitleID int64  `json:"subtitle_id,omitempty"`
+	// Outcome is set when the refresh list wrote it again.
+	Outcome    string       `json:"outcome,omitempty"`
 	File       string       `json:"file"` // the video's file name only
 	Language   string       `json:"language"`
 	DurationMs int64        `json:"duration_ms"`
@@ -121,7 +128,7 @@ func buildWriteReport(r makeReq, lines []madeLine, chunks []writeChunk, durMs in
 	for i := range lines {
 		cues[i] = lines[i].Cue
 	}
-	rep := &writeReport{FileID: r.FileID, File: filepath.Base(r.Path), Language: r.Language, DurationMs: durMs,
+	rep := &writeReport{FileID: r.FileID, Key: r.Key, File: filepath.Base(r.Path), Language: r.Language, DurationMs: durMs,
 		Lines: len(cues), Chunks: chunks, Counts: map[string]int{"lowercase": 0, "run-on": 0, "stretched": 0}}
 	for _, ch := range chunks {
 		rep.Dropped += ch.Dropped

@@ -19,6 +19,7 @@ subtitle made for another cut needs.
 - [Status page](#status-page)
   - [Reports](#reports)
   - [Fit score](#fit-score)
+  - [Refreshing from the list](#refreshing-from-the-list)
 
 ## Subtitles written from the audio
 
@@ -435,13 +436,14 @@ Downloads and History, and can be moved from there. It shows:
   [Reports](#reports)).
 - **Could do with a refresh:** the subtitles whose [fit score](#fit-score)
   is under 70, lowest first, leaving out checks that failed and subtitles
-  turned down since: the 20 lowest, and **Show all** for up to 100. Each
+  turned down or written again since: the 20 lowest, and **Show all** for up to 100. Each
   shows its language, who made it (from a site, machine-made, chosen by
   hand, or written from the audio), HolyArrs's own score when it has one,
   how sure the fit score is, what took off the most points, and, on
   HolyArrs 1.4.0 and newer, **Report**. A subtitle checked more than once
-  counts by its newest check. The list
-  changes nothing; it's for you to look at.
+  counts by its newest check. The list changes nothing unless **Refresh
+  subtitles that fit badly** is on (see [Refreshing from the
+  list](#refreshing-from-the-list)).
 - **Recent transcriptions:** the newest 50, with how many lines each got
   and how long it took, or why it failed.
 - **The data folder:** its size, and how much each part takes. Sync
@@ -580,3 +582,35 @@ checks of their subtitles and 11 shifted, frame-rate and break versions):
 subtitles left within 0.3 s of the speech scored 81 or more, released ones
 left a little early 72 or more, none of them listed, and ones left over a
 second off 53 or less. Written ones, on 12 titles, scored 73 to 100.
+
+### Refreshing from the list
+
+With **Refresh subtitles that fit badly** on, a subtitle on the list that
+the plugin is sure scores under 40 gets a button:
+
+- **Turn down and search again,** for one HolyArrs fetched from a site on
+  its own and a person made: HolyArrs turns it down (holding folder, never
+  picked again for the video) and looks for another.
+- **Write again,** for one this plugin wrote. Its offer has a new name each
+  time (`v2:…:g1`, `g2`, …), since HolyArrs never takes a turned-down offer
+  for the video again. HolyArrs turns the old one down and searches; the
+  plugin offers the new name and writes it afresh, reusing nothing from
+  before.
+
+Each asks first, in place. **Refresh the lowest** does the 3 lowest that
+have a button. Before acting the plugin asks HolyArrs for the title's
+subtitles. It goes ahead only if the subtitle is still there, is the one
+it checked (or that check's sync), and is the kind the button is for.
+Otherwise it says why and leaves the subtitle as it is.
+
+Limits: at most 3 a press and 10 in any 24 hours, kept across restarts.
+Subtitles chosen by hand, machine translations and forced ones are never
+changed. With **Check only** on, a button says what it would do. Each
+action shows under recent syncs, and History names the plugin, the score
+and the reason.
+
+40 is far below the list's 70. Every check of the 42-title tests that
+scored under 40 with the plugin sure had most of its lines over a second
+off: 114 of the 1,840, all shifted, frame-rate or break versions, never a
+released subtitle as it was. The test `TestRefreshOnEvaluation` checks
+this on that data.

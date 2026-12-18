@@ -78,6 +78,12 @@ type State struct {
 	// are kept so a restart doesn't lift the limits.
 	MenuQueued map[int64]int64 `json:"menu_queued,omitempty"`
 	MenuAsks   []int64         `json:"menu_asks,omitempty"`
+	// Gens is each written subtitle's generation, by its v1 key, once it
+	// was written again from the refresh list (refresh.go).
+	Gens map[string]int `json:"gens,omitempty"`
+	// RefreshActs is when each refresh action ran, in Unix ms, for the
+	// day's limit.
+	RefreshActs []int64 `json:"refresh_acts,omitempty"`
 }
 
 // recheckBatch is how full the queue may get with re-checks: half of it, so

@@ -214,7 +214,7 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	if err != nil {
 		return fmt.Errorf("sync %s: %w", fix, err)
 	}
-	out.Synced = true
+	out.Synced, out.NowID = true, nr.ID
 	k.logf("%s: synced %s, now subtitle %d: %s", c, fix, nr.ID, r)
 	if k.synced != nil {
 		k.synced(SyncedRow{SubtitleID: nr.ID, TitleID: c.TitleID, FileID: c.FileID, Path: c.SubRel})

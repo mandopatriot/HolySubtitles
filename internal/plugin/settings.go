@@ -46,6 +46,8 @@ type Settings struct {
 	// TurnDown turns down a fetched subtitle that doesn't match the speech
 	// or ends early, so HolyArrs looks for another.
 	TurnDown bool
+	// RefreshList offers the refresh list's actions (refresh.go).
+	RefreshList bool
 }
 
 // readSettings reads HOLYARRS_PLUGIN_SETTING_<KEY> from getenv. A value that
@@ -116,6 +118,7 @@ func readSettings(getenv func(string) string) (Settings, []string) {
 	s.Sync = toggle("sync", defSync)
 	s.RecheckSynced = toggle("recheck_synced", defRecheckSynced)
 	s.TurnDown = toggle("turn_down_misfits", defTurnDown)
+	s.RefreshList = toggle("refresh_from_list", false)
 	s.CheckTitlesRaw = get("check_titles")
 	ids, bad := parseTitleIDs(s.CheckTitlesRaw)
 	s.CheckTitles = ids

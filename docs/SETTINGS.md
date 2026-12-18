@@ -121,6 +121,29 @@ didn't mark as forced reads the same. With **Check only** on, the log says
 `would turn it down` instead. Details: [Subtitles that don't fit the
 speech](HOW-IT-WORKS.md#subtitles-that-dont-fit-the-speech).
 
+## Refresh subtitles that fit badly
+
+`refresh_from_list`, off by default. On: the status page's **Could do
+with a refresh** list gets a button on each subtitle the plugin is sure
+scores under 40, and **Refresh the lowest** for the 3 lowest at once:
+
+- **Turn down and search again**, for a subtitle HolyArrs fetched from a
+  site on its own and a person made. It is HolyArrs's own **Turn down**:
+  the file goes to the holding folder, HolyArrs never picks that subtitle
+  for the video again, and it looks for another.
+- **Write again**, for a subtitle this plugin wrote. HolyArrs turns it
+  down and searches again, and this plugin offers a new one, written from
+  the audio afresh with the server's current settings.
+
+Each button asks first. Before acting, the plugin checks with HolyArrs that
+the subtitle is still the one it checked. History names the plugin, the
+score and the reason. At most 3 a press and 10 in any 24 hours. Subtitles
+chosen by hand, machine translations and forced subtitles are never
+changed. With **Check only** on, the buttons say what they would do and
+change nothing. Anyone who can open the status page can use the buttons,
+so keep the page to yourself if others shouldn't. Details: [Refreshing
+from the list](HOW-IT-WORKS.md#refreshing-from-the-list).
+
 ## Check subtitles this plugin synced again
 
 `recheck_synced`. Subtitles this plugin synced (the newest 5,000 it

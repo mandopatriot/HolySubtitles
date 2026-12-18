@@ -106,6 +106,9 @@ type searcher struct {
 	wait    time.Duration
 	logf    func(format string, args ...any)
 	detect  *langDetector // nil: untagged tracks get no offer
+	// gen is a written subtitle's generation by its v1 key (refresh.go);
+	// nil offers generation 0.
+	gen func(base string) int
 }
 
 // search lists what the plugin can write for ask: one offer per wanted
@@ -168,6 +171,9 @@ func (s *searcher) search(ctx context.Context, ask searchAsk) []offer {
 			continue
 		}
 		k := offerKey{Track: ch.Track.Number, Lang: base, Size: fi.Size(), MTime: fi.ModTime().Unix()}
+		if s.gen != nil {
+			k.Gen = s.gen(k.base())
+		}
 		out = append(out, offer{Key: k.String(), Language: lang, Format: "srt"})
 	}
 	return out
