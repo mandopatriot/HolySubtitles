@@ -521,7 +521,7 @@ func TestRunLogsRulesAndMissingFolders(t *testing.T) {
 	pw.Close()
 	<-done
 	out := log.String()
-	if !strings.Contains(out, "no Library folder is approved") || !strings.Contains(out, "HolyArrs did not save it") {
+	if !strings.Contains(out, "no Library folder is approved") || !strings.Contains(out, "HolyArrs didn't save it") {
 		t.Errorf("log:\n%s", out)
 	}
 }
