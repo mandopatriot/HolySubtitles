@@ -87,20 +87,23 @@ func parseKey(s string) (offerKey, error) {
 	}
 	var k offerKey
 	var err error
-	if m[1] == "" { // v2
+	// Groups 1-4 are a v1 key's track, language, size and time; 5-8 a v2
+	// key's, and 9 its generation.
+	f := m[1:5]
+	if m[1] == "" {
+		f = m[5:9]
 		if k.Gen, err = strconv.Atoi(m[9]); err != nil {
 			return offerKey{}, err
 		}
-		m = m[4:]
 	}
-	if k.Track, err = strconv.ParseUint(m[1], 10, 64); err != nil {
+	if k.Track, err = strconv.ParseUint(f[0], 10, 64); err != nil {
 		return offerKey{}, err
 	}
-	k.Lang = m[2]
-	if k.Size, err = strconv.ParseInt(m[3], 10, 64); err != nil {
+	k.Lang = f[1]
+	if k.Size, err = strconv.ParseInt(f[2], 10, 64); err != nil {
 		return offerKey{}, err
 	}
-	if k.MTime, err = strconv.ParseInt(m[4], 10, 64); err != nil {
+	if k.MTime, err = strconv.ParseInt(f[3], 10, 64); err != nil {
 		return offerKey{}, err
 	}
 	return k, nil

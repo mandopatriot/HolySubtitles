@@ -288,7 +288,7 @@ func TestRefreshOnEvaluation(t *testing.T) {
 			t.Errorf("listed though good: %s, score %d (%s), median %.0f ms off", what, s.Score, s.Why, r.Med)
 		}
 	}
-	if rows != 1840 || touched == 0 {
+	if rows != 1840 || touched != 114 {
 		t.Errorf("%d checks read, %d would be refreshed", rows, touched)
 	}
 	t.Logf("%d checks: %d would be refreshed, %d good ones listed", rows, touched, listedGood)

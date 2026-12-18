@@ -20,6 +20,9 @@ const (
 	// scored 80 or more, ones left over a second off 50 or less.
 	refreshBelow = 70
 	refreshMax   = 100 // entries the status page gets
+	// indexSchema 2 added the ids the refresh actions need (now_id, and
+	// title and subtitle ids for written reports).
+	indexSchema = 2
 )
 
 // indexEntry is one report in the index.
@@ -45,7 +48,10 @@ type indexEntry struct {
 }
 
 type reportIndex struct {
-	Version int                    `json:"version"`
+	Version int `json:"version"`
+	// Schema is the entries' own layout, indexSchema; an older one is
+	// worked out again from the reports.
+	Schema  int                    `json:"schema"`
 	Entries map[string]*indexEntry `json:"entries"`
 }
 
@@ -80,11 +86,11 @@ func (s *reportStore) loadIndex() *reportIndex {
 	}
 	path := filepath.Join(filepath.Dir(s.dir), reportIndexName)
 	var x reportIndex
-	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &x) == nil && x.Version == scoreVersion && validIndex(x.Entries) {
+	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &x) == nil && x.Version == scoreVersion && x.Schema == indexSchema && validIndex(x.Entries) {
 		s.index = &x
 		return s.index
 	}
-	x = reportIndex{Version: scoreVersion, Entries: map[string]*indexEntry{}}
+	x = reportIndex{Version: scoreVersion, Schema: indexSchema, Entries: map[string]*indexEntry{}}
 	ents, _ := os.ReadDir(s.dir)
 	for _, e := range ents {
 		name := e.Name()

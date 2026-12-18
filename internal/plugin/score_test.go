@@ -216,10 +216,14 @@ func TestRefreshList(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(newReportStore(dir, t.Logf), "older version")
-	if err := os.WriteFile(p, []byte(`{"version":1,"entries":{"1.json":null}}`), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(`{"version":1,"schema":2,"entries":{"1.json":null}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	check(newReportStore(dir, t.Logf), "an entry missing")
+	if err := os.WriteFile(p, []byte(`{"version":1,"schema":1,"entries":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check(newReportStore(dir, t.Logf), "an older schema")
 	os.Remove(p)
 	check(newReportStore(dir, t.Logf), "no index")
 	if _, err := os.Stat(p); err != nil {

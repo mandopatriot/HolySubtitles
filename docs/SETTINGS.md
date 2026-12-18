@@ -123,9 +123,10 @@ speech](HOW-IT-WORKS.md#subtitles-that-dont-fit-the-speech).
 
 ## Refresh subtitles that fit badly
 
-`refresh_from_list`, off by default. On: the status page's **Could do
-with a refresh** list gets a button on each subtitle the plugin is sure
-scores under 40, and **Refresh the lowest** for the 3 lowest at once:
+`refresh_from_list`, off by default. On, with HolyArrs 1.4.0 or newer (the
+older status page stays read-only): the status page's **Could do with a
+refresh** list gets a button on each subtitle below that the plugin is
+sure scores under 40, and **Refresh the lowest** for the 3 lowest at once:
 
 - **Turn down and search again**, for a subtitle HolyArrs fetched from a
   site on its own and a person made. It is HolyArrs's own **Turn down**:

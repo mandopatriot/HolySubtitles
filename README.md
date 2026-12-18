@@ -37,8 +37,10 @@ using your own Whisper server. It needs HolyArrs 1.3.23 or later.
   subtitle fits the speech, and each written one how easily it reads, with
   how sure it is ([Fit score](docs/HOW-IT-WORKS.md#fit-score)). The
   status page lists the lowest under **Could do with a refresh**. With
-  **Refresh subtitles that fit badly** on (off by default), the worst can
-  be turned down so HolyArrs looks for another, or written again.
+  **Refresh subtitles that fit badly** on (off by default) and HolyArrs
+  1.4.0 or newer, ones the plugin is sure score under 40 can be turned
+  down so HolyArrs looks for another (a site's, made by a person) or
+  written again (this plugin's own).
 - **Check from the title.** On HolyArrs 1.4.0 and newer, a movie's or
   show's menu has **Check this title's subtitles**, which also shows the
   title's newest reports.

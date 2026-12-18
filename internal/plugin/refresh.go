@@ -91,7 +91,9 @@ func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
 		ans.State, ans.Text = "limited", fmt.Sprintf("%d subtitles were refreshed in the last 24 hours, the most. Try again later.", refreshPerDay)
 		return ans
 	}
-	list, _ := a.reports.refreshList(refreshMax)
+	// The whole list, so subtitles without a button can't crowd out ones
+	// with one.
+	list, _ := a.reports.refreshList(reportsKeep)
 	var todo []indexEntry
 	for _, e := range list {
 		if e.action() != "" && (key == "all" || strings.TrimSuffix(e.Key, ".json") == key) {

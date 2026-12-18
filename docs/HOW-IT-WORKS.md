@@ -585,8 +585,9 @@ second off 53 or less. Written ones, on 12 titles, scored 73 to 100.
 
 ### Refreshing from the list
 
-With **Refresh subtitles that fit badly** on, a subtitle on the list that
-the plugin is sure scores under 40 gets a button:
+With **Refresh subtitles that fit badly** on, on HolyArrs 1.4.0 and newer,
+a subtitle on the list that the plugin is sure scores under 40 gets a
+button, if it is one of these two kinds (others stay without one):
 
 - **Turn down and search again,** for one HolyArrs fetched from a site on
   its own and a person made: HolyArrs turns it down (holding folder, never

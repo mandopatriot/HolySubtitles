@@ -313,8 +313,10 @@
   function confirmBox(key, label, question, yes) {
     var box = el('div', 'note row');
     if (refreshBusy === key) { box.appendChild(el('span', 'muted', 'Working…')); return box; }
-    if (refreshConfirm !== key) {
+    if (refreshConfirm !== key || refreshBusy) {
+      // One action at a time: while one is under way the others wait.
       var b = el('button', 'link', label); b.type = 'button'; b.setAttribute('data-key', 'act/' + key);
+      b.disabled = !!refreshBusy;
       b.addEventListener('click', function () { refreshConfirm = key; renderRefresh(last); var y = document.querySelector('[data-key="yes/' + key + '"]'); if (y) y.focus(); });
       box.appendChild(b);
       return box;
@@ -358,9 +360,11 @@
       }
       ul.appendChild(li);
     });
-    if (!inline && acts > 1) {
-      more.appendChild(confirmBox('all', 'Refresh the lowest ' + Math.min(acts, 3),
-        'Acts on the ' + Math.min(acts, 3) + ' lowest with a button above, at most 10 a day.' + (checkOnly ? ' Check only is on, so this only says what it would do.' : ''),
+    // Counted over the whole list the page got, not only the rows shown.
+    var can = xs.filter(function (x) { return refreshKey(x) && actionWords[x.action]; }).length;
+    if (!inline && can > 1 && acts > 0) {
+      more.appendChild(confirmBox('all', 'Refresh the lowest ' + Math.min(can, 3),
+        'Acts on the ' + Math.min(can, 3) + ' lowest that have a button, at most 10 a day.' + (checkOnly ? ' Check only is on, so this only says what it would do.' : ''),
         checkOnly ? 'Show what it would do' : 'Yes, refresh them'));
     }
     var total = Number.isFinite(d.refresh_total) ? d.refresh_total : xs.length;
