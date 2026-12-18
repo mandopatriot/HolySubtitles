@@ -101,6 +101,7 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 	a.reports = newReportStore(dataDir, a.logf)
 	a.pages = newPageServer(ha, a.statusData, a.logf)
 	a.pages.check = a.menuCheck
+	a.pages.checkList, a.pages.checkOne = a.menuList, a.menuCheckOne
 	a.pages.reports = a.reports
 	a.pages.refresh = a.refresh
 	k := &checker{ha: ha, queue: q, dataDir: dataDir, checkOnly: set.CheckOnly, turnDown: set.TurnDown, logf: a.logf, open: openVideo}

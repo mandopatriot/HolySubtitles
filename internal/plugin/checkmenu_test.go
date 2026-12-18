@@ -199,16 +199,26 @@ func TestCheckPageFiles(t *testing.T) {
 	}
 }
 
-// check.js loads check-<id>.js only from the Check now click, never as the
-// page loads, and renders with textContent. The only other file it loads is
-// the title's reports, which queue nothing.
+// check.js queues only from a click: check-<id>.js from the Check now
+// click, check-<id>-<subtitle>.js from checkOne, which only a row's Check
+// click calls. As the page loads it reads only the title's reports and its
+// subtitle list, which queue nothing. It renders with textContent.
 func TestCheckScriptLoadsOnClick(t *testing.T) {
 	s := string(checkScript)
-	click := strings.Index(s, "addEventListener('click'")
-	load := strings.Index(s, "setAttribute('src', 'check-'")
-	if click < 0 || load < click || strings.Count(s, "setAttribute('src', 'check-'") != 1 || strings.Count(s, "setAttribute('src'") != 2 ||
-		strings.Count(s, "setAttribute('src', 'report-title-'") != 1 {
-		t.Error("check.js must load check-<id>.js only inside its click handler")
+	whole := "setAttribute('src', 'check-' + id + '.js')"
+	one := "setAttribute('src', 'check-' + id + '-' + sub + '.js')"
+	goClick := strings.Index(s, "$('go').addEventListener('click'")
+	if goClick < 0 || strings.Count(s, whole) != 1 || strings.Index(s, whole) < goClick {
+		t.Error("check.js must load check-<id>.js only inside the Check now click handler")
+	}
+	def := strings.Index(s, "function checkOne(")
+	if def < 0 || strings.Count(s, one) != 1 || strings.Index(s, one) < def || strings.Count(s, "checkOne(") != 2 ||
+		!strings.Contains(s, "b.addEventListener('click', function () { checkOne(r.id, b); });") {
+		t.Error("check.js must load check-<id>-<subtitle>.js only from checkOne, called only from a row's click")
+	}
+	if strings.Count(s, "setAttribute('src'") != 4 || strings.Count(s, "setAttribute('src', 'report-title-'") != 1 ||
+		strings.Count(s, "setAttribute('src', 'check-list-'") != 1 {
+		t.Error("check.js loads a file it shouldn't")
 	}
 	for _, risky := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "fetch(", "XMLHttpRequest", "location.href =", ".src"} {
 		if strings.Contains(s, risky) {
