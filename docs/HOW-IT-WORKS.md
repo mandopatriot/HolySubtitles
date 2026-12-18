@@ -18,6 +18,7 @@ subtitle made for another cut needs.
 - [Check a title from its menu](#check-a-title-from-its-menu)
 - [Status page](#status-page)
   - [Reports](#reports)
+  - [Fit score](#fit-score)
 
 ## Subtitles written from the audio
 
@@ -432,6 +433,13 @@ Downloads and History, and can be moved from there. It shows:
   1.4.0 and newer, selecting a subtitle's name opens its title in the
   Library, and **Report** opens the subtitle's newest report (see
   [Reports](#reports)).
+- **Could do with a refresh:** the subtitles whose [fit score](#fit-score)
+  is under 70, lowest first: the 20 lowest, and **Show all** for up to
+  100. Each shows its language, who made it (from a site, machine-made,
+  chosen by hand, or written from the audio), HolyArrs's own score, how
+  sure the fit score is, what took off the most points, and **Report**. A
+  subtitle checked more than once counts by its newest check. The list
+  changes nothing; it's for you to look at.
 - **Recent transcriptions:** the newest 50, with how many lines each got
   and how long it took, or why it failed.
 - **The data folder:** its size, and how much each part takes. Sync
@@ -439,7 +447,8 @@ Downloads and History, and can be moved from there. It shows:
   piece still was after the sync, the numbers it decided by, and, with
   word timings, the furthest 50 lines still more than 0.3 s early or late
   (with up to 70 characters of each one's text). With phrase timings only
-  pieces are measured. It keeps the newest 500, one per subtitle. A part, or
+  pieces are measured. It keeps the newest 500, one per subtitle, and an
+  index of their scores (about 200 bytes each) for the list. A part, or
   the whole folder, with over 5,000 files and folders shows as "at least",
   since the page stops counting there.
 
@@ -525,3 +534,46 @@ and the report says so.
 The status page's own access applies: only the owner unless the owner
 lets admins or everyone in; people with an age limit also need the owner
 to let kids in. Reports hold short excerpts of the lines.
+
+### Fit score
+
+Each report carries a score out of 100 for how well the subtitle sits on
+the speech the plugin heard, after the sync it sent (or would send, with
+**Check only**). HolyArrs's own score says how well a subtitle's release
+matches the video, which predicts its timing; this one measures the
+timing, so the two show side by side. A subtitle HolyArrs scores high and
+this one low is the right release with bad timing, or the wrong language
+or episode. Points come off for:
+
+- **Timing still off,** window by window, averaged: none up to 0.15 s, 10
+  at 0.3 s, 40 at 1 s and 60 at 2 s or more, in straight lines between.
+  With word timings a window up to 0.65 s early counts as 0.3 s off, since
+  sync leaves those alone. With phrase timings the first 0.3 s off counts
+  for nothing, since phrase starts can be off by up to 0.5 s.
+- **Lines over a second off,** with word timings: half a point for each
+  percent of lines past 10%, at most 20.
+- **Windows that disagree** with the rest: up to 20, for their share.
+- **Lines unsure at a break:** one each, at most 10.
+- **What the integrity check found:** 40 for stopping early, 40 for far
+  too few lines, and 5 for each stretch of speech with no line before the
+  end (at most 20). A subtitle that doesn't match the speech scores 0.
+
+A subtitle written from the audio is timed to the speech already, so its
+score counts what a reader trips over, per hour of video (a shorter one
+counts as half an hour): 2 for each lowercase stream, 1 for each line run
+together and 2 for each word held over a silence, each kind at most 15.
+With a subtitle a person made to compare with, it also loses 2 for each
+30 s of missing dialogue, at most 20.
+
+How sure the score is shows beside it and is never folded in. It is
+**sure** with 8 or more windows heard in the language and lines matched in
+6 or more, and **check again** with fewer. Under 4 windows heard there is
+no score: a film with little speech isn't a bad subtitle, only one that
+can't be judged. Windows that disagree lower the score, not the sureness:
+a subtitle made for another frame rate disagrees with itself for sure.
+
+The weights were tuned on the 42 titles of the word-timing tests (1,840
+checks of their subtitles and 11 shifted, frame-rate and break versions):
+subtitles left within 0.3 s of the speech scored 81 or more, released ones
+left a little early 72 or more, none of them listed, and ones left over a
+second off 53 or less. Written ones, on 12 titles, scored 73 to 100.

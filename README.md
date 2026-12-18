@@ -33,6 +33,9 @@ using your own Whisper server. It needs HolyArrs 1.3.23 or later.
   report (a timeline of where the subtitle still is off, and the spots
   worth checking by eye), and each written subtitle one of its lowercase
   streams, lines run together and words held over silences.
+- **Fit score.** Each report scores, out of 100, how well the subtitle
+  fits the speech, beside HolyArrs's own score and how sure it is. The
+  status page lists the lowest under **Could do with a refresh**.
 - **Check from the title.** On HolyArrs 1.4.0 and newer, a movie's or
   show's menu has **Check this title's subtitles**, which also shows the
   title's newest reports.

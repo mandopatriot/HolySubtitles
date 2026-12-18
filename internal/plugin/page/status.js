@@ -108,19 +108,21 @@
     s.setAttribute('src', file);
     document.body.appendChild(s);
   }
-  function reportLink(id) {
+  // from tells links to the same report in different lists apart, for
+  // giving the focus back.
+  function reportLink(id, from) {
     var b = el('button', 'link', 'Report');
     b.type = 'button';
-    b.setAttribute('data-key', 'report/' + id);
+    b.setAttribute('data-key', (from || '') + 'report/' + id);
     b.addEventListener('click', function () { loadReport('report/' + id, 'report-' + id + '.js', b); });
     return b;
   }
   // writeLink opens a written subtitle's report; only a plain id and a
   // language code reach the file name.
-  function writeLink(id, lang) {
+  function writeLink(id, lang, from) {
     var b = el('button', 'link', 'Report');
     b.type = 'button';
-    b.setAttribute('data-key', 'write/' + id + '/' + lang);
+    b.setAttribute('data-key', (from || '') + 'write/' + id + '/' + lang);
     b.addEventListener('click', function () { loadReport('write/' + id + '/' + lang, 'report-write-' + id + '-' + lang + '.js', b); });
     return b;
   }
@@ -276,6 +278,44 @@
     });
   }
 
+  // renderRefresh lists the subtitles that could do with a refresh: the
+  // first refreshShown, or all the page got with Show all.
+  var refreshShown = 20, refreshAll = false;
+  var kindWords = { site: 'from a site', machine: 'machine-made', chosen: 'chosen by hand', written: 'written from the audio' };
+  function renderRefresh(d) {
+    var ul = $('refresh'), more = $('refresh-more'); clear(ul); clear(more);
+    var xs = Array.isArray(d.refresh) ? d.refresh : [];
+    if (!xs.length) { ul.appendChild(el('li', 'empty', 'None: every subtitle checked so far scores 70 or more, or too little speech was heard to judge it.')); return; }
+    (refreshAll ? xs : xs.slice(0, refreshShown)).forEach(function (x) {
+      var li = el('li');
+      li.appendChild(fileName(x.file, x.title_id));
+      var score = Number.isFinite(x.score) ? x.score : 0;
+      li.appendChild(pill(score + ' / 100', score < 50 ? 'fail' : 'wait'));
+      var parts = [x.language, kindWords[x.kind] || x.kind];
+      if (Number.isFinite(x.holyarrs_score)) parts.push('HolyArrs score ' + x.holyarrs_score);
+      parts.push(x.sure === 'high' ? 'sure' : 'check again');
+      parts.push(ago(x.at, d.now));
+      var m = meta(parts); m.title = when(x.at); li.appendChild(m);
+      if (!inline && x.kind === 'written' && window.whisperRenderWriteReport && Number.isSafeInteger(x.file_id) && x.file_id > 0 &&
+          /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(x.language || '')) {
+        m.appendChild(writeLink(x.file_id, x.language, 'refresh/'));
+      } else if (!inline && x.kind !== 'written' && window.whisperRenderReport && Number.isSafeInteger(x.subtitle_id) && x.subtitle_id > 0) {
+        m.appendChild(reportLink(x.subtitle_id, 'refresh/'));
+      }
+      if (x.why) li.appendChild(el('div', 'note', x.why.charAt(0).toUpperCase() + x.why.slice(1)));
+      ul.appendChild(li);
+    });
+    var total = Number.isFinite(d.refresh_total) ? d.refresh_total : xs.length;
+    if (xs.length > refreshShown) {
+      var b = el('button', 'link', refreshAll ? 'Show fewer' : 'Show all ' + xs.length);
+      b.type = 'button';
+      b.setAttribute('data-key', 'refresh/all');
+      b.addEventListener('click', function () { refreshAll = !refreshAll; renderRefresh(d); var x = document.querySelector('[data-key="refresh/all"]'); if (x) x.focus(); });
+      more.appendChild(b);
+    }
+    if (total > xs.length) more.appendChild(el('span', 'muted small', (total - xs.length) + ' more with higher scores aren’t listed.'));
+  }
+
   function renderData(d) {
     var data = d.data || { total: 0, parts: [] };
     $('data-total').textContent = (data.total_approx ? 'At least ' : '') + bytes(data.total || 0);
@@ -294,7 +334,14 @@
   function render(d) {
     if (!d || typeof d !== 'object') return;
     $('content').hidden = false;
-    renderServer(d); renderQueue(d); renderSyncs(d); renderMakes(d); renderData(d);
+    // A button that had the keyboard focus gets it back after the lists
+    // are built again.
+    var had = document.activeElement, key = had && had.getAttribute && had.getAttribute('data-key');
+    renderServer(d); renderQueue(d); renderRefresh(d); renderSyncs(d); renderMakes(d); renderData(d);
+    if (key && document.activeElement !== had) {
+      var again = Array.prototype.filter.call($('content').querySelectorAll('[data-key]'), function (b) { return b.getAttribute('data-key') === key; })[0];
+      if (again) again.focus();
+    }
     $('updated').textContent = 'Updated ' + new Date(d.now * 1000).toLocaleTimeString();
   }
 

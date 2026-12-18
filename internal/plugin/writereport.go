@@ -47,6 +47,8 @@ type writeReport struct {
 	// same video was there to compare with (added after HolyArrs saved
 	// this one); nil before or without one.
 	Ref *writeRef `json:"reference,omitempty"`
+	// Score is what a reader would trip over, set when saved.
+	Score *fitScore `json:"score,omitempty"`
 }
 
 // writeChunk is one piece heard, with what was left out of it.
@@ -176,10 +178,14 @@ func (s *reportStore) putWrite(rep *writeReport) {
 		return
 	}
 	rep.At = s.now().Unix()
+	rep.Score = scoreWrite(rep)
+	name := writeReportName(rep.FileID, rep.Language)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	b, err := json.Marshal(rep)
 	if err == nil {
 		if err = os.MkdirAll(s.dir, 0o700); err == nil {
-			err = writeFileAtomic(s.dir, writeReportName(rep.FileID, rep.Language), b)
+			err = writeFileAtomic(s.dir, name, b)
 		}
 	}
 	if err != nil {
@@ -188,7 +194,7 @@ func (s *reportStore) putWrite(rep *writeReport) {
 		}
 		return
 	}
-	s.prune()
+	s.indexLocked(name, writeEntryOf(name, rep), s.prune())
 }
 
 // getWrite reads the written report of a file and language.
@@ -204,6 +210,10 @@ func (s *reportStore) getWrite(fileID int64, lang string) (*writeReport, bool) {
 	if json.Unmarshal(b, &rep) != nil {
 		return nil, false
 	}
+	if rep.Score == nil || rep.Score.Version != scoreVersion {
+		rep.Score = scoreWrite(&rep)
+	}
+	rep.Score.sortParts()
 	return &rep, true
 }
 

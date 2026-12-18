@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -56,6 +57,35 @@ type syncReport struct {
 	// Confidence is nil when the check didn't get as far as a fit.
 	Confidence *reportSure `json:"confidence,omitempty"`
 	Fit        *reportFit  `json:"fit,omitempty"` // the integrity check's numbers
+	// Unconfirmed is the most lines at any one break the check couldn't
+	// place for sure.
+	Unconfirmed int `json:"unconfirmed,omitempty"`
+	// Kind is who made the subtitle and how HolyArrs got it (see
+	// subtitleKind), and HolyArrsScore HolyArrs's own score of it.
+	Kind          string `json:"kind,omitempty"`
+	HolyArrsScore *int   `json:"holyarrs_score,omitempty"`
+	// Score is how well the subtitle fits the audio, set when saved.
+	Score *fitScore `json:"score,omitempty"`
+}
+
+// finish adds what the job knows after the check: the title, the outcome
+// the status page shows, and who made the subtitle.
+func (rep *syncReport) finish(c Candidate, e syncEntry, note string) {
+	rep.TitleID, rep.Outcome, rep.Note = c.TitleID, e.Outcome, note
+	rep.Unconfirmed, rep.Kind, rep.HolyArrsScore = e.Unconfirmed, subtitleKind(c), c.Score
+}
+
+// subtitleKind: "site" for one HolyArrs fetched from a site on its own and
+// a person made, "machine" for a machine translation, "chosen" for one a
+// person chose, or a file HolyArrs didn't fetch.
+func subtitleKind(c Candidate) string {
+	switch {
+	case c.Machine:
+		return "machine"
+	case c.Fetched:
+		return "site"
+	}
+	return "chosen"
 }
 
 // reportWindow is one window heard.
@@ -99,6 +129,10 @@ type reportFit struct {
 	Speech  int      `json:"speech_windows"`
 	Density float64  `json:"density"`
 	Match   float64  `json:"match"`
+	// Speech windows no line covers, and of those, the ones after the
+	// last line.
+	Uncovered int `json:"uncovered"`
+	Tail      int `json:"tail"`
 }
 
 // fixedAt is where fix puts a subtitle time ms in the video, as HolyArrs's
@@ -213,7 +247,8 @@ func buildReport(c Candidate, cues []Cue, wins []WindowText, durMs int64, r *Fit
 		rep.Lines = rep.Lines[:reportLinesMax]
 	}
 	if ig != nil {
-		rep.Fit = &reportFit{Judged: ig.Judged, Flags: ig.Flags, Speech: ig.Speech, Density: ig.Density, Match: ig.Match}
+		rep.Fit = &reportFit{Judged: ig.Judged, Flags: ig.Flags, Speech: ig.Speech, Density: ig.Density, Match: ig.Match,
+			Uncovered: ig.Uncovered, Tail: ig.Tail}
 	}
 	return rep
 }
@@ -264,6 +299,10 @@ type reportStore struct {
 	dir  string
 	now  func() time.Time
 	logf func(string, ...any)
+	// mu guards index, the scores of the reports kept (reportindex.go),
+	// and is held over each save, so the index follows the files.
+	mu    sync.Mutex
+	index *reportIndex
 }
 
 func newReportStore(dataDir string, logf func(string, ...any)) *reportStore {
@@ -277,10 +316,16 @@ func (s *reportStore) put(rep *syncReport) {
 		return
 	}
 	rep.At = s.now().Unix()
+	rep.Score = scoreSync(rep)
+	name := strconv.FormatInt(rep.SubtitleID, 10) + ".json"
+	// One save at a time, so the index follows the files: a save's pruning
+	// and its index update can't cross another's.
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	b, err := json.Marshal(rep)
 	if err == nil {
 		if err = os.MkdirAll(s.dir, 0o700); err == nil {
-			err = writeFileAtomic(s.dir, strconv.FormatInt(rep.SubtitleID, 10)+".json", b)
+			err = writeFileAtomic(s.dir, name, b)
 		}
 	}
 	if err != nil {
@@ -289,7 +334,7 @@ func (s *reportStore) put(rep *syncReport) {
 		}
 		return
 	}
-	s.prune()
+	s.indexLocked(name, syncEntryOf(name, rep), s.prune())
 }
 
 // remove drops the report of subtitle id, for a check that ended before it
@@ -297,7 +342,12 @@ func (s *reportStore) put(rep *syncReport) {
 // no longer shows.
 func (s *reportStore) remove(id int64) {
 	if id > 0 {
-		_ = os.Remove(filepath.Join(s.dir, strconv.FormatInt(id, 10)+".json"))
+		name := strconv.FormatInt(id, 10) + ".json"
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if os.Remove(filepath.Join(s.dir, name)) == nil {
+			s.indexLocked(name, nil, nil)
+		}
 	}
 }
 
@@ -311,6 +361,10 @@ func (s *reportStore) get(id int64) (*syncReport, bool) {
 	if json.Unmarshal(b, &rep) != nil {
 		return nil, false
 	}
+	if rep.Score == nil || rep.Score.Version != scoreVersion {
+		rep.Score = scoreSync(&rep) // saved before these weights
+	}
+	rep.Score.sortParts()
 	return &rep, true
 }
 
@@ -350,11 +404,12 @@ func (s *reportStore) forTitle(titleID int64, n int) []*syncReport {
 	return out[:min(len(out), n)]
 }
 
-// prune removes all but the newest reportsKeep reports, by save time.
-func (s *reportStore) prune() {
+// prune removes all but the newest reportsKeep reports, by save time, and
+// says which.
+func (s *reportStore) prune() []string {
 	ents, err := os.ReadDir(s.dir)
 	if err != nil || len(ents) <= reportsKeep {
-		return
+		return nil
 	}
 	type f struct {
 		name string
@@ -370,7 +425,11 @@ func (s *reportStore) prune() {
 		}
 	}
 	sort.Slice(fs, func(i, j int) bool { return fs[i].mod.After(fs[j].mod) })
+	var gone []string
 	for _, x := range fs[min(len(fs), reportsKeep):] {
-		_ = os.Remove(filepath.Join(s.dir, x.name))
+		if os.Remove(filepath.Join(s.dir, x.name)) == nil {
+			gone = append(gone, x.name)
+		}
 	}
+	return gone
 }

@@ -1,0 +1,175 @@
+package plugin
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// The report index keeps each report's score and what the status page's
+// "Could do with a refresh" list shows, about 200 bytes a report, so the
+// list needs no report read. It is worked out again from the reports when
+// it is missing or older than scoreVersion.
+const (
+	reportIndexName = "reports-index.json" // in the data folder, beside reports/
+	// refreshBelow: a subtitle scoring under this is listed. Good subtitles
+	// scored 80 or more, ones left over a second off 50 or less.
+	refreshBelow = 70
+	refreshMax   = 100 // entries the status page gets
+)
+
+// indexEntry is one report in the index.
+type indexEntry struct {
+	Key        string `json:"key"` // the report's file name
+	SubtitleID int64  `json:"subtitle_id,omitempty"`
+	FileID     int64  `json:"file_id,omitempty"`
+	TitleID    int64  `json:"title_id,omitempty"`
+	File       string `json:"file"`
+	Language   string `json:"language"`
+	At         int64  `json:"at"`
+	Outcome    string `json:"outcome,omitempty"`
+	// Kind: "site", "machine", "chosen" (see subtitleKind) or "written".
+	Kind     string `json:"kind"`
+	HolyArrs *int   `json:"holyarrs_score,omitempty"`
+	Score    int    `json:"score"`
+	Sure     string `json:"sure"`
+	Why      string `json:"why,omitempty"`
+}
+
+type reportIndex struct {
+	Version int                    `json:"version"`
+	Entries map[string]*indexEntry `json:"entries"`
+}
+
+func syncEntryOf(name string, rep *syncReport) *indexEntry {
+	sc := rep.Score
+	if sc == nil {
+		sc = scoreSync(rep)
+	}
+	return &indexEntry{Key: name, SubtitleID: rep.SubtitleID, FileID: rep.FileID, TitleID: rep.TitleID, File: rep.File,
+		Language: rep.Language, At: rep.At, Outcome: rep.Outcome, Kind: rep.Kind, HolyArrs: rep.HolyArrsScore,
+		Score: sc.Score, Sure: sc.Sure, Why: sc.Why}
+}
+
+func writeEntryOf(name string, rep *writeReport) *indexEntry {
+	sc := rep.Score
+	if sc == nil {
+		sc = scoreWrite(rep)
+	}
+	return &indexEntry{Key: name, FileID: rep.FileID, File: rep.File, Language: rep.Language, At: rep.At,
+		Outcome: "written", Kind: "written", Score: sc.Score, Sure: sc.Sure, Why: sc.Why}
+}
+
+// loadIndex reads the index, or works it out again from the reports. The
+// caller holds s.mu.
+func (s *reportStore) loadIndex() *reportIndex {
+	if s.index != nil {
+		return s.index
+	}
+	path := filepath.Join(filepath.Dir(s.dir), reportIndexName)
+	var x reportIndex
+	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &x) == nil && x.Version == scoreVersion && x.Entries != nil {
+		s.index = &x
+		return s.index
+	}
+	x = reportIndex{Version: scoreVersion, Entries: map[string]*indexEntry{}}
+	ents, _ := os.ReadDir(s.dir)
+	for _, e := range ents {
+		name := e.Name()
+		if !e.Type().IsRegular() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		if strings.HasPrefix(name, "w") {
+			if id, lang, ok := parseWriteName(name); ok {
+				if rep, ok := s.getWrite(id, lang); ok {
+					x.Entries[name] = writeEntryOf(name, rep)
+				}
+			}
+		} else if id, err := strconv.ParseInt(strings.TrimSuffix(name, ".json"), 10, 64); err == nil {
+			if rep, ok := s.get(id); ok {
+				x.Entries[name] = syncEntryOf(name, rep)
+			}
+		}
+	}
+	s.index = &x
+	s.saveIndex()
+	return s.index
+}
+
+// parseWriteName reads w<file id>-<language>.json.
+func parseWriteName(name string) (int64, string, bool) {
+	id, lang, ok := strings.Cut(strings.TrimSuffix(strings.TrimPrefix(name, "w"), ".json"), "-")
+	n, err := strconv.ParseInt(id, 10, 64)
+	return n, lang, ok && err == nil && n > 0 && writeLangRe.MatchString(lang)
+}
+
+// saveIndex writes the index; a failure only means it is worked out again
+// at the next start. The caller holds s.mu.
+func (s *reportStore) saveIndex() {
+	b, err := json.Marshal(s.index)
+	if err == nil {
+		err = writeFileAtomic(filepath.Dir(s.dir), reportIndexName, b)
+	}
+	if err != nil && s.logf != nil {
+		s.logf("saving the report index: %v", err)
+	}
+}
+
+// indexLocked records entry (or drops key when entry is nil) and the
+// reports pruning removed. The caller holds s.mu over the save.
+func (s *reportStore) indexLocked(key string, entry *indexEntry, pruned []string) {
+	x := s.loadIndex()
+	if entry != nil {
+		x.Entries[key] = entry
+	} else {
+		delete(x.Entries, key)
+	}
+	for _, p := range pruned {
+		delete(x.Entries, p)
+	}
+	s.saveIndex()
+}
+
+// refreshList is the subtitles that could do with a refresh, lowest score
+// first, at most n, and how many there are. A subtitle checked more than
+// once (a new id after a sync, or an upgrade under the same name for the
+// same video) counts by its newest report.
+func (s *reportStore) refreshList(n int) ([]indexEntry, int) {
+	s.mu.Lock()
+	all := make([]indexEntry, 0, len(s.loadIndex().Entries))
+	for _, e := range s.index.Entries {
+		all = append(all, *e)
+	}
+	s.mu.Unlock()
+	newest := map[string]indexEntry{}
+	for _, e := range all {
+		// A written report is kept per video and language already.
+		k := e.Key
+		if e.Kind != "written" {
+			k = fmt.Sprintf("%s/%s/%s/%d/%d", e.Kind, e.Language, e.File, e.TitleID, e.FileID)
+		}
+		if o, ok := newest[k]; !ok || e.At > o.At || e.At == o.At && e.Key > o.Key {
+			newest[k] = e
+		}
+	}
+	out := []indexEntry{}
+	for _, e := range newest {
+		if e.Sure != "none" && e.Score < refreshBelow && e.Outcome != "failed" && e.Outcome != "turned down" {
+			out = append(out, e)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Score != out[j].Score {
+			return out[i].Score < out[j].Score
+		}
+		if out[i].At != out[j].At {
+			return out[i].At > out[j].At
+		}
+		return out[i].Key < out[j].Key
+	})
+	return out[:min(len(out), n)], len(out)
+}

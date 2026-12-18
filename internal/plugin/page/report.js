@@ -112,6 +112,33 @@
     notes: { cls: 'wait', words: function () { return 'music notes over speech'; } }
   };
 
+  // scoreBlock shows a report's fit score, how sure it is, and what took
+  // points off, biggest first.
+  function scoreBlock(sc) {
+    var box = el('div', 'score');
+    if (!sc || typeof sc !== 'object') return box;
+    if (sc.sure === 'none') { box.appendChild(el('p', 'small muted', 'No fit score: ' + (sc.why || 'not enough to judge') + '.')); return box; }
+    var s = num(sc.score), p = el('p', 'small');
+    p.appendChild(el('span', 'pill ' + (s >= 80 ? 'ok' : s >= 50 ? 'wait' : 'fail'), s + ' / 100'));
+    p.appendChild(document.createTextNode(' Fit to the audio' + (sc.sure === 'high' ? '' : ' (check again: few windows agreed)') + (sc.why && s < 100 ? '. Most points off: ' + sc.why + '.' : '.')));
+    box.appendChild(p);
+    var parts = (sc.parts || []).filter(function (x) { return num(x.points) >= 0.5; });
+    if (parts.length) {
+      var d = el('details', 'note');
+      d.appendChild(el('summary', '', 'Points taken off'));
+      var ul = el('ul', 'list spots');
+      parts.forEach(function (x) {
+        var li = el('li');
+        li.appendChild(el('span', 'num', '−' + Math.round(num(x.points))));
+        li.appendChild(el('span', '', x.why || x.part));
+        ul.appendChild(li);
+      });
+      d.appendChild(ul);
+      box.appendChild(d);
+    }
+    return box;
+  }
+
   // whisperRenderWriteReport fills box with a written subtitle's report;
   // rep null says there is none.
   window.whisperRenderWriteReport = function (rep, box) {
@@ -124,6 +151,7 @@
     head.appendChild(el('b', '', rep.file || 'Video'));
     head.appendChild(el('span', 'muted small', [rep.language, 'written from the audio', num(rep.lines) + ' lines'].filter(Boolean).join(' · ')));
     box.appendChild(head);
+    box.appendChild(scoreBlock(rep.score));
     var dur = num(rep.duration_ms);
     (rep.chunks || []).forEach(function (c) { dur = Math.max(dur, num(c.end_ms)); });
     if (dur <= 0) dur = 1;
@@ -187,6 +215,7 @@
     head.appendChild(el('span', 'muted small', [rep.language, rep.outcome, fixWords(rep), rep.timing === 'words' ? 'word timings' : 'phrase timings']
       .filter(Boolean).join(' · ')));
     box.appendChild(head);
+    box.appendChild(scoreBlock(rep.score));
     var heard = el('p', 'small muted', 'Heard ' + Math.round(num(rep.heard_ms) / 60000) + ' of ' + Math.round(num(rep.duration_ms) / 60000) +
       ' minutes. Colours show how far the subtitle still is after the fix: within 0.3 s, within 1 s, or more; grey where nothing was measured.');
     box.appendChild(timeline(rep));
