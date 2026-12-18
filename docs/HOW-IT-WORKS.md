@@ -417,8 +417,12 @@ show's menu, not an episode's (asked for in HolyArrs/HolyArrs#2516). Each
 subtitle shows its language, such as `English · hearing impaired`; the
 full file names show on hover. The episode names come from HolyArrs's
 episode list (`GET /api/v1/titles/{id}/episodes`, under `library.read`);
-without it, a row is named by its video's Version, if HolyArrs gave it a
-name, or else by the video's file name. A subtitle that can't be
+without it, a row is named by its video's Version when the title has
+several, or else by the video's file name. A title with one Version never
+shows its name ("Main" tells nothing apart). Recent syncs on the status
+page and each report are named the same way, such as
+`Secret Invasion · S01E04 · Beloved`, from the same HolyArrs routes; each
+title's names are kept 10 minutes. A subtitle that can't be
 checked has no **Check** button and a tag saying why: HolyArrs didn't
 save it, its timing was already changed, or it was written from the
 audio. One that is already queued, or was queued from the page in the
