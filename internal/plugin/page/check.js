@@ -67,6 +67,62 @@
     document.body.appendChild(rs);
   }
 
+  // The title's subtitles, one Check button each: check-list-<id>.js answers
+  // whisperCheckList({rows}); a button loads check-<id>-<subtitle id>.js,
+  // which queues that subtitle alone and answers whisperCheckOneAnswer.
+  // Reading the list queues nothing. Only plain ids reach a file name.
+  var said = {};
+  function el(tag, c, text) { var e = document.createElement(tag); if (c) e.className = c; if (text != null) e.textContent = String(text); return e; }
+  window.whisperCheckList = function (d) {
+    var ul = $('subs');
+    while (ul.firstChild) ul.removeChild(ul.firstChild);
+    if (!d || typeof d !== 'object' || d.title !== id) return;
+    $('subs-card').hidden = false;
+    if (d.error) { ul.appendChild(el('li', 'empty', d.error)); return; }
+    var rows = Array.isArray(d.rows) ? d.rows : [];
+    if (!rows.length) { ul.appendChild(el('li', 'empty', 'HolyArrs has no subtitle file beside this title’s videos.')); return; }
+    rows.forEach(function (r) {
+      if (!r || !Number.isSafeInteger(r.id) || r.id <= 0) return;
+      var li = el('li');
+      li.appendChild(el('div', 'name', r.video || ''));
+      var b = el('button', 'link', 'Check');
+      b.type = 'button';
+      b.disabled = !r.ok;
+      b.setAttribute('data-sub', String(r.id));
+      b.addEventListener('click', function () { checkOne(r.id, b); });
+      li.appendChild(b);
+      li.appendChild(el('div', 'meta', [r.file, r.language, r.forced ? 'forced' : '', r.hi ? 'hearing impaired' : ''].filter(Boolean).join(' · ')));
+      var note = el('div', 'note', r.ok ? '' : r.why || '');
+      note.setAttribute('data-note', String(r.id));
+      li.appendChild(note);
+      ul.appendChild(li);
+    });
+    if (d.more) ul.appendChild(el('li', 'empty', d.more + ' more not listed; Check now covers them.'));
+  };
+  function checkOne(sub, b) {
+    if (said[sub]) return;
+    said[sub] = true;
+    b.disabled = true;
+    var s = document.createElement('script');
+    s.addEventListener('load', function () { s.remove(); if (said[sub]) window.whisperCheckOneAnswer({ subtitle: sub, state: 'unknown', text: 'The plugin gave no answer. Try again in a moment.' }); });
+    s.addEventListener('error', function () { s.remove(); window.whisperCheckOneAnswer({ subtitle: sub, state: 'unknown', text: 'Couldn’t reach the plugin. Open this page again from the title’s menu.' }); });
+    s.setAttribute('src', 'check-' + id + '-' + sub + '.js');
+    document.body.appendChild(s);
+  }
+  window.whisperCheckOneAnswer = function (a) {
+    if (!a || typeof a !== 'object' || !Number.isSafeInteger(a.subtitle) || !said[a.subtitle]) return;
+    delete said[a.subtitle];
+    var note = document.querySelector('[data-note="' + a.subtitle + '"]');
+    if (note) { note.textContent = String(a.text || ''); note.className = 'note ' + (cls[a.state] || 'muted'); }
+    var b = document.querySelector('[data-sub="' + a.subtitle + '"]');
+    if (b && a.state !== 'queued' && a.state !== 'already') b.disabled = false;
+  };
+  var ls = document.createElement('script');
+  ls.addEventListener('load', function () { ls.remove(); });
+  ls.addEventListener('error', function () { ls.remove(); });
+  ls.setAttribute('src', 'check-list-' + id + '.js');
+  document.body.appendChild(ls);
+
   window.whisperCheckAnswer = function (a) {
     busy = false;
     $('go').disabled = false;

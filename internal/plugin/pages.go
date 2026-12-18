@@ -179,6 +179,10 @@ type pageServer struct {
 	logf   func(string, ...any)
 	// check queues a title from its menu; nil leaves the check page out.
 	check func(ctx context.Context, titleID int64) checkAnswer
+	// checkList and checkOne list a title's subtitles and queue one alone
+	// (checkone.go); nil answers none.
+	checkList func(ctx context.Context, titleID int64) checkList
+	checkOne  func(ctx context.Context, titleID, subtitleID int64) checkAnswer
 	// reports gives the reports pages ask for; nil answers none.
 	reports *reportStore
 	// refresh acts from the refresh list; nil answers none.
@@ -220,6 +224,9 @@ func (p *pageServer) ask(ctx context.Context, path string) pageFile {
 		return *r
 	}
 	if r := p.refreshFile(ctx, path); r != nil {
+		return *r
+	}
+	if r := p.checkOneFile(ctx, path); r != nil {
 		return *r
 	}
 	m := checkAsk.FindStringSubmatch(path)

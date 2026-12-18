@@ -408,6 +408,18 @@ page shows how each one went, and the log says
 - With **Line up saved subtitles** off, or no Whisper server address, the
   page says so and queues nothing.
 
+Under **One at a time**, the page also lists the title's subtitles, each
+with its own **Check** button. For a show that is every episode's, by
+video name, so one episode can be checked without the whole show:
+HolyArrs offers plugin pages on a movie's or show's menu, not an
+episode's (asked for in HolyArrs/HolyArrs#2516). A subtitle that can't be
+checked has no button and says why: HolyArrs didn't save it, its timing
+was already changed, it was written from the audio, or it is already
+queued. Reading the list queues nothing. A **Check** press counts toward
+the same 10 asks an hour, and the same subtitle asked for again within 10
+minutes answers that it already was. The log says
+`title 7, file 70, Film/Film.en.srt (checked by hand): queued for a check from its title's page`.
+
 Older HolyArrs refuse a menu page, so the plugin leaves it out there and
 says so once in the log; use **Check these titles** instead.
 

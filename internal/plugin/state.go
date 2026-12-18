@@ -78,6 +78,9 @@ type State struct {
 	// are kept so a restart doesn't lift the limits.
 	MenuQueued map[int64]int64 `json:"menu_queued,omitempty"`
 	MenuAsks   []int64         `json:"menu_asks,omitempty"`
+	// MenuSubQueued is when each subtitle was last queued alone from its
+	// title's page (checkone.go), in Unix ms.
+	MenuSubQueued map[int64]int64 `json:"menu_sub_queued,omitempty"`
 	// Gens is each written subtitle's generation, by its v1 key, once it
 	// was written again from the refresh list (refresh.go).
 	Gens map[string]int `json:"gens,omitempty"`

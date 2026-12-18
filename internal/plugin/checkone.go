@@ -1,0 +1,226 @@
+package plugin
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"path"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// One subtitle at a time from "Check this title's subtitles". HolyArrs offers
+// plugin pages on a movie's or show's menu only (episodes:
+// HolyArrs/HolyArrs#2516), so for a show the page lists every episode's
+// subtitles, each with its own Check button. The list is read when the page
+// opens (check-list-<title id>.js answers whisperCheckList); a button loads
+// check-<title id>-<subtitle id>.js, which queues that subtitle alone and
+// answers whisperCheckOneAnswer. The whole-title button stays.
+var (
+	checkListAsk = regexp.MustCompile(`^check-list-([1-9][0-9]{0,11})\.js$`)
+	checkOneAsk  = regexp.MustCompile(`^check-([1-9][0-9]{0,11})-([1-9][0-9]{0,11})\.js$`)
+)
+
+// checkListMax is the most subtitles the list holds; a long show's are
+// listed by video name, and the rest are left to the whole-title button.
+const checkListMax = 500
+
+// checkRowView is one subtitle on the page's list.
+type checkRowView struct {
+	ID       int64  `json:"id"`
+	Video    string `json:"video"` // the video's file name only
+	File     string `json:"file"`  // the subtitle's file name only
+	Language string `json:"language"`
+	Forced   bool   `json:"forced,omitempty"`
+	HI       bool   `json:"hi,omitempty"`
+	// OK: Check can queue it. Why says why not, or that it waits.
+	OK  bool   `json:"ok"`
+	Why string `json:"why,omitempty"`
+}
+
+// checkList is the page's list for a title.
+type checkList struct {
+	Title int64          `json:"title"`
+	Rows  []checkRowView `json:"rows"`
+	More  int            `json:"more,omitempty"` // left out over checkListMax
+	Error string         `json:"error,omitempty"`
+}
+
+// menuList lists a title's subtitles for the page, with whether each can be
+// checked and why not. It only reads.
+func (a *app) menuList(ctx context.Context, id int64) checkList {
+	out := checkList{Title: id, Rows: []checkRowView{}}
+	files, err := a.ha.TitleSubtitles(ctx, id)
+	var ae *APIError
+	switch {
+	case errors.As(err, &ae) && ae.Status == http.StatusNotFound:
+		out.Error = "HolyArrs has no title with this id."
+		return out
+	case err != nil:
+		a.logf("title %d: listing its subtitles for the check page: %v", id, err)
+		out.Error = "HolyArrs didn't answer. Open this page again in a moment."
+		return out
+	}
+	ours := a.ours()
+	a.mu.Lock()
+	waiting := map[string]bool{}
+	for _, j := range a.st.Pending {
+		waiting[fmt.Sprintf("%d/%s", j.FileID, j.Path)] = true
+	}
+	for j := range a.inFlight {
+		waiting[fmt.Sprintf("%d/%s", j.FileID, j.Path)] = true
+	}
+	a.mu.Unlock()
+	for _, f := range files {
+		for _, r := range f.Subtitles {
+			if r.Place != "beside" || r.State != "present" || r.RelativePath == nil || *r.RelativePath == "" {
+				continue
+			}
+			v := checkRowView{ID: r.ID, Video: path.Base(f.RelativePath), File: path.Base(*r.RelativePath), Language: r.Language, Forced: r.Forced, HI: r.HearingImpaired}
+			switch err := checkRow(r, "", a.set, true, ours); {
+			case f.RelativePath == "":
+				v.Why = "its video has no path"
+			case err != nil:
+				v.Why = strings.TrimPrefix(err.Error(), errRule.Error()+": ")
+			case waiting[fmt.Sprintf("%d/%s", f.FileID, *r.RelativePath)]:
+				v.Why = "queued or being checked"
+			default:
+				v.OK = true
+			}
+			out.Rows = append(out.Rows, v)
+		}
+	}
+	sort.SliceStable(out.Rows, func(i, j int) bool {
+		if out.Rows[i].Video != out.Rows[j].Video {
+			return out.Rows[i].Video < out.Rows[j].Video
+		}
+		return out.Rows[i].File < out.Rows[j].File
+	})
+	if len(out.Rows) > checkListMax {
+		out.More, out.Rows = len(out.Rows)-checkListMax, out.Rows[:checkListMax]
+	}
+	return out
+}
+
+// menuCheckOne queues one subtitle of a title, with the same limits as the
+// whole title: the hour's asks are shared, and the same subtitle asked for
+// again within menuTitleGap answers "already".
+func (a *app) menuCheckOne(ctx context.Context, title, sub int64) checkAnswer {
+	switch {
+	case !a.set.Sync:
+		return checkAnswer{"off", "Line up saved subtitles is off in this plugin's settings, so nothing is checked."}
+	case a.set.ASRURL == "":
+		return checkAnswer{"off", "Set the Whisper server address in this plugin's settings first."}
+	}
+	now := a.clock()
+	a.mu.Lock()
+	if t, ok := a.st.MenuSubQueued[sub]; ok && now.Sub(time.UnixMilli(t)) < menuTitleGap {
+		a.mu.Unlock()
+		return checkAnswer{"already", fmt.Sprintf("Already queued %s. The status page shows how it went.", agoWords(now.Sub(time.UnixMilli(t))))}
+	}
+	if no, ok := a.menuHourLocked(now); ok {
+		a.mu.Unlock()
+		return no
+	}
+	a.st.MenuAsks = append(a.st.MenuAsks, now.UnixMilli())
+	a.saveLocked()
+	a.mu.Unlock()
+
+	files, err := a.ha.TitleSubtitles(ctx, title)
+	if err != nil {
+		a.logf("title %d: Check one subtitle: %v", title, err)
+		return checkAnswer{"unknown", "HolyArrs didn't answer. Try again in a moment."}
+	}
+	var job *Job
+	for _, f := range files {
+		for _, r := range f.Subtitles {
+			if r.ID != sub || r.State != "present" || r.RelativePath == nil {
+				continue
+			}
+			if err := checkRow(r, "", a.set, true, a.ours()); err != nil {
+				return checkAnswer{"unknown", "Not checked: " + strings.TrimPrefix(err.Error(), errRule.Error()+": ") + "."}
+			}
+			if f.RelativePath == "" {
+				return checkAnswer{"unknown", "Not checked: its video has no path."}
+			}
+			job = &Job{TitleID: title, FileID: f.FileID, Path: *r.RelativePath, Manual: true}
+		}
+	}
+	if job == nil {
+		return checkAnswer{"unknown", "This title has no such subtitle any more. Open the page again."}
+	}
+	a.mu.Lock()
+	for _, j := range a.st.Pending {
+		if j.FileID == job.FileID && j.Path == job.Path || j.TitleID == title && j.wholeTitle() {
+			a.mu.Unlock()
+			return checkAnswer{"already", "Already queued or being checked. The status page shows how it went."}
+		}
+	}
+	if d := a.st.push(*job); d != nil {
+		fmt.Fprintf(a.out, "queue full: dropped %s\n", d)
+	}
+	if a.st.MenuSubQueued == nil {
+		a.st.MenuSubQueued = map[int64]int64{}
+	}
+	for k, t := range a.st.MenuSubQueued {
+		if now.Sub(time.UnixMilli(t)) >= menuTitleGap {
+			delete(a.st.MenuSubQueued, k)
+		}
+	}
+	a.st.MenuSubQueued[sub] = now.UnixMilli()
+	a.saveLocked()
+	a.mu.Unlock()
+	a.poke()
+	a.logf("%s: queued for a check from its title's page", job)
+	return checkAnswer{"queued", "Queued. The status page shows how it went."}
+}
+
+// menuHourLocked answers when the hour's asks are used up; it drops the
+// ones older than an hour first.
+func (a *app) menuHourLocked(now time.Time) (checkAnswer, bool) {
+	kept := a.st.MenuAsks[:0]
+	for _, t := range a.st.MenuAsks {
+		if now.Sub(time.UnixMilli(t)) < time.Hour {
+			kept = append(kept, t)
+		}
+	}
+	a.st.MenuAsks = kept
+	if len(kept) >= menuPerHour {
+		return checkAnswer{"limited", fmt.Sprintf("%d checks were asked for in the last hour, the most at once. Try again later.", menuPerHour)}, true
+	}
+	return checkAnswer{}, false
+}
+
+// checkOneFile answers the page's list and one-subtitle asks, or nil when
+// path is neither.
+func (p *pageServer) checkOneFile(ctx context.Context, path string) *pageFile {
+	var call string
+	var ans any
+	if m := checkListAsk.FindStringSubmatch(path); m != nil {
+		id, err := strconv.ParseInt(m[1], 10, 64)
+		if err != nil || !p.menu() || p.checkList == nil {
+			return &pageFile{Status: http.StatusNotFound}
+		}
+		call, ans = "whisperCheckList(", p.checkList(ctx, id)
+	} else if m := checkOneAsk.FindStringSubmatch(path); m != nil {
+		title, err1 := strconv.ParseInt(m[1], 10, 64)
+		sub, err2 := strconv.ParseInt(m[2], 10, 64)
+		if err1 != nil || err2 != nil || !p.menu() || p.checkOne == nil {
+			return &pageFile{Status: http.StatusNotFound}
+		}
+		a := p.checkOne(ctx, title, sub)
+		call, ans = "whisperCheckOneAnswer(", struct {
+			Subtitle int64 `json:"subtitle"`
+			checkAnswer
+		}{sub, a}
+	} else {
+		return nil
+	}
+	b, _ := json.Marshal(ans)
+	return &pageFile{Status: http.StatusOK, Type: typeJS, Body: append(append([]byte(call), b...), ");\n"...)}
+}
