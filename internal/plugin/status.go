@@ -140,6 +140,7 @@ type syncOutcome struct {
 	Fix         SyncFix
 	Unconfirmed int
 	Synced      bool
+	NowID       int64 // the subtitle's id after the sync
 	CheckOnly   bool
 	// Misfit is set when the integrity check flagged the subtitle;
 	// TurnedDown when HolyArrs turned it down (WouldTurnDown: check only).

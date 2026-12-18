@@ -1,0 +1,246 @@
+package plugin
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Refreshing from the status page's "Could do with a refresh" list, with
+// refresh_from_list on. A subtitle the plugin is sure scores under
+// refreshActBelow can be turned down so HolyArrs looks for another (one
+// HolyArrs fetched from a site on its own, made by a person), or written
+// again from the audio (one this plugin wrote). Both go through HolyArrs's
+// turn-down, which History records. Subtitles chosen by hand, machine
+// translations and forced subtitles are only ever reported.
+//
+// The bar is far below the list's: on the 42-title evaluation every check
+// scoring under 40 with high sureness had most lines over a second off
+// (TestRefreshOnEvaluation).
+const (
+	refreshActBelow = 40
+	refreshPerRun   = 3  // subtitles one "Refresh the lowest" press acts on
+	refreshPerDay   = 10 // actions in any 24 hours, kept across restarts
+)
+
+// refreshAsk is the file a page loads to act: refresh-<report>.js for one
+// subtitle (its report's name: a subtitle id, or w<file id>-<language>),
+// or refresh-all.js for the lowest that qualify.
+var refreshAsk = regexp.MustCompile(`^refresh-(all|[1-9][0-9]{0,11}|w[1-9][0-9]{0,11}-[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?)\.js$`)
+
+// refreshAnswer is what the page shows after an action.
+type refreshAnswer struct {
+	Key string `json:"key"`
+	// State: "done", "would" (Check only), "off", "limited", "refused" or
+	// "failed".
+	State string `json:"state"`
+	Text  string `json:"text"`
+}
+
+// action says what a refresh would do to e: "turn down", "write again", or
+// "" when it is only reported.
+func (e indexEntry) action() string {
+	if e.Sure != "high" || e.Score >= refreshActBelow || e.Outcome == "failed" || e.Outcome == "turned down" || e.Outcome == "written again" {
+		return ""
+	}
+	switch e.Kind {
+	case "site":
+		return "turn down"
+	case "written":
+		return "write again"
+	}
+	return ""
+}
+
+// gen is a written subtitle's generation by its v1 key.
+func (a *app) gen(base string) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.st.Gens[base]
+}
+
+// refresh acts on the report named key ("all" for the lowest that
+// qualify), for the page's ask.
+func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
+	ans := refreshAnswer{Key: key}
+	if !a.set.RefreshList {
+		ans.State, ans.Text = "off", "Refresh subtitles that fit badly is off in this plugin's settings."
+		return ans
+	}
+	a.refreshMu.Lock()
+	defer a.refreshMu.Unlock()
+	now := a.clock()
+	a.mu.Lock()
+	kept := a.st.RefreshActs[:0]
+	for _, t := range a.st.RefreshActs {
+		// Times ahead of the clock (it was set back, or the state is bad)
+		// are dropped, not counted until they pass.
+		if age := now.Sub(time.UnixMilli(t)); age >= 0 && age < 24*time.Hour {
+			kept = append(kept, t)
+		}
+	}
+	a.st.RefreshActs = kept
+	left := max(refreshPerDay-len(kept), 0)
+	a.mu.Unlock()
+	if left <= 0 && !a.set.CheckOnly {
+		ans.State, ans.Text = "limited", fmt.Sprintf("%d subtitles were refreshed in the last 24 hours, the most. Try again later.", refreshPerDay)
+		return ans
+	}
+	// The whole list, so subtitles without a button can't crowd out ones
+	// with one.
+	list, _ := a.reports.refreshList(reportsKeep)
+	var todo []indexEntry
+	for _, e := range list {
+		if e.action() != "" && (key == "all" || strings.TrimSuffix(e.Key, ".json") == key) {
+			todo = append(todo, e)
+		}
+	}
+	n := min(refreshPerRun, left)
+	if a.set.CheckOnly {
+		n = refreshPerRun
+	}
+	if key != "all" {
+		n = min(n, 1)
+	}
+	if len(todo) == 0 {
+		ans.State, ans.Text = "refused", fmt.Sprintf("Nothing to refresh: only subtitles the plugin is sure score under %d are, and only ones from a site or written from the audio.", refreshActBelow)
+		return ans
+	}
+	todo = todo[:min(len(todo), n)]
+	var lines []string
+	done, refused := 0, 0
+	for _, e := range todo {
+		text, err := a.refreshOne(ctx, e)
+		switch {
+		case errors.Is(err, errRefreshRefused):
+			refused++
+			lines = append(lines, fmt.Sprintf("%s: %v.", e.File, err))
+		case err != nil:
+			lines = append(lines, fmt.Sprintf("%s: %v.", e.File, err))
+		default:
+			done++
+			lines = append(lines, text)
+		}
+	}
+	ans.Text = strings.Join(lines, " ")
+	switch {
+	case a.set.CheckOnly && done > 0:
+		ans.State = "would"
+	case done > 0:
+		ans.State = "done"
+	case refused == len(todo):
+		ans.State = "refused"
+	default:
+		ans.State = "failed"
+	}
+	return ans
+}
+
+// errRefreshRefused: the subtitle changed since its check, or isn't one
+// that may be refreshed. Nothing was done.
+var errRefreshRefused = errors.New("left as it is")
+
+// refreshOne turns down, or writes again, the subtitle of e, after
+// checking with HolyArrs that it is still the one checked.
+func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
+	if e.TitleID <= 0 || e.SubtitleID <= 0 {
+		return "", fmt.Errorf("%w: the plugin didn't see HolyArrs save it (it notes that while Line up saved subtitles is on)", errRefreshRefused)
+	}
+	files, err := a.ha.TitleSubtitles(ctx, e.TitleID)
+	if err != nil {
+		return "", fmt.Errorf("reading the title's subtitles: %w", err)
+	}
+	var row *SubRow
+	for _, f := range files {
+		for i := range f.Subtitles {
+			r := &f.Subtitles[i]
+			if r.FileID == e.FileID && r.State == "present" && (r.ID == e.SubtitleID || e.NowID != 0 && r.ID == e.NowID) {
+				row = r
+			}
+		}
+	}
+	if row == nil {
+		return "", fmt.Errorf("%w: it was replaced or removed since its check", errRefreshRefused)
+	}
+	why := fmt.Sprintf("fit score %d of 100 (%s), from the status page's refresh list", e.Score, e.Why)
+	switch e.action() {
+	case "turn down":
+		if row.Forced || row.Origin != "fetched" || row.SiteKey == nil || *row.SiteKey == "" || row.Made != nil {
+			return "", fmt.Errorf("%w: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down", errRefreshRefused)
+		}
+		if a.set.CheckOnly {
+			return fmt.Sprintf("Check only: would turn down %s (%s), so HolyArrs looks for another.", e.File, e.Language), nil
+		}
+		if err := a.ha.TurnDown(ctx, row.ID, "Whisper Subtitles: "+why); err != nil {
+			return "", fmt.Errorf("turning it down: %w", err)
+		}
+		a.refreshed(e, row.ID, "turned down", "turned down: "+why+"; HolyArrs looks for another")
+		return fmt.Sprintf("Turned down %s (%s); HolyArrs looks for another.", e.File, e.Language), nil
+	case "write again":
+		if row.Forced || row.Made == nil || *row.Made != madeTranscribed || row.SiteKey == nil {
+			return "", fmt.Errorf("%w: it isn't the subtitle this plugin wrote", errRefreshRefused)
+		}
+		k, err := parseKey(*row.SiteKey)
+		if err != nil {
+			return "", fmt.Errorf("%w: %v", errRefreshRefused, err)
+		}
+		if a.set.CheckOnly {
+			return fmt.Sprintf("Check only: would write %s (%s) again from the audio.", e.File, e.Language), nil
+		}
+		// The next search offers the next generation's key; the old one is
+		// turned down so HolyArrs looks again and takes it, or a better one.
+		base := k.base()
+		a.mu.Lock()
+		if a.st.Gens == nil {
+			a.st.Gens = map[string]int{}
+		}
+		prev := a.st.Gens[base]
+		next := max(prev, k.Gen) + 1
+		a.st.Gens[base] = next
+		a.saveLocked()
+		a.mu.Unlock()
+		if err := a.ha.TurnDown(ctx, row.ID, "Whisper Subtitles: "+why+"; written again from the audio"); err != nil {
+			a.mu.Lock()
+			if a.st.Gens[base] == next { // only our own step goes back
+				a.st.Gens[base] = prev
+				a.saveLocked()
+			}
+			a.mu.Unlock()
+			return "", fmt.Errorf("turning it down to write it again: %w", err)
+		}
+		a.refreshed(e, row.ID, "written again", "written again: "+why+"; HolyArrs searches again and this plugin writes a new one")
+		return fmt.Sprintf("Writing %s (%s) again: HolyArrs searches again, and this plugin writes a new one when HolyArrs takes it.", e.File, e.Language), nil
+	}
+	return "", fmt.Errorf("%w: only subtitles from a site or written from the audio are refreshed", errRefreshRefused)
+}
+
+// refreshed records an action: in the day's count, on the status page and
+// in the report's index entry, which takes it off the list.
+func (a *app) refreshed(e indexEntry, id int64, outcome, note string) {
+	now := a.clock()
+	a.mu.Lock()
+	a.st.RefreshActs = append(a.st.RefreshActs, now.UnixMilli())
+	a.saveLocked()
+	a.mu.Unlock()
+	a.reports.setOutcome(e.Key, outcome)
+	a.status.addSync(syncEntry{At: now.Unix(), TitleID: e.TitleID, SubtitleID: id, Language: e.Language, File: e.File, Outcome: outcome, Note: note})
+	a.logf("refresh list: %s (%s), subtitle %d: %s", e.File, e.Language, id, note)
+}
+
+// refreshFile answers a page's refresh ask, or nil when path isn't one.
+func (p *pageServer) refreshFile(ctx context.Context, path string) *pageFile {
+	m := refreshAsk.FindStringSubmatch(path)
+	if m == nil {
+		return nil
+	}
+	if p.refresh == nil {
+		return &pageFile{Status: http.StatusNotFound}
+	}
+	b, _ := json.Marshal(p.refresh(ctx, m[1]))
+	return &pageFile{Status: http.StatusOK, Type: typeJS, Body: append(append([]byte("whisperRefreshAnswer("), b...), ");\n"...)}
+}

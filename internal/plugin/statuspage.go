@@ -29,6 +29,7 @@ type statusSet struct {
 	CheckOnly  bool `json:"check_only"`
 	Recheck    bool `json:"recheck_synced"`
 	TurnDown   bool `json:"turn_down_misfits"`
+	Refresh    bool `json:"refresh_from_list"`
 }
 
 type statusServer struct {
@@ -67,7 +68,7 @@ var doingWords = [nPrios]string{prioMake: "writing", prioSync: "syncing", prioDe
 // statusData builds the status page's data.
 func (a *app) statusData() any {
 	d := statusData{Now: time.Now().Unix(),
-		Settings: statusSet{Sync: a.set.Sync, Transcribe: a.set.Transcribe, CheckOnly: a.set.CheckOnly, Recheck: a.set.RecheckSynced, TurnDown: a.set.TurnDown}}
+		Settings: statusSet{Sync: a.set.Sync, Transcribe: a.set.Transcribe, CheckOnly: a.set.CheckOnly, Recheck: a.set.RecheckSynced, TurnDown: a.set.TurnDown, Refresh: a.set.RefreshList}}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		d.Build = buildHash(info)
 	}
@@ -110,6 +111,11 @@ func (a *app) statusData() any {
 	d.Refresh = []indexEntry{}
 	if a.reports != nil {
 		d.Refresh, d.RefreshTotal = a.reports.refreshList(refreshMax)
+		for i := range d.Refresh {
+			if a.set.RefreshList {
+				d.Refresh[i].Action = d.Refresh[i].action()
+			}
+		}
 	}
 	var total dataPart
 	total, d.Data.Parts = dataUsage(a.dataDir)

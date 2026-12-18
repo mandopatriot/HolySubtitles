@@ -62,13 +62,23 @@ type offerKey struct {
 	Lang  string // two-letter base, as sent to Whisper
 	Size  int64
 	MTime int64 // Unix seconds
+	// Gen counts the times the subtitle was written again from the
+	// refresh list. HolyArrs never picks a turned-down key for the file
+	// again, so each one is a new key: v2:...:g<n>.
+	Gen int
 }
 
 func (k offerKey) String() string {
+	if k.Gen > 0 {
+		return fmt.Sprintf("v2:t%d:%s:%d:%d:g%d", k.Track, k.Lang, k.Size, k.MTime, k.Gen)
+	}
 	return fmt.Sprintf("v1:t%d:%s:%d:%d", k.Track, k.Lang, k.Size, k.MTime)
 }
 
-var keyRe = regexp.MustCompile(`^v1:t([0-9]{1,9}):([a-z]{2,3}):([0-9]{1,19}):(-?[0-9]{1,19})$`)
+// base is the key without its generation: what generations are kept by.
+func (k offerKey) base() string { k.Gen = 0; return k.String() }
+
+var keyRe = regexp.MustCompile(`^(?:v1:t([0-9]{1,9}):([a-z]{2,3}):([0-9]{1,19}):(-?[0-9]{1,19})|v2:t([0-9]{1,9}):([a-z]{2,3}):([0-9]{1,19}):(-?[0-9]{1,19}):g([1-9][0-9]{0,5}))$`)
 
 func parseKey(s string) (offerKey, error) {
 	m := keyRe.FindStringSubmatch(s)
@@ -77,14 +87,23 @@ func parseKey(s string) (offerKey, error) {
 	}
 	var k offerKey
 	var err error
-	if k.Track, err = strconv.ParseUint(m[1], 10, 64); err != nil {
+	// Groups 1-4 are a v1 key's track, language, size and time; 5-8 a v2
+	// key's, and 9 its generation.
+	f := m[1:5]
+	if m[1] == "" {
+		f = m[5:9]
+		if k.Gen, err = strconv.Atoi(m[9]); err != nil {
+			return offerKey{}, err
+		}
+	}
+	if k.Track, err = strconv.ParseUint(f[0], 10, 64); err != nil {
 		return offerKey{}, err
 	}
-	k.Lang = m[2]
-	if k.Size, err = strconv.ParseInt(m[3], 10, 64); err != nil {
+	k.Lang = f[1]
+	if k.Size, err = strconv.ParseInt(f[2], 10, 64); err != nil {
 		return offerKey{}, err
 	}
-	if k.MTime, err = strconv.ParseInt(m[4], 10, 64); err != nil {
+	if k.MTime, err = strconv.ParseInt(f[3], 10, 64); err != nil {
 		return offerKey{}, err
 	}
 	return k, nil

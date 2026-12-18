@@ -66,6 +66,9 @@ type syncReport struct {
 	// subtitleKind), and HolyArrsScore HolyArrs's own score of it.
 	Kind          string `json:"kind,omitempty"`
 	HolyArrsScore *int   `json:"holyarrs_score,omitempty"`
+	// NowID is the subtitle's id after the sync, which HolyArrs gives the
+	// synced file.
+	NowID int64 `json:"now_id,omitempty"`
 	// Score is how well the subtitle fits the audio, set when saved.
 	Score *fitScore `json:"score,omitempty"`
 }
@@ -74,7 +77,7 @@ type syncReport struct {
 // the status page shows, and who made the subtitle. The lines unsure at a
 // break come from the check, so a send that failed still counts them.
 func (rep *syncReport) finish(c Candidate, e syncEntry, o *syncOutcome, note string) {
-	rep.TitleID, rep.Outcome, rep.Note = c.TitleID, e.Outcome, note
+	rep.TitleID, rep.Outcome, rep.Note, rep.NowID = c.TitleID, e.Outcome, note, o.NowID
 	rep.Unconfirmed, rep.Kind, rep.HolyArrsScore, rep.Forced = o.Unconfirmed, subtitleKind(c), c.Score, c.Forced
 }
 

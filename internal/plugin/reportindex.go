@@ -20,12 +20,16 @@ const (
 	// scored 80 or more, ones left over a second off 50 or less.
 	refreshBelow = 70
 	refreshMax   = 100 // entries the status page gets
+	// indexSchema 2 added the ids the refresh actions need (now_id, and
+	// title and subtitle ids for written reports).
+	indexSchema = 2
 )
 
 // indexEntry is one report in the index.
 type indexEntry struct {
 	Key        string `json:"key"` // the report's file name
 	SubtitleID int64  `json:"subtitle_id,omitempty"`
+	NowID      int64  `json:"now_id,omitempty"` // the id after a sync
 	FileID     int64  `json:"file_id,omitempty"`
 	TitleID    int64  `json:"title_id,omitempty"`
 	File       string `json:"file"`
@@ -38,10 +42,16 @@ type indexEntry struct {
 	Score    int    `json:"score"`
 	Sure     string `json:"sure"`
 	Why      string `json:"why,omitempty"`
+	// Action is what the refresh list's button does ("turn down" or
+	// "write again"), set only for the status page (refresh.go).
+	Action string `json:"action,omitempty"`
 }
 
 type reportIndex struct {
-	Version int                    `json:"version"`
+	Version int `json:"version"`
+	// Schema is the entries' own layout, indexSchema; an older one is
+	// worked out again from the reports.
+	Schema  int                    `json:"schema"`
 	Entries map[string]*indexEntry `json:"entries"`
 }
 
@@ -50,7 +60,7 @@ func syncEntryOf(name string, rep *syncReport) *indexEntry {
 	if sc == nil {
 		sc = scoreSync(rep)
 	}
-	return &indexEntry{Key: name, SubtitleID: rep.SubtitleID, FileID: rep.FileID, TitleID: rep.TitleID, File: rep.File,
+	return &indexEntry{Key: name, SubtitleID: rep.SubtitleID, NowID: rep.NowID, FileID: rep.FileID, TitleID: rep.TitleID, File: rep.File,
 		Language: rep.Language, At: rep.At, Outcome: rep.Outcome, Kind: rep.Kind, HolyArrs: rep.HolyArrsScore,
 		Score: sc.Score, Sure: sc.Sure, Why: sc.Why}
 }
@@ -60,8 +70,12 @@ func writeEntryOf(name string, rep *writeReport) *indexEntry {
 	if sc == nil {
 		sc = scoreWrite(rep)
 	}
-	return &indexEntry{Key: name, FileID: rep.FileID, File: rep.File, Language: rep.Language, At: rep.At,
-		Outcome: "written", Kind: "written", Score: sc.Score, Sure: sc.Sure, Why: sc.Why}
+	outcome := rep.Outcome
+	if outcome == "" {
+		outcome = "written"
+	}
+	return &indexEntry{Key: name, FileID: rep.FileID, TitleID: rep.TitleID, SubtitleID: rep.SubtitleID, File: rep.File, Language: rep.Language,
+		At: rep.At, Outcome: outcome, Kind: "written", Score: sc.Score, Sure: sc.Sure, Why: sc.Why}
 }
 
 // loadIndex reads the index, or works it out again from the reports. The
@@ -72,11 +86,11 @@ func (s *reportStore) loadIndex() *reportIndex {
 	}
 	path := filepath.Join(filepath.Dir(s.dir), reportIndexName)
 	var x reportIndex
-	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &x) == nil && x.Version == scoreVersion && validIndex(x.Entries) {
+	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &x) == nil && x.Version == scoreVersion && x.Schema == indexSchema && validIndex(x.Entries) {
 		s.index = &x
 		return s.index
 	}
-	x = reportIndex{Version: scoreVersion, Entries: map[string]*indexEntry{}}
+	x = reportIndex{Version: scoreVersion, Schema: indexSchema, Entries: map[string]*indexEntry{}}
 	ents, _ := os.ReadDir(s.dir)
 	for _, e := range ents {
 		name := e.Name()
@@ -151,6 +165,33 @@ func (s *reportStore) indexLocked(key string, entry *indexEntry, pruned []string
 	s.saveIndex()
 }
 
+// setOutcome records what a refresh did to the report named key, in the
+// report and its index entry.
+func (s *reportStore) setOutcome(key, outcome string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	x := s.loadIndex()
+	if e := x.Entries[key]; e != nil {
+		e.Outcome = outcome
+		s.saveIndex()
+	}
+	var rep any
+	if id, lang, ok := parseWriteName(key); ok {
+		if r, ok := s.getWrite(id, lang); ok {
+			r.Outcome, rep = outcome, r
+		}
+	} else if id, err := strconv.ParseInt(strings.TrimSuffix(key, ".json"), 10, 64); err == nil {
+		if r, ok := s.get(id); ok {
+			r.Outcome, rep = outcome, r
+		}
+	}
+	if rep != nil {
+		if b, err := json.Marshal(rep); err == nil {
+			_ = writeFileAtomic(s.dir, key, b)
+		}
+	}
+}
+
 // refreshList is the subtitles that could do with a refresh, lowest score
 // first, at most n, and how many there are. A subtitle checked more than
 // once (a new id after a sync, or an upgrade under the same name for the
@@ -175,7 +216,7 @@ func (s *reportStore) refreshList(n int) ([]indexEntry, int) {
 	}
 	out := []indexEntry{}
 	for _, e := range newest {
-		if e.Sure != "none" && e.Score < refreshBelow && e.Outcome != "failed" && e.Outcome != "turned down" {
+		if e.Sure != "none" && e.Score < refreshBelow && e.Outcome != "failed" && e.Outcome != "turned down" && e.Outcome != "written again" {
 			out = append(out, e)
 		}
 	}

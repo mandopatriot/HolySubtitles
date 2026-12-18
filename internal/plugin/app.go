@@ -54,10 +54,12 @@ type app struct {
 	// time limit or a Whisper timeout.
 	retryWaits []time.Duration
 
-	mu       sync.Mutex
-	st       State
-	inFlight map[Job]bool
-	wake     chan struct{}
+	mu sync.Mutex
+	st State
+	// refreshMu runs one refresh-list action at a time, so its limits hold.
+	refreshMu sync.Mutex
+	inFlight  map[Job]bool
+	wake      chan struct{}
 	// clock is the time Check this title's subtitles limits go by.
 	clock func() time.Time
 
@@ -100,6 +102,7 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 	a.pages = newPageServer(ha, a.statusData, a.logf)
 	a.pages.check = a.menuCheck
 	a.pages.reports = a.reports
+	a.pages.refresh = a.refresh
 	k := &checker{ha: ha, queue: q, dataDir: dataDir, checkOnly: set.CheckOnly, turnDown: set.TurnDown, logf: a.logf, open: openVideo}
 	if set.ASRURL != "" {
 		w := newWhisper(set.ASRURL)
@@ -108,7 +111,7 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 		q.watchDown(w.Ready, a.logf)
 		if set.Transcribe {
 			a.detect = newLangDetector(dataDir, w, q, openVideo, a.logf)
-			s := &searcher{set: set, folders: folders, tracks: newTrackCache(openVideo), wait: searchWait, logf: a.logf, detect: a.detect}
+			s := &searcher{set: set, folders: folders, tracks: newTrackCache(openVideo), wait: searchWait, logf: a.logf, detect: a.detect, gen: a.gen}
 			mk := &maker{dataDir: dataDir, folders: folders, open: openVideo, asr: w, queue: q, cache: newMadeCache(dataDir), logf: a.logf, detect: a.detect, reports: a.reports}
 			a.site = newSiteServer(ha, s, mk, a.logf, a.jobTimeout)
 			a.site.done = func(e makeEntry) { a.status.addMake(e) }
@@ -621,11 +624,20 @@ func (a *app) referenceWritten(files []FileView, j Job) {
 				ref = r
 			}
 		}
-		if written == nil || ref == nil {
+		if written == nil {
 			return
 		}
 		rep, ok := a.reports.getWrite(f.FileID, written.Language)
-		if !ok || rep.Ref != nil {
+		if !ok {
+			return
+		}
+		// The ids the refresh list needs to write it again, saved now
+		// whatever the reference checks do.
+		if rep.SubtitleID != written.ID || rep.TitleID != j.TitleID {
+			rep.SubtitleID, rep.TitleID = written.ID, j.TitleID
+			a.reports.putWrite(rep)
+		}
+		if ref == nil || rep.Ref != nil {
 			return
 		}
 		read := func(rel string) ([]Cue, error) {
