@@ -1,0 +1,26 @@
+# Version updates once a week, minor and patch grouped into one PR, majors
+# each on their own. The cooldown waits for a release to settle: 5 days,
+# 14 for a new major. It doesn't apply to security updates, which open at
+# once.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]
+    cooldown:
+      default-days: 5
+      semver-major-days: 14
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      go-minor-and-patch:
+        update-types: [minor, patch]
+    cooldown:
+      default-days: 5
+      semver-major-days: 14
