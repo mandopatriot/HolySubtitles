@@ -129,6 +129,7 @@ func TestScoreSyncParts(t *testing.T) {
 func TestScoreSyncNone(t *testing.T) {
 	for name, rep := range map[string]*syncReport{
 		"3 windows":  scoreRep("words", 0, 0, 0),
+		"forced":     {Timing: "words", Forced: true, Windows: scoreRep("words", repeat(12, -2500)...).Windows},
 		"no windows": {Timing: "words"},
 		"none matched": {Timing: "words", Windows: []reportWindow{{State: "no match"}, {State: "no match"}, {State: "no match"},
 			{State: "no match"}, {State: "language"}}},
@@ -211,8 +212,14 @@ func TestRefreshList(t *testing.T) {
 	check(newReportStore(dir, t.Logf), "read back")
 	// An index from older weights, or none, is worked out again.
 	p := filepath.Join(dir, reportIndexName)
-	os.WriteFile(p, []byte(`{"version":0,"entries":{}}`), 0o600)
+	if err := os.WriteFile(p, []byte(`{"version":0,"entries":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	check(newReportStore(dir, t.Logf), "older version")
+	if err := os.WriteFile(p, []byte(`{"version":1,"entries":{"1.json":null}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check(newReportStore(dir, t.Logf), "an entry missing")
 	os.Remove(p)
 	check(newReportStore(dir, t.Logf), "no index")
 	if _, err := os.Stat(p); err != nil {
@@ -222,6 +229,11 @@ func TestRefreshList(t *testing.T) {
 	s.remove(1)
 	want = want[1:]
 	check(s, "after remove")
+	// Its file already gone, a report still leaves the index.
+	os.Remove(filepath.Join(s.dir, "3.json"))
+	s.remove(3)
+	want = []string{"w30-en.json/55", "w31-en.json/62"}
+	check(s, "after remove of a missing file")
 	if l, _ := newReportStore(t.TempDir(), t.Logf).refreshList(10); l == nil || len(l) != 0 {
 		t.Errorf("empty store: %#v, want an empty list", l)
 	}
@@ -261,7 +273,10 @@ func TestReportScoredOnRead(t *testing.T) {
 	os.MkdirAll(s.dir, 0o700)
 	os.WriteFile(filepath.Join(s.dir, "9.json"), b, 0o600)
 	got, ok := s.get(9)
-	if !ok || got.Score == nil || got.Score.Score != 40 || got.Score.Parts[0].Part != "timing" {
+	if !ok {
+		t.Fatal("report 9 not read back")
+	}
+	if got.Score == nil || got.Score.Score != 40 || got.Score.Parts[0].Part != "timing" {
 		t.Errorf("read back: %+v", got.Score)
 	}
 }

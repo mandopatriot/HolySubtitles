@@ -434,11 +434,13 @@ Downloads and History, and can be moved from there. It shows:
   Library, and **Report** opens the subtitle's newest report (see
   [Reports](#reports)).
 - **Could do with a refresh:** the subtitles whose [fit score](#fit-score)
-  is under 70, lowest first: the 20 lowest, and **Show all** for up to
-  100. Each shows its language, who made it (from a site, machine-made,
-  chosen by hand, or written from the audio), HolyArrs's own score, how
-  sure the fit score is, what took off the most points, and **Report**. A
-  subtitle checked more than once counts by its newest check. The list
+  is under 70, lowest first, leaving out checks that failed and subtitles
+  turned down since: the 20 lowest, and **Show all** for up to 100. Each
+  shows its language, who made it (from a site, machine-made, chosen by
+  hand, or written from the audio), HolyArrs's own score when it has one,
+  how sure the fit score is, what took off the most points, and, on
+  HolyArrs 1.4.0 and newer, **Report**. A subtitle checked more than once
+  counts by its newest check. The list
   changes nothing; it's for you to look at.
 - **Recent transcriptions:** the newest 50, with how many lines each got
   and how long it took, or why it failed.
@@ -565,7 +567,8 @@ together and 2 for each word held over a silence, each kind at most 15.
 With a subtitle a person made to compare with, it also loses 2 for each
 30 s of missing dialogue, at most 20.
 
-How sure the score is shows beside it and is never folded in. It is
+Forced subtitles hold only some lines on purpose and get no score. How
+sure the score is shows beside it and is never folded in. It is
 **sure** with 8 or more windows heard in the language and lines matched in
 6 or more, and **check again** with fewer. Under 4 windows heard there is
 no score: a film with little speech isn't a bad subtitle, only one that

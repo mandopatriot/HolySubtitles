@@ -72,7 +72,7 @@ func (s *reportStore) loadIndex() *reportIndex {
 	}
 	path := filepath.Join(filepath.Dir(s.dir), reportIndexName)
 	var x reportIndex
-	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &x) == nil && x.Version == scoreVersion && x.Entries != nil {
+	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &x) == nil && x.Version == scoreVersion && validIndex(x.Entries) {
 		s.index = &x
 		return s.index
 	}
@@ -100,6 +100,19 @@ func (s *reportStore) loadIndex() *reportIndex {
 	return s.index
 }
 
+// validIndex: every entry is there and filed under its own key.
+func validIndex(m map[string]*indexEntry) bool {
+	if m == nil {
+		return false
+	}
+	for k, e := range m {
+		if e == nil || e.Key != k {
+			return false
+		}
+	}
+	return true
+}
+
 // parseWriteName reads w<file id>-<language>.json.
 func parseWriteName(name string) (int64, string, bool) {
 	id, lang, ok := strings.Cut(strings.TrimSuffix(strings.TrimPrefix(name, "w"), ".json"), "-")
@@ -107,15 +120,19 @@ func parseWriteName(name string) (int64, string, bool) {
 	return n, lang, ok && err == nil && n > 0 && writeLangRe.MatchString(lang)
 }
 
-// saveIndex writes the index; a failure only means it is worked out again
-// at the next start. The caller holds s.mu.
+// saveIndex writes the index. When that fails the old file is removed, so
+// the next start works the index out again rather than trusting a stale
+// one. The caller holds s.mu.
 func (s *reportStore) saveIndex() {
 	b, err := json.Marshal(s.index)
 	if err == nil {
 		err = writeFileAtomic(filepath.Dir(s.dir), reportIndexName, b)
 	}
-	if err != nil && s.logf != nil {
-		s.logf("saving the report index: %v", err)
+	if err != nil {
+		_ = os.Remove(filepath.Join(filepath.Dir(s.dir), reportIndexName))
+		if s.logf != nil {
+			s.logf("saving the report index: %v", err)
+		}
 	}
 }
 

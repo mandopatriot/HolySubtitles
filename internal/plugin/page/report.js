@@ -120,7 +120,7 @@
     if (sc.sure === 'none') { box.appendChild(el('p', 'small muted', 'No fit score: ' + (sc.why || 'not enough to judge') + '.')); return box; }
     var s = num(sc.score), p = el('p', 'small');
     p.appendChild(el('span', 'pill ' + (s >= 80 ? 'ok' : s >= 50 ? 'wait' : 'fail'), s + ' / 100'));
-    p.appendChild(document.createTextNode(' Fit to the audio' + (sc.sure === 'high' ? '' : ' (check again: few windows agreed)') + (sc.why && s < 100 ? '. Most points off: ' + sc.why + '.' : '.')));
+    p.appendChild(document.createTextNode(' Fit to the audio' + (sc.sure === 'high' ? '' : ' (check again: judged on few windows)') + (sc.why && s < 100 ? '. Most points off: ' + sc.why + '.' : '.')));
     box.appendChild(p);
     var parts = (sc.parts || []).filter(function (x) { return num(x.points) >= 0.5; });
     if (parts.length) {

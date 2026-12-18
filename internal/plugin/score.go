@@ -157,6 +157,9 @@ func scoreSync(rep *syncReport) *fitScore {
 		}
 		return s
 	}
+	if rep.Forced {
+		return noScore("a forced subtitle holds only some lines on purpose")
+	}
 	if lang < scoreSomeWindows || len(measured) == 0 {
 		return noScore("too little speech heard to judge")
 	}

@@ -338,7 +338,8 @@
     // are built again.
     var had = document.activeElement, key = had && had.getAttribute && had.getAttribute('data-key');
     renderServer(d); renderQueue(d); renderRefresh(d); renderSyncs(d); renderMakes(d); renderData(d);
-    if (key && document.activeElement !== had) {
+    // Only when the focus was lost: a list that put it back itself keeps it.
+    if (key && (!document.activeElement || document.activeElement === document.body)) {
       var again = Array.prototype.filter.call($('content').querySelectorAll('[data-key]'), function (b) { return b.getAttribute('data-key') === key; })[0];
       if (again) again.focus();
     }

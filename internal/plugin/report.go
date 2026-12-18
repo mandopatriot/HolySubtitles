@@ -60,6 +60,8 @@ type syncReport struct {
 	// Unconfirmed is the most lines at any one break the check couldn't
 	// place for sure.
 	Unconfirmed int `json:"unconfirmed,omitempty"`
+	// Forced subtitles hold only some lines on purpose: they get no score.
+	Forced bool `json:"forced,omitempty"`
 	// Kind is who made the subtitle and how HolyArrs got it (see
 	// subtitleKind), and HolyArrsScore HolyArrs's own score of it.
 	Kind          string `json:"kind,omitempty"`
@@ -69,10 +71,11 @@ type syncReport struct {
 }
 
 // finish adds what the job knows after the check: the title, the outcome
-// the status page shows, and who made the subtitle.
-func (rep *syncReport) finish(c Candidate, e syncEntry, note string) {
+// the status page shows, and who made the subtitle. The lines unsure at a
+// break come from the check, so a send that failed still counts them.
+func (rep *syncReport) finish(c Candidate, e syncEntry, o *syncOutcome, note string) {
 	rep.TitleID, rep.Outcome, rep.Note = c.TitleID, e.Outcome, note
-	rep.Unconfirmed, rep.Kind, rep.HolyArrsScore = e.Unconfirmed, subtitleKind(c), c.Score
+	rep.Unconfirmed, rep.Kind, rep.HolyArrsScore, rep.Forced = o.Unconfirmed, subtitleKind(c), c.Score, c.Forced
 }
 
 // subtitleKind: "site" for one HolyArrs fetched from a site on its own and
@@ -345,9 +348,8 @@ func (s *reportStore) remove(id int64) {
 		name := strconv.FormatInt(id, 10) + ".json"
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if os.Remove(filepath.Join(s.dir, name)) == nil {
-			s.indexLocked(name, nil, nil)
-		}
+		_ = os.Remove(filepath.Join(s.dir, name))
+		s.indexLocked(name, nil, nil) // also when the file was already gone
 	}
 }
 
