@@ -67,6 +67,9 @@ func checkRow(r SubRow, kind string, set Settings, manual bool, ours map[int64]b
 	case r.Origin != "fetched" && r.Origin != "by_hand":
 		// HolyArrs's Sync accepts any beside file, but a file HolyArrs did not
 		// save is the owner's; it is never changed here.
+		if r.Origin == "found" {
+			return rule("HolyArrs did not save it: it was already beside the video")
+		}
 		return rule("HolyArrs did not save it (origin %s)", r.Origin)
 	case len(r.Sync) > 0 && !(set.RecheckSynced && ours[r.ID]):
 		if ours[r.ID] {

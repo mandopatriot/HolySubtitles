@@ -73,27 +73,56 @@
   // Reading the list queues nothing. Only plain ids reach a file name.
   var said = {};
   function el(tag, c, text) { var e = document.createElement(tag); if (c) e.className = c; if (text != null) e.textContent = String(text); return e; }
+  // "English · hearing impaired": the language's name where the browser
+  // knows it, else its code.
+  var names = null;
+  try { names = new Intl.DisplayNames(['en'], { type: 'language' }); } catch (e) { names = null; }
+  function langName(code) {
+    var c = String(code || '');
+    if (!c) return 'Unknown language';
+    try { return (names && names.of(c)) || c; } catch (e) { return c; }
+  }
+  function subWords(r) {
+    return [langName(r.language), r.hi ? 'hearing impaired' : '', r.forced ? 'forced' : ''].filter(Boolean).join(' · ');
+  }
   window.whisperCheckList = function (d) {
     var ul = $('subs');
     while (ul.firstChild) ul.removeChild(ul.firstChild);
     if (!d || typeof d !== 'object' || d.title !== id) return;
     $('subs-card').hidden = false;
     if (d.error) { ul.appendChild(el('li', 'empty', d.error)); return; }
-    var rows = Array.isArray(d.rows) ? d.rows : [];
+    // The same bound as the file name the plugin answers: 1 to 12 digits.
+    var rows = (Array.isArray(d.rows) ? d.rows : []).filter(function (r) {
+      return r && Number.isSafeInteger(r.id) && r.id > 0 && r.id <= 999999999999;
+    });
     if (!rows.length) { ul.appendChild(el('li', 'empty', 'HolyArrs has no subtitle file beside this title’s videos.')); return; }
     rows.forEach(function (r) {
-      // The same bound as the file name the plugin answers: 1 to 12 digits.
-      if (!r || !Number.isSafeInteger(r.id) || r.id <= 0 || r.id > 999999999999) return;
-      var li = el('li');
-      li.appendChild(el('div', 'name', r.video || ''));
-      var b = el('button', 'link', 'Check');
-      b.type = 'button';
-      b.disabled = !r.ok;
-      b.setAttribute('data-sub', String(r.id));
-      b.addEventListener('click', function () { checkOne(r.id, b); });
-      li.appendChild(b);
-      li.appendChild(el('div', 'meta', [r.file, r.language, r.forced ? 'forced' : '', r.hi ? 'hearing impaired' : ''].filter(Boolean).join(' · ')));
-      var note = el('div', 'note', r.ok ? '' : r.why || '');
+      var li = el('li', 'sub');
+      // The video in a few words, the subtitle by language; the full file
+      // names only on hover.
+      var label = typeof r.label === 'string' ? r.label : '';
+      var name = el('div', 'name', label || subWords(r));
+      name.title = label ? String(r.video || '') : String(r.file || '');
+      li.appendChild(name);
+      // Only a subtitle the plugin can queue gets a Check button.
+      if (r.ok) {
+        var b = el('button', 'act sm', 'Check');
+        b.type = 'button';
+        b.setAttribute('data-sub', String(r.id));
+        b.setAttribute('aria-label', 'Check ' + (label ? label + ', ' : '') + subWords(r));
+        b.addEventListener('click', function () { checkOne(r.id, b); });
+        li.appendChild(b);
+      }
+      if (label) {
+        var meta = el('div', 'meta', subWords(r));
+        meta.title = String(r.file || '');
+        li.appendChild(meta);
+      }
+      if (!r.ok) {
+        var why = String(r.why || 'it can’t be checked');
+        li.appendChild(el('div', r.waits ? 'badge info' : 'badge', r.waits ? why.charAt(0).toUpperCase() + why.slice(1) : 'Can’t check: ' + why));
+      }
+      var note = el('div', 'note', '');
       note.setAttribute('data-note', String(r.id));
       li.appendChild(note);
       ul.appendChild(li);

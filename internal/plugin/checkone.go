@@ -18,7 +18,8 @@ import (
 // One subtitle at a time from "Check this title's subtitles". HolyArrs offers
 // plugin pages on a movie's or show's menu only (episodes:
 // HolyArrs/HolyArrs#2516), so for a show the page lists every episode's
-// subtitles, each with its own Check button. The list is read when the page
+// subtitles by episode, each it can check with its own Check button. The
+// list is read when the page
 // opens (check-list-<title id>.js answers whisperCheckList); a button loads
 // check-<title id>-<subtitle id>.js, which queues that subtitle alone and
 // answers whisperCheckOneAnswer. The whole-title button stays.
@@ -28,20 +29,28 @@ var (
 )
 
 // checkListMax is the most subtitles the list holds; a long show's are
-// listed by video name, and the rest are left to the whole-title button.
+// listed in episode order, and the rest are left to the whole-title button.
 const checkListMax = 500
 
 // checkRowView is one subtitle on the page's list.
 type checkRowView struct {
-	ID       int64  `json:"id"`
+	ID int64 `json:"id"`
+	// Label names the video in a few words: an episode's "S01E04 · Beloved",
+	// a Version's name, or the video's file name when nothing shorter tells
+	// it apart; "" for a movie's only video.
+	Label    string `json:"label"`
 	Video    string `json:"video"` // the video's file name only
 	File     string `json:"file"`  // the subtitle's file name only
 	Language string `json:"language"`
 	Forced   bool   `json:"forced,omitempty"`
 	HI       bool   `json:"hi,omitempty"`
-	// OK: Check can queue it. Why says why not, or that it waits.
-	OK  bool   `json:"ok"`
-	Why string `json:"why,omitempty"`
+	// OK: Check can queue it. Why says why not; Waits, that it is only
+	// waiting (queued, or asked for a moment ago) and can be checked later.
+	OK    bool   `json:"ok"`
+	Why   string `json:"why,omitempty"`
+	Waits bool   `json:"waits,omitempty"`
+	// season and episode order a show's rows.
+	season, episode int
 }
 
 // checkList is the page's list for a title.
@@ -50,6 +59,33 @@ type checkList struct {
 	Rows  []checkRowView `json:"rows"`
 	More  int            `json:"more,omitempty"` // left out over checkListMax
 	Error string         `json:"error,omitempty"`
+}
+
+// EpisodeInfo is the part of GET /api/v1/titles/{id}/episodes the plugin
+// reads.
+type EpisodeInfo struct {
+	ID      int64  `json:"id"`
+	Season  int    `json:"season"`
+	Episode int    `json:"episode"`
+	Name    string `json:"name"`
+}
+
+// Episodes calls GET /api/v1/titles/{id}/episodes (library.read).
+func (h *HolyArrs) Episodes(ctx context.Context, titleID int64) ([]EpisodeInfo, error) {
+	var out struct {
+		Episodes []EpisodeInfo `json:"episodes"`
+	}
+	err := h.do(ctx, http.MethodGet, "/api/v1/titles/"+strconv.FormatInt(titleID, 10)+"/episodes", nil, &out)
+	return out.Episodes, err
+}
+
+// episodeLabel is "S01E04 · Beloved", or "S01E04" with no name.
+func episodeLabel(e EpisodeInfo) string {
+	l := fmt.Sprintf("S%02dE%02d", e.Season, e.Episode)
+	if n := strings.TrimSpace(e.Name); n != "" {
+		l += " · " + n
+	}
+	return l
 }
 
 // menuList lists a title's subtitles for the page, with whether each can be
@@ -66,6 +102,28 @@ func (a *app) menuList(ctx context.Context, id int64) checkList {
 		a.logf("title %d: listing its subtitles for the check page: %v", id, err)
 		out.Error = "HolyArrs didn't answer. Open this page again in a moment."
 		return out
+	}
+	// A show's rows are named by episode. Without the episode list they
+	// fall back to the video's file name.
+	eps := map[int64]EpisodeInfo{}
+	t, err := a.ha.Title(ctx, id)
+	switch {
+	case err != nil:
+		// As Check would: unsure what the title is, nothing is offered.
+		a.logf("title %d: reading it for the check page: %v", id, err)
+		out.Error = "HolyArrs didn't answer. Open this page again in a moment."
+		return out
+	case t.ID != id || t.Kind != "movie" && t.Kind != "show":
+		out.Error = "Only a movie's or show's subtitles can be checked."
+		return out
+	case t.Kind == "show":
+		list, err := a.ha.Episodes(ctx, id)
+		if err != nil {
+			a.logf("title %d: reading its episodes for the check page: %v", id, err)
+		}
+		for _, e := range list {
+			eps[e.ID] = e
+		}
 	}
 	ours := a.ours()
 	// What menuCheckOne would answer "already" to: the subtitle or the
@@ -90,20 +148,30 @@ func (a *app) menuList(ctx context.Context, id int64) checkList {
 	}
 	a.mu.Unlock()
 	for _, f := range files {
+		label, season, episode := f.VersionLabel, 0, 0
+		if e, ok := eps[f.ItemID]; ok {
+			label, season, episode = episodeLabel(e), e.Season, e.Episode
+			if f.VersionLabel != "" {
+				label += " · " + f.VersionLabel
+			}
+		} else if label == "" && (len(files) > 1 || t.Kind == "show") {
+			label = path.Base(f.RelativePath)
+		}
 		for _, r := range f.Subtitles {
 			if r.Place != "beside" || r.State != "present" || r.RelativePath == nil || *r.RelativePath == "" {
 				continue
 			}
-			v := checkRowView{ID: r.ID, Video: path.Base(f.RelativePath), File: path.Base(*r.RelativePath), Language: r.Language, Forced: r.Forced, HI: r.HearingImpaired}
+			v := checkRowView{ID: r.ID, Label: label, Video: path.Base(f.RelativePath), File: path.Base(*r.RelativePath),
+				Language: r.Language, Forced: r.Forced, HI: r.HearingImpaired, season: season, episode: episode}
 			switch err := checkRow(r, "", a.set, true, ours); {
 			case f.RelativePath == "":
 				v.Why = "its video has no path"
 			case err != nil:
 				v.Why = strings.TrimPrefix(err.Error(), errRule.Error()+": ")
 			case whole || waiting[fmt.Sprintf("%d/%s", f.FileID, *r.RelativePath)]:
-				v.Why = "queued or being checked"
+				v.Why, v.Waits = "queued or being checked", true
 			case hasKey(recent, r.ID):
-				v.Why = "queued from this page " + agoWords(recent[r.ID]) + "; it can be asked for again after 10 minutes"
+				v.Why, v.Waits = "queued from this page "+agoWords(recent[r.ID])+"; it can be asked for again after 10 minutes", true
 			default:
 				v.OK = true
 			}
@@ -111,10 +179,18 @@ func (a *app) menuList(ctx context.Context, id int64) checkList {
 		}
 	}
 	sort.SliceStable(out.Rows, func(i, j int) bool {
-		if out.Rows[i].Video != out.Rows[j].Video {
-			return out.Rows[i].Video < out.Rows[j].Video
+		x, y := out.Rows[i], out.Rows[j]
+		switch {
+		case x.season != y.season:
+			return x.season < y.season
+		case x.episode != y.episode:
+			return x.episode < y.episode
+		case x.Label != y.Label:
+			return x.Label < y.Label
+		case x.Video != y.Video:
+			return x.Video < y.Video
 		}
-		return out.Rows[i].File < out.Rows[j].File
+		return x.File < y.File
 	})
 	if len(out.Rows) > checkListMax {
 		out.More, out.Rows = len(out.Rows)-checkListMax, out.Rows[:checkListMax]

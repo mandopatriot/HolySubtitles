@@ -72,8 +72,12 @@ type ScorePart struct {
 
 // FileView is one video file of a title with its subtitles (subtitles.FileView).
 type FileView struct {
-	FileID       int64    `json:"file_id"`
-	RelativePath string   `json:"relative_path"` // the video, inside its Library folder
+	FileID       int64  `json:"file_id"`
+	RelativePath string `json:"relative_path"` // the video, inside its Library folder
+	// ItemID is the episode (or the movie) the file is of, VersionLabel
+	// its Version's name, if any.
+	ItemID       int64    `json:"item_id"`
+	VersionLabel string   `json:"version_label"`
 	Subtitles    []SubRow `json:"subtitles"`
 }
 

@@ -409,15 +409,20 @@ page shows how each one went, and the log says
   page says so and queues nothing.
 
 Under **One at a time**, the page also lists the title's subtitles, each
-with its own **Check** button. For a show that is every episode's, by
-video name (up to 500; **Check now** covers any past that), so one
-episode can be checked without the whole show:
-HolyArrs offers plugin pages on a movie's or show's menu, not an
-episode's (asked for in HolyArrs/HolyArrs#2516). A subtitle that can't be
-checked has its **Check** button turned off and says why: HolyArrs didn't
-save it, its timing was already changed, it was written from the audio,
-it or the whole title is already queued, or it was queued from the page
-in the last 10 minutes. Reading the list queues nothing. A **Check** press counts toward
+it can check with its own **Check** button. For a show that is every
+episode's, in episode order and named like `S01E04 · Beloved` (up to 500;
+**Check now** covers any past that), so one episode can be checked
+without the whole show: HolyArrs offers plugin pages on a movie's or
+show's menu, not an episode's (asked for in HolyArrs/HolyArrs#2516). Each
+subtitle shows its language, such as `English · hearing impaired`; the
+full file names show on hover. The episode names come from HolyArrs's
+episode list (`GET /api/v1/titles/{id}/episodes`, under `library.read`);
+without it, a row is named by its video's Version, if HolyArrs gave it a
+name, or else by the video's file name. A subtitle that can't be
+checked has no **Check** button and a tag saying why: HolyArrs didn't
+save it, its timing was already changed, or it was written from the
+audio. One that is already queued, or was queued from the page in the
+last 10 minutes, says so instead. Reading the list queues nothing. A **Check** press counts toward
 the same 10 asks an hour, and the same subtitle asked for again within 10
 minutes answers that it already was. The log says
 `title 7, file 70, Film/Film.en.srt (checked by hand): queued for a check from its title's page`.
