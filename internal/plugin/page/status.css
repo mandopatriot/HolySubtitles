@@ -100,3 +100,5 @@ svg.tl { width: 100%; height: 64px; display: block; margin: 8px 0 4px; }
 .tl-win.tl-none { fill: var(--text-muted); opacity: 0.45; } .tl-win.tl-other { fill: var(--text-muted); opacity: 0.2; }
 .tl-break { stroke: var(--info); stroke-width: 2; stroke-dasharray: 4 3; }
 ul.spots li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.score .pill { margin-right: 6px; }
+.score ul.spots .num { font-variant-numeric: tabular-nums; min-width: 2.5em; }

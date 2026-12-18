@@ -16,7 +16,11 @@ type statusData struct {
 	Queue    statusQueue  `json:"queue"`
 	Syncs    []syncEntry  `json:"syncs"`
 	Makes    []makeEntry  `json:"makes"`
-	Data     statusDisk   `json:"data"`
+	// Refresh is the subtitles that could do with a refresh (lowest fit
+	// score first, at most refreshMax), of RefreshTotal.
+	Refresh      []indexEntry `json:"refresh"`
+	RefreshTotal int          `json:"refresh_total"`
+	Data         statusDisk   `json:"data"`
 }
 
 type statusSet struct {
@@ -103,6 +107,10 @@ func (a *app) statusData() any {
 		d.Queue.ChecksWaiting = a.detect.waiting()
 	}
 	d.Syncs, d.Makes = a.status.recent()
+	d.Refresh = []indexEntry{}
+	if a.reports != nil {
+		d.Refresh, d.RefreshTotal = a.reports.refreshList(refreshMax)
+	}
 	var total dataPart
 	total, d.Data.Parts = dataUsage(a.dataDir)
 	d.Data.Total, d.Data.TotalApprox = total.Bytes, total.Approx
