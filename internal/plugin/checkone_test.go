@@ -28,12 +28,13 @@ func TestMenuList(t *testing.T) {
 	if l.Error != "" || len(l.Rows) != 1 {
 		t.Fatalf("list: %+v", l)
 	}
-	if r := l.Rows[0]; r.ID != 700 || !r.OK || r.Video != "Film.mkv" || r.File != "Film.en.srt" || r.Language != "en" {
+	// A movie's only video needs no label.
+	if r := l.Rows[0]; r.ID != 700 || !r.OK || r.Label != "" || r.Video != "Film.mkv" || r.File != "Film.en.srt" || r.Language != "en" || r.Waits {
 		t.Errorf("row: %+v", r)
 	}
 	// Queued: listed, but its button waits.
 	a.st.Pending = []Job{{TitleID: 7, FileID: 70, Path: "Film/Film.en.srt", Manual: true}}
-	if r := a.menuList(ctx, 7).Rows[0]; r.OK || r.Why != "queued or being checked" {
+	if r := a.menuList(ctx, 7).Rows[0]; r.OK || r.Why != "queued or being checked" || !r.Waits {
 		t.Errorf("queued row: %+v", r)
 	}
 	// The whole title queued: the same.
@@ -44,19 +45,51 @@ func TestMenuList(t *testing.T) {
 	// Queued from the page 4 minutes ago and done: waits out the 10 minutes.
 	a.st.Pending = nil
 	a.st.MenuSubQueued = map[int64]int64{700: a.clock().Add(-4 * time.Minute).UnixMilli()}
-	if r := a.menuList(ctx, 7).Rows[0]; r.OK || !strings.Contains(r.Why, "queued from this page 4 minutes ago") {
+	if r := a.menuList(ctx, 7).Rows[0]; r.OK || !r.Waits || !strings.Contains(r.Why, "queued from this page 4 minutes ago") {
 		t.Errorf("recently queued: %+v", r)
 	}
 	// Already synced once: listed with why.
 	row := siteRow()
 	row.Sync = map[string]any{"offset_ms": 900}
 	a, _, _ = oneRig(t, row)
-	if r := a.menuList(ctx, 7).Rows[0]; r.OK || r.Why != "its timing was already changed once" {
+	if r := a.menuList(ctx, 7).Rows[0]; r.OK || r.Waits || r.Why != "its timing was already changed once" {
 		t.Errorf("synced row: %+v", r)
+	}
+	// A file that was already beside the video.
+	row = siteRow()
+	row.Origin = "found"
+	a, _, _ = oneRig(t, row)
+	if r := a.menuList(ctx, 7).Rows[0]; r.OK || r.Waits || r.Why != "HolyArrs did not save it: it was already beside the video" {
+		t.Errorf("found row: %+v", r)
 	}
 	// A title HolyArrs doesn't have.
 	if l := a.menuList(ctx, 8); l.Error == "" || len(l.Rows) != 0 {
 		t.Errorf("unknown title: %+v", l)
+	}
+}
+
+// A show's rows are named by episode, and fall back to the video's file
+// name when the episode list can't be read.
+func TestMenuListShow(t *testing.T) {
+	ctx := context.Background()
+	a, ft, _ := oneRig(t, siteRow())
+	ft.kind = "show"
+	ft.episodes = []EpisodeInfo{{ID: 76, Season: 1, Episode: 3}, {ID: 77, Season: 1, Episode: 4, Name: "Beloved"}}
+	if r := a.menuList(ctx, 7).Rows[0]; !r.OK || r.Label != "S01E04 · Beloved" || r.Video != "Film.mkv" || r.season != 1 || r.episode != 4 {
+		t.Errorf("episode row: %+v", r)
+	}
+	ft.episodes = []EpisodeInfo{{ID: 77, Season: 2, Episode: 10}}
+	if r := a.menuList(ctx, 7).Rows[0]; r.Label != "S02E10" {
+		t.Errorf("no name: %+v", r)
+	}
+	ft.episodes = nil
+	if r := a.menuList(ctx, 7).Rows[0]; !r.OK || r.Label != "Film.mkv" {
+		t.Errorf("no episode: %+v", r)
+	}
+	// Not a movie or show: nothing listed.
+	ft.kind = "artist"
+	if l := a.menuList(ctx, 7); l.Error == "" || len(l.Rows) != 0 {
+		t.Errorf("artist: %+v", l)
 	}
 }
 

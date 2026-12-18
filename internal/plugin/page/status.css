@@ -41,6 +41,8 @@ h2 { font-size: 17px; font-weight: 600; margin: 0 0 12px; }
 .small { font-size: 13px; }
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .card { background: var(--surface-2); border-radius: var(--radius); padding: 18px 20px; min-width: 0; }
+/* Cards stacked straight in main (the title-check page) keep the grid's gap. */
+main > .card + .card { margin-top: 16px; }
 .wide { grid-column: 1 / -1; }
 .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--surface-3); white-space: nowrap; }
@@ -76,6 +78,11 @@ details.note summary { cursor: pointer; }
 details.note summary::marker { color: var(--text-muted); }
 details.note .more { margin-top: 4px; }
 .empty { color: var(--text-muted); font-size: 14px; margin: 0; }
+.act.sm { padding: 6px 14px; font-size: 14px; border-radius: 9px; align-self: start; }
+/* Why a subtitle can't be checked: a muted tag, set apart from its names. */
+.badge { grid-column: 1 / -1; justify-self: start; max-width: 100%; padding: 3px 10px; border-radius: 10px; font-size: 12px; font-weight: 550; line-height: 1.4; background: var(--surface-3); color: var(--text-muted); overflow-wrap: anywhere; }
+.badge.info { color: var(--info); }
+ul.list li.sub .note:empty { display: none; }
 .bars { display: grid; gap: 8px; }
 .bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; font-size: 13px; }
 .bar span:last-child { font-variant-numeric: tabular-nums; color: var(--text-muted); }
