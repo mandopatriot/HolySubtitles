@@ -250,8 +250,12 @@ func (p *pageServer) ask(ctx context.Context, path string) pageFile {
 // json.Marshal escapes <, >, & and the line separators, so a line's text
 // can't end the script.
 func (p *pageServer) report(ctx context.Context, path string) *pageFile {
+	// Names are read within labelWait, as for the status page: a slow
+	// HolyArrs leaves the report unnamed rather than unanswered.
+	ctx, cancel := context.WithTimeout(ctx, labelWait)
+	defer cancel()
 	named := func(r *syncReport) {
-		if p.label != nil {
+		if p.label != nil && ctx.Err() == nil {
 			r.Label = p.label(ctx, r.TitleID, r.FileID)
 		}
 	}

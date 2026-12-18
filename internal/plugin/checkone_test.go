@@ -84,9 +84,11 @@ func TestMenuListShow(t *testing.T) {
 	if r := a.menuList(ctx, 7).Rows[0]; r.Label != "S02E10" {
 		t.Errorf("no name: %+v", r)
 	}
+	// No episode match, one Version ("Main"): named by the video's file,
+	// never left blank or "Main".
 	ft.episodes = nil
 	if r := a.menuList(ctx, 7).Rows[0]; !r.OK || r.Label != "Film.mkv" {
-		t.Errorf("no episode: %+v", r)
+		t.Errorf("no episode, one Version: %+v", r)
 	}
 	// Not a movie or show, or not known which: nothing listed.
 	for _, k := range []string{"artist", "fail"} {

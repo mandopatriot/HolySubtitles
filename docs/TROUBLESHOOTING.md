@@ -41,7 +41,7 @@ fit.
 
 | Reason | What it means |
 | --- | --- |
-| `already in sync (with word timings, shifts under 300 ms are left alone)` (or `under 1000 ms` with phrase timings; `under 500 ms` when every piece came from subgen) | The subtitle is right within the minimum shift. Nothing to do. |
+| `already in sync (with word timings, shifts under 300 ms are left alone)` (or `under 1000 ms` with phrase timings; `under 500 ms` when every window that counts, heard in the subtitle's language, came back from subgen) | The subtitle is right within the minimum shift. Nothing to do. |
 | `already in sync (with word timings, lines up to 650 ms before the speech are left alone, …)` | The subtitle's lines come a little before the speech, as people's subtitles often do. Nothing to do. |
 | `only N of M usable windows agree on the offset (need ...)` | The pieces disagree. Often a noisy or music-heavy video, or a subtitle with many unmatched lines. |
 | `only N windows have K or more matched lines (need ...)` | Too few lines matched: quiet audio, a lot of music, or the wrong subtitle. |
