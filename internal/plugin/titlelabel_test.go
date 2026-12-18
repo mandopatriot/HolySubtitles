@@ -30,6 +30,14 @@ func TestLabeler(t *testing.T) {
 	if got := l.label(ctx, 7, 0, "Film.s1e4.mkv"); got != "Film · S01E04 · Beloved" {
 		t.Errorf("by s1e4: %q", got)
 	}
+	// Numbers two episodes share name neither.
+	ft.episodes = append(ft.episodes, EpisodeInfo{ID: 78, Season: 1, Episode: 5, Name: "Harvest"}, EpisodeInfo{ID: 79, Season: 1, Episode: 5, Name: "Extra"})
+	now = now.Add(labelTTL)
+	if got := l.label(ctx, 7, 0, "Film - S01E05 - Harvest.srt"); got != "Film" {
+		t.Errorf("shared numbers: %q", got)
+	}
+	ft.episodes = ft.episodes[:1]
+	now = now.Add(labelTTL)
 	for _, f := range []string{"Film - S02E01 - Other.srt", "Film.S01E045x.srt", "Prefix1S01E04.srt"} {
 		if got := l.label(ctx, 7, 0, f); got != "Film" {
 			t.Errorf("%s: %q", f, got)

@@ -68,7 +68,7 @@ func (l *labeler) label(ctx context.Context, titleID, fileID int64, file string)
 	if m := sxxeyy.FindStringSubmatch(file); m != nil {
 		s, _ := strconv.Atoi(m[1])
 		e, _ := strconv.Atoi(m[2])
-		if f, ok := t.eps[[2]int{s, e}]; ok {
+		if f := t.eps[[2]int{s, e}]; f != "" {
 			return f
 		}
 	}
@@ -136,7 +136,14 @@ func (l *labeler) read(ctx context.Context, id int64) *titleNames {
 		}
 		for _, e := range list {
 			eps[e.ID] = e
-			out.eps[[2]int{e.Season, e.Episode}] = t.Name + " · " + episodeLabel(e)
+			// Two episodes with the same numbers (one outside a chosen
+			// episode order keeps TMDB's) name neither: "" is no match.
+			k := [2]int{e.Season, e.Episode}
+			if _, seen := out.eps[k]; seen {
+				out.eps[k] = ""
+			} else {
+				out.eps[k] = t.Name + " · " + episodeLabel(e)
+			}
 		}
 	}
 	versions := versionCount(files)
