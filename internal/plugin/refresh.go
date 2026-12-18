@@ -228,7 +228,7 @@ func (a *app) refreshed(e indexEntry, id int64, outcome, note string) {
 	a.saveLocked()
 	a.mu.Unlock()
 	a.reports.setOutcome(e.Key, outcome)
-	a.status.addSync(syncEntry{At: now.Unix(), TitleID: e.TitleID, SubtitleID: id, Language: e.Language, File: e.File, Outcome: outcome, Note: note})
+	a.status.addSync(syncEntry{At: now.Unix(), TitleID: e.TitleID, FileID: e.FileID, SubtitleID: id, Language: e.Language, File: e.File, Outcome: outcome, Note: note})
 	a.logf("refresh list: %s (%s), subtitle %d: %s", e.File, e.Language, id, note)
 }
 

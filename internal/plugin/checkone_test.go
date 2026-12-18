@@ -59,7 +59,7 @@ func TestMenuList(t *testing.T) {
 	row = siteRow()
 	row.Origin = "found"
 	a, _, _ = oneRig(t, row)
-	if r := a.menuList(ctx, 7).Rows[0]; r.OK || r.Waits || r.Why != "HolyArrs did not save it: it was already beside the video" {
+	if r := a.menuList(ctx, 7).Rows[0]; r.OK || r.Waits || r.Why != "it was already beside the video, so HolyArrs didn't save it" {
 		t.Errorf("found row: %+v", r)
 	}
 	// A title HolyArrs doesn't have.
@@ -75,6 +75,8 @@ func TestMenuListShow(t *testing.T) {
 	a, ft, _ := oneRig(t, siteRow())
 	ft.kind = "show"
 	ft.episodes = []EpisodeInfo{{ID: 76, Season: 1, Episode: 3}, {ID: 77, Season: 1, Episode: 4, Name: "Beloved"}}
+	// One Version: its name tells nothing apart, so it's left out.
+	ft.version = "Main"
 	if r := a.menuList(ctx, 7).Rows[0]; !r.OK || r.Label != "S01E04 · Beloved" || r.Video != "Film.mkv" || r.season != 1 || r.episode != 4 {
 		t.Errorf("episode row: %+v", r)
 	}
@@ -82,9 +84,11 @@ func TestMenuListShow(t *testing.T) {
 	if r := a.menuList(ctx, 7).Rows[0]; r.Label != "S02E10" {
 		t.Errorf("no name: %+v", r)
 	}
+	// No episode match, one Version ("Main"): named by the video's file,
+	// never left blank or "Main".
 	ft.episodes = nil
 	if r := a.menuList(ctx, 7).Rows[0]; !r.OK || r.Label != "Film.mkv" {
-		t.Errorf("no episode: %+v", r)
+		t.Errorf("no episode, one Version: %+v", r)
 	}
 	// Not a movie or show, or not known which: nothing listed.
 	for _, k := range []string{"artist", "fail"} {

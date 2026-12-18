@@ -56,6 +56,8 @@ type app struct {
 
 	mu sync.Mutex
 	st State
+	// labels names titles and episodes for the pages (titlelabel.go).
+	labels *labeler
 	// refreshMu runs one refresh-list action at a time, so its limits hold.
 	refreshMu sync.Mutex
 	inFlight  map[Job]bool
@@ -103,6 +105,8 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 	a.pages.check = a.menuCheck
 	a.pages.checkList, a.pages.checkOne = a.menuList, a.menuCheckOne
 	a.pages.reports = a.reports
+	a.labels = newLabeler(ha, time.Now, a.logf)
+	a.pages.label = a.labels.label
 	a.pages.refresh = a.refresh
 	k := &checker{ha: ha, queue: q, dataDir: dataDir, checkOnly: set.CheckOnly, turnDown: set.TurnDown, logf: a.logf, open: openVideo}
 	if set.ASRURL != "" {

@@ -185,6 +185,8 @@ type pageServer struct {
 	checkOne  func(ctx context.Context, titleID, subtitleID int64) checkAnswer
 	// reports gives the reports pages ask for; nil answers none.
 	reports *reportStore
+	// label names a report's video (titlelabel.go); nil names none.
+	label func(ctx context.Context, titleID, fileID int64) string
 	// refresh acts from the refresh list; nil answers none.
 	refresh func(ctx context.Context, key string) refreshAnswer
 	// noMenu is set once HolyArrs refused on_titles (before 1.4.0): the
@@ -220,7 +222,7 @@ func (p *pageServer) menu() bool { return p.check != nil && !p.noMenu }
 
 // ask answers one ask for path: the check of a title, or a file.
 func (p *pageServer) ask(ctx context.Context, path string) pageFile {
-	if r := p.report(path); r != nil {
+	if r := p.report(ctx, path); r != nil {
 		return *r
 	}
 	if r := p.refreshFile(ctx, path); r != nil {
@@ -247,12 +249,22 @@ func (p *pageServer) ask(ctx context.Context, path string) pageFile {
 // report answers an ask for a report file, or nil when path isn't one.
 // json.Marshal escapes <, >, & and the line separators, so a line's text
 // can't end the script.
-func (p *pageServer) report(path string) *pageFile {
+func (p *pageServer) report(ctx context.Context, path string) *pageFile {
+	// Names are read within labelWait, as for the status page: a slow
+	// HolyArrs leaves the report unnamed rather than unanswered.
+	ctx, cancel := context.WithTimeout(ctx, labelWait)
+	defer cancel()
+	named := func(r *syncReport) {
+		if p.label != nil && ctx.Err() == nil {
+			r.Label = p.label(ctx, r.TitleID, r.FileID)
+		}
+	}
 	var body []byte
 	if m := reportAsk.FindStringSubmatch(path); m != nil {
 		var rep any // null when there is none
 		if id, err := strconv.ParseInt(m[1], 10, 64); err == nil && p.reports != nil {
 			if r, ok := p.reports.get(id); ok {
+				named(r)
 				rep = r
 			}
 		}
@@ -272,6 +284,9 @@ func (p *pageServer) report(path string) *pageFile {
 		reps := []*syncReport{}
 		if id, err := strconv.ParseInt(m[1], 10, 64); err == nil && p.reports != nil {
 			reps = p.reports.forTitle(id, titleReportsMax)
+			for _, r := range reps {
+				named(r)
+			}
 		}
 		b, _ := json.Marshal(reps)
 		body = append(append([]byte("whisperTitleReports("), b...), ");\n"...)

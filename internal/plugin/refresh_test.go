@@ -96,6 +96,10 @@ func TestRefreshTurnDown(t *testing.T) {
 	if ans.State != "done" || len(ft.turnDowns) != 1 || !strings.Contains(ft.turnDowns[0], "fit score 20 of 100") {
 		t.Fatalf("turn down: %+v, %v", ans, ft.turnDowns)
 	}
+	// Its status row names the video, so the page can label it.
+	if s, _ := a.status.recent(); len(s) == 0 || s[len(s)-1].FileID != 70 && s[0].FileID != 70 {
+		t.Errorf("status rows: %+v", s)
+	}
 	if l, _ := a.reports.refreshList(10); len(l) != 0 {
 		t.Errorf("still listed: %+v", l)
 	}

@@ -147,11 +147,16 @@ func (a *app) menuList(ctx context.Context, id int64) checkList {
 		}
 	}
 	a.mu.Unlock()
+	// A Version's name tells videos apart only when there are several.
+	versions := versionCount(files)
 	for _, f := range files {
-		label, season, episode := f.VersionLabel, 0, 0
+		label, season, episode := "", 0, 0
+		if versions > 1 {
+			label = f.VersionLabel
+		}
 		if e, ok := eps[f.ItemID]; ok {
 			label, season, episode = episodeLabel(e), e.Season, e.Episode
-			if f.VersionLabel != "" {
+			if versions > 1 && f.VersionLabel != "" {
 				label += " · " + f.VersionLabel
 			}
 		} else if label == "" && (len(files) > 1 || t.Kind == "show") {

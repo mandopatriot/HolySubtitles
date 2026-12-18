@@ -36,10 +36,13 @@ type syncReport struct {
 	TitleID    int64  `json:"title_id"`
 	FileID     int64  `json:"file_id"`
 	Language   string `json:"language"`
-	File       string `json:"file"`    // the subtitle's file name only
-	Outcome    string `json:"outcome"` // as on the status page
-	Note       string `json:"note,omitempty"`
-	Timing     string `json:"timing,omitempty"` // "words" or "phrases"
+	File       string `json:"file"` // the subtitle's file name only
+	// Label names the video in a few words (titlelabel.go), set when a
+	// page asks, not saved.
+	Label   string `json:"label,omitempty"`
+	Outcome string `json:"outcome"` // as on the status page
+	Note    string `json:"note,omitempty"`
+	Timing  string `json:"timing,omitempty"` // "words" or "phrases"
 	// Fix is what was sent (or would be, with Check only); nil when nothing
 	// was. Errors after the fix are measured against it, or against the
 	// subtitle as it is without one.

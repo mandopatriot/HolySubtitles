@@ -101,8 +101,8 @@ func TestCheckRowRules(t *testing.T) {
 	}{
 		{"fetched, low score", row(nil), "movie", false, ""},
 		{"by_hand", row(func(r *SubRow) { r.Origin = "by_hand" }), "movie", false, ""},
-		{"found: not saved by HolyArrs", row(func(r *SubRow) { r.Origin = "found" }), "movie", false, "did not save"},
-		{"found, manual run too", row(func(r *SubRow) { r.Origin = "found" }), "", true, "did not save"},
+		{"found: not saved by HolyArrs", row(func(r *SubRow) { r.Origin = "found" }), "movie", false, "HolyArrs didn't save it"},
+		{"found, manual run too", row(func(r *SubRow) { r.Origin = "found" }), "", true, "HolyArrs didn't save it"},
 		{"already synced", row(func(r *SubRow) { r.Sync = map[string]any{"offset_ms": 100.0} }), "movie", false, "already changed"},
 		{"null sync is not synced", row(func(r *SubRow) { r.Sync = nil }), "movie", false, ""},
 		{"built in", row(func(r *SubRow) { r.Place = "built_in" }), "movie", false, "not a file beside"},

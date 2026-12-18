@@ -545,7 +545,7 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 	case best.k != 1 && r.Inliers < fitMinInliersFPS:
 		return tooFew("a frame-rate change needs %d agreeing windows, has %d", fitMinInliersFPS, r.Inliers)
 	case best.k == 1 && abs64(r.OffsetMs) < oneShiftMin:
-		return fail("already in sync (offset %d ms is under %d ms with %s timings)", r.OffsetMs, oneShiftMin, r.Timing)
+		return fail("already in sync (with %s timings, shifts under %d ms are left alone)", timingWords(r.Timing), oneShiftMin)
 	case r.FitAfter < fitMinFitShare:
 		return fail("only %.0f%% of matched lines fit the fix (need %.0f%%)", r.FitAfter*100, fitMinFitShare*100)
 	case best.k != 1 && r.FitAfter-r.FitBefore < fitMinImprove:
@@ -559,7 +559,7 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 	// unfixed instead; lines late by 300 ms or more are still fixed. It
 	// comes after the fit rules, so a subtitle that doesn't fit says so.
 	case best.k == 1 && words && r.OffsetMs > 0 && r.OffsetMs < fitPreRollMs:
-		return fail("already in sync (offset %+d ms: with words timings, lines up to %d ms before the speech are left alone, as people's subtitles often start early)", r.OffsetMs, fitPreRollMs)
+		return fail("already in sync (with word timings, lines up to %d ms before the speech are left alone, as people's subtitles often start early)", fitPreRollMs)
 	case abs64(r.OffsetMs) > fitMaxOffsetMs:
 		return fail("offset %d ms is over HolyArrs's %d ms limit", r.OffsetMs, fitMaxOffsetMs)
 	}
