@@ -43,10 +43,30 @@
     // Positive: the line starts before the speech, so it is early.
     return num(ms) > 0 ? secs(ms) + ' early' : secs(ms) + ' late';
   }
+  // timingFix spells "word timings" and "phrase timings" right in notes
+  // saved before 2.1, which said "words timings".
+  function timingFix(s) { return String(s).replace(/\b(word|phrase)s timings\b/g, '$1 timings'); }
+  // quoted puts a subtitle line in quotes, without the line's own outer
+  // quotes first, so “"And did you get” reads “And did you get”.
+  function quoted(text) { return '“' + String(text).replace(/^\s*["“”„]+|["“”]+\s*$/g, '') + '”'; }
+  // compactName shortens a long file name when the plugin has no better
+  // name for it: "Secret Invasion (2023) - S01E01 - Resurrection
+  // [WEBRip-1080p][AAC 5.1][x265]-RMTEAM.en.hi.srt" reads "Secret Invasion
+  // (2023) · S01E01 · Resurrection". A name it can't read stays as it is.
+  function compactName(file) {
+    var s = String(file || '');
+    var t = s.replace(/(\.(forced|hi|sdh|cc))*(\.[a-z]{2,3}(-[A-Za-z0-9]{2,8})?)?(\.(forced|hi|sdh|cc))*\.(srt|ass|ssa|vtt|sub)$/i, '')
+      .replace(/\.(mkv|mp4|m4v|avi|webm|ts|mov)$/i, '');
+    if (!/[\[{]/.test(t)) return s;
+    t = t.replace(/\s*(\[[^\]]*\]|\{[^}]*\})/g, '').replace(/\s*-[A-Za-z0-9.]+$/, '').replace(/\s+-\s*$/, '').trim();
+    return t ? t.split(' - ').join(' · ') : s;
+  }
+  window.whisperCompactName = compactName;
+  window.whisperTimingFix = timingFix;
   // plainReason is a note's reason in words, without the numbers (as on
   // the status page).
   function plainReason(note) {
-    var s = String(note).replace(/^no sync \((?:[^()]|\([^()]*\))*\): /, '');
+    var s = timingFix(note).replace(/^no sync \((?:[^()]|\([^()]*\))*\): /, '');
     var cut = s.indexOf('; ');
     if (cut > 0) s = s.slice(0, cut);
     s = s.replace(/ \((?:[^()]|\([^()]*\))*\)/g, '');
@@ -157,7 +177,9 @@
       return;
     }
     var head = el('div', 'report-head');
-    head.appendChild(el('b', '', rep.file || 'Video'));
+    var wname = el('b', '', rep.label || compactName(rep.file) || 'Video');
+    if (rep.file) wname.title = rep.file;
+    head.appendChild(wname);
     head.appendChild(el('span', 'muted small', [rep.language, 'written from the audio', num(rep.lines) + ' lines'].filter(Boolean).join(' · ')));
     box.appendChild(head);
     box.appendChild(scoreBlock(rep.score));
@@ -204,7 +226,7 @@
         var li = el('li');
         li.appendChild(el('span', 'pill ' + k.cls, clock(sp.at_ms)));
         li.appendChild(el('span', '', k.words(sp)));
-        if (sp.text) li.appendChild(el('span', 'muted', '“' + sp.text + '”'));
+        if (sp.text) li.appendChild(el('span', 'muted quote', quoted(sp.text)));
         ul.appendChild(li);
       });
       box.appendChild(ul);
@@ -222,7 +244,7 @@
     var head = el('div', 'report-head');
     // The video in a few words when the plugin has them; the file name on
     // hover and under Details.
-    var name = el('b', '', rep.label || rep.file || 'Subtitle');
+    var name = el('b', '', rep.label || compactName(rep.file) || 'Subtitle');
     if (rep.file) name.title = rep.file;
     head.appendChild(name);
     head.appendChild(el('span', 'muted small', [rep.language, rep.outcome, fixWords(rep), rep.timing === 'words' ? 'word timings' : 'phrase timings']
@@ -262,7 +284,7 @@
       var more = el('details', 'note');
       more.appendChild(el('summary', '', 'Details'));
       if (rep.file) more.appendChild(el('div', 'more', 'File: ' + rep.file));
-      if (rep.note) more.appendChild(el('div', 'more', rep.note));
+      if (rep.note) more.appendChild(el('div', 'more', timingFix(rep.note)));
       box.appendChild(more);
     }
     var list = spots(rep);
@@ -273,7 +295,7 @@
         var li = el('li');
         li.appendChild(el('span', 'pill ' + s.cls, clock(s.at)));
         li.appendChild(el('span', '', s.what));
-        if (s.text) li.appendChild(el('span', 'muted', '“' + s.text + '”'));
+        if (s.text) li.appendChild(el('span', 'muted quote', quoted(s.text)));
         ul.appendChild(li);
       });
       box.appendChild(ul);

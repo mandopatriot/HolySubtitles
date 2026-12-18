@@ -55,10 +55,13 @@ type makeEntry struct {
 	// FileID names the written report (report-write-<id>-<language>.js).
 	FileID   int64  `json:"file_id,omitempty"`
 	Language string `json:"language"`
-	Outcome  string `json:"outcome"` // "written" or "failed"
-	Cues     int    `json:"cues,omitempty"`
-	Seconds  int64  `json:"seconds"`
-	Note     string `json:"note,omitempty"`
+	// Label names the video in a few words (titlelabel.go), set when the
+	// page asks.
+	Label   string `json:"label,omitempty"`
+	Outcome string `json:"outcome"` // "written" or "failed"
+	Cues    int    `json:"cues,omitempty"`
+	Seconds int64  `json:"seconds"`
+	Note    string `json:"note,omitempty"`
 }
 
 // statusLog keeps the recent syncs and transcriptions.

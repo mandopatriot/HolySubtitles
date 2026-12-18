@@ -2,6 +2,8 @@ package plugin
 
 import (
 	"context"
+	"regexp"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -24,7 +26,10 @@ type titleNames struct {
 	at    time.Time
 	name  string
 	files map[int64]string // file id: its label
-	ok    bool
+	// eps names a show's episodes by season and episode, for rows saved
+	// before 2.1 without a file id (named by the SxxEyy in their file name).
+	eps map[[2]int]string
+	ok  bool
 	// partial: the name was read, but not the files or episodes, so the
 	// title is asked for again as soon as after a failure.
 	partial bool
@@ -43,9 +48,13 @@ func newLabeler(ha *HolyArrs, now func() time.Time, logf func(string, ...any)) *
 	return &labeler{ha: ha, now: now, logf: logf, known: map[int64]*titleNames{}}
 }
 
+// sxxeyy finds an episode's numbers in a file name, as in "S01E04".
+var sxxeyy = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])s([0-9]{1,3})e([0-9]{1,4})(?:[^0-9]|$)`)
+
 // label names title's file: "" when HolyArrs can't say, the title's name
-// alone when the file isn't known (fileID 0, or gone).
-func (l *labeler) label(ctx context.Context, titleID, fileID int64) string {
+// alone when the file isn't known (fileID 0, or gone). file, the video's or
+// subtitle's name, names a show's episode by its SxxEyy when the id doesn't.
+func (l *labeler) label(ctx context.Context, titleID, fileID int64, file string) string {
 	if l == nil || titleID <= 0 {
 		return ""
 	}
@@ -55,6 +64,13 @@ func (l *labeler) label(ctx context.Context, titleID, fileID int64) string {
 	}
 	if f, ok := t.files[fileID]; ok {
 		return f
+	}
+	if m := sxxeyy.FindStringSubmatch(file); m != nil {
+		s, _ := strconv.Atoi(m[1])
+		e, _ := strconv.Atoi(m[2])
+		if f, ok := t.eps[[2]int{s, e}]; ok {
+			return f
+		}
 	}
 	return t.name
 }
@@ -96,7 +112,7 @@ func (t *titleNames) ttl() time.Duration {
 // read asks HolyArrs for the title, its files and, for a show, its
 // episodes. Episodes that can't be read leave the files by the title's name.
 func (l *labeler) read(ctx context.Context, id int64) *titleNames {
-	out := &titleNames{files: map[int64]string{}}
+	out := &titleNames{files: map[int64]string{}, eps: map[[2]int]string{}}
 	t, err := l.ha.Title(ctx, id)
 	if err != nil || t.ID != id || t.Name == "" {
 		if err != nil {
@@ -120,6 +136,7 @@ func (l *labeler) read(ctx context.Context, id int64) *titleNames {
 		}
 		for _, e := range list {
 			eps[e.ID] = e
+			out.eps[[2]int{e.Season, e.Episode}] = t.Name + " · " + episodeLabel(e)
 		}
 	}
 	versions := versionCount(files)

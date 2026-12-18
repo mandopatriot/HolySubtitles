@@ -186,7 +186,7 @@ type pageServer struct {
 	// reports gives the reports pages ask for; nil answers none.
 	reports *reportStore
 	// label names a report's video (titlelabel.go); nil names none.
-	label func(ctx context.Context, titleID, fileID int64) string
+	label func(ctx context.Context, titleID, fileID int64, file string) string
 	// refresh acts from the refresh list; nil answers none.
 	refresh func(ctx context.Context, key string) refreshAnswer
 	// noMenu is set once HolyArrs refused on_titles (before 1.4.0): the
@@ -256,7 +256,7 @@ func (p *pageServer) report(ctx context.Context, path string) *pageFile {
 	defer cancel()
 	named := func(r *syncReport) {
 		if p.label != nil && ctx.Err() == nil {
-			r.Label = p.label(ctx, r.TitleID, r.FileID)
+			r.Label = p.label(ctx, r.TitleID, r.FileID, r.File)
 		}
 	}
 	var body []byte
@@ -274,6 +274,9 @@ func (p *pageServer) report(ctx context.Context, path string) *pageFile {
 		var rep any
 		if id, err := strconv.ParseInt(m[1], 10, 64); err == nil && p.reports != nil {
 			if r, ok := p.reports.getWrite(id, m[2]); ok {
+				if p.label != nil && r.TitleID > 0 && ctx.Err() == nil {
+					r.Label = p.label(ctx, r.TitleID, r.FileID, r.File)
+				}
 				rep = r
 			}
 		}

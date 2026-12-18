@@ -64,7 +64,12 @@
   // page (HolyArrs before 1.4.0) the whole page reloads instead, and an
   // opened expander closes again.
   var openNotes = {};
+  // The report script spells old notes' "words timings" right and shortens long
+  // file names; without it (HolyArrs before 1.4.0) they show as saved.
+  function fixed(s) { return window.whisperTimingFix ? window.whisperTimingFix(s) : s; }
+  function compact(f) { return window.whisperCompactName ? window.whisperCompactName(f) : f; }
   function noteLine(note, key) {
+    note = fixed(note);
     var short = plainReason(note);
     if (short.toLowerCase() === note.toLowerCase()) return el('div', 'note', note);
     var d = el('details', 'note');
@@ -159,7 +164,7 @@
   // fileName names a row: by label ("Secret Invasion · S01E04 · Beloved")
   // when the plugin has one, else by file; the file name shows on hover.
   function fileName(file, titleID, label) {
-    var name, text = label || file;
+    var name, text = label || compact(file);
     if (!inline && Number.isSafeInteger(titleID) && titleID > 0) {
       name = el('button', 'name go', text);
       name.type = 'button';
@@ -263,7 +268,7 @@
     var linkedW = {};
     xs.forEach(function (x) {
       var li = el('li');
-      li.appendChild(fileName(x.file, 0));
+      li.appendChild(fileName(x.file, 0, x.label));
       li.appendChild(pill(outcomeWord[x.outcome] || x.outcome, outcomeCls[x.outcome] || 'off'));
       var parts = [ago(x.at, d.now), x.language];
       if (x.cues) parts.push([x.cues, 'lines']);
