@@ -2,6 +2,10 @@ package plugin
 
 import (
 	"context"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -24,6 +28,13 @@ type titleNames struct {
 	at    time.Time
 	name  string
 	files map[int64]string // file id: its label
+	// eps names a show's episodes by season and episode, for rows saved
+	// before 2.1 without a file id (named by the SxxEyy in their file name).
+	eps map[[2]int]string
+	// stems names each video by its file name without the extension: a
+	// row's subtitle ("<stem>.en.srt") or video file name finds its own
+	// video, Version and all.
+	stems map[string]string
 	ok    bool
 	// partial: the name was read, but not the files or episodes, so the
 	// title is asked for again as soon as after a failure.
@@ -43,9 +54,13 @@ func newLabeler(ha *HolyArrs, now func() time.Time, logf func(string, ...any)) *
 	return &labeler{ha: ha, now: now, logf: logf, known: map[int64]*titleNames{}}
 }
 
+// sxxeyy finds an episode's numbers in a file name, as in "S01E04".
+var sxxeyy = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])s([0-9]{1,3})e([0-9]{1,4})(?:[^0-9]|$)`)
+
 // label names title's file: "" when HolyArrs can't say, the title's name
-// alone when the file isn't known (fileID 0, or gone).
-func (l *labeler) label(ctx context.Context, titleID, fileID int64) string {
+// alone when the file isn't known (fileID 0, or gone). file, the video's or
+// subtitle's name, names a show's episode by its SxxEyy when the id doesn't.
+func (l *labeler) label(ctx context.Context, titleID, fileID int64, file string) string {
 	if l == nil || titleID <= 0 {
 		return ""
 	}
@@ -55,6 +70,16 @@ func (l *labeler) label(ctx context.Context, titleID, fileID int64) string {
 	}
 	if f, ok := t.files[fileID]; ok {
 		return f
+	}
+	if f := t.byStem(file); f != "" {
+		return f
+	}
+	if m := sxxeyy.FindStringSubmatch(file); m != nil {
+		s, _ := strconv.Atoi(m[1])
+		e, _ := strconv.Atoi(m[2])
+		if f := t.eps[[2]int{s, e}]; f != "" {
+			return f
+		}
 	}
 	return t.name
 }
@@ -85,6 +110,19 @@ func (l *labeler) names(ctx context.Context, id int64) *titleNames {
 	return t
 }
 
+// byStem is the label of the video file is named after: the longest stem
+// that file is, or starts with followed by a dot. An ambiguous longest
+// stem ("") names nothing rather than letting a shorter one decide.
+func (t *titleNames) byStem(file string) string {
+	best, label := "", ""
+	for s, l := range t.stems {
+		if (file == s || strings.HasPrefix(file, s+".")) && len(s) > len(best) {
+			best, label = s, l
+		}
+	}
+	return label
+}
+
 // ttl is how long t is kept: a full read longer than a failed or partial one.
 func (t *titleNames) ttl() time.Duration {
 	if t.ok && !t.partial {
@@ -96,7 +134,7 @@ func (t *titleNames) ttl() time.Duration {
 // read asks HolyArrs for the title, its files and, for a show, its
 // episodes. Episodes that can't be read leave the files by the title's name.
 func (l *labeler) read(ctx context.Context, id int64) *titleNames {
-	out := &titleNames{files: map[int64]string{}}
+	out := &titleNames{files: map[int64]string{}, eps: map[[2]int]string{}, stems: map[string]string{}}
 	t, err := l.ha.Title(ctx, id)
 	if err != nil || t.ID != id || t.Name == "" {
 		if err != nil {
@@ -120,6 +158,14 @@ func (l *labeler) read(ctx context.Context, id int64) *titleNames {
 		}
 		for _, e := range list {
 			eps[e.ID] = e
+			// Two episodes with the same numbers (one outside a chosen
+			// episode order keeps TMDB's) name neither: "" is no match.
+			k := [2]int{e.Season, e.Episode}
+			if _, seen := out.eps[k]; seen {
+				out.eps[k] = ""
+			} else {
+				out.eps[k] = t.Name + " · " + episodeLabel(e)
+			}
 		}
 	}
 	versions := versionCount(files)
@@ -132,6 +178,16 @@ func (l *labeler) read(ctx context.Context, id int64) *titleNames {
 			s += " · " + f.VersionLabel
 		}
 		out.files[f.FileID] = s
+		if b := path.Base(f.RelativePath); b != "" && b != "." && b != "/" {
+			// The same file name in two folders names neither: "" is no
+			// match.
+			k := strings.TrimSuffix(b, path.Ext(b))
+			if _, seen := out.stems[k]; seen {
+				out.stems[k] = ""
+			} else {
+				out.stems[k] = s
+			}
+		}
 	}
 	return out
 }

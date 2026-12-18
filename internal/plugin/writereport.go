@@ -36,6 +36,9 @@ type writeReport struct {
 	Key        string `json:"key,omitempty"`
 	TitleID    int64  `json:"title_id,omitempty"`
 	SubtitleID int64  `json:"subtitle_id,omitempty"`
+	// Label names the video in a few words (titlelabel.go), set when a
+	// page asks, not saved.
+	Label string `json:"label,omitempty"`
 	// Outcome is set when the refresh list wrote it again.
 	Outcome    string       `json:"outcome,omitempty"`
 	File       string       `json:"file"` // the video's file name only

@@ -56,6 +56,9 @@ type app struct {
 
 	mu sync.Mutex
 	st State
+	// written takes saved-subtitle events to noteWritten when sync is off;
+	// nil otherwise.
+	written chan Job
 	// labels names titles and episodes for the pages (titlelabel.go).
 	labels *labeler
 	// refreshMu runs one refresh-list action at a time, so its limits hold.
@@ -120,6 +123,11 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 			mk := &maker{dataDir: dataDir, folders: folders, open: openVideo, asr: w, queue: q, cache: newMadeCache(dataDir), logf: a.logf, detect: a.detect, reports: a.reports}
 			a.site = newSiteServer(ha, s, mk, a.logf, a.jobTimeout)
 			a.site.done = func(e makeEntry) { a.status.addMake(e) }
+			if !set.Sync {
+				// No sync worker runs, but a written subtitle HolyArrs saved
+				// still needs its ids in its report (noteWritten).
+				a.written = make(chan Job, writtenQueue)
+			}
 		}
 	}
 	k.synced = a.recordSync
@@ -245,6 +253,13 @@ func (a *app) handleLine(raw []byte) {
 	j, err := a.st.readEvent(raw)
 	if j != nil && !a.set.Sync {
 		fmt.Fprintf(a.out, "sync is off; %s not checked\n", j)
+		if a.written != nil && j.FileID > 0 {
+			select {
+			case a.written <- *j:
+			default: // full: the next save of that subtitle brings it again
+				fmt.Fprintf(a.out, "written-subtitle queue full: %s's report keeps no ids until its next save\n", j)
+			}
+		}
 		j = nil
 	}
 	switch {
@@ -472,6 +487,10 @@ func (a *app) run(ctx context.Context, r io.Reader) error {
 		wg.Add(1)
 		go func() { defer wg.Done(); a.worker(ctx) }()
 	}
+	if a.written != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); a.noteWritten(ctx) }()
+	}
 	a.poke()
 
 	type read struct {
@@ -608,6 +627,32 @@ func Main() {
 // compare with. HolyArrs saves a written subtitle after the make, and only
 // its event names the title, so this is where the other subtitles can be
 // listed.
+// writtenQueue is how many saved-subtitle events wait for noteWritten.
+const writtenQueue = 32
+
+// noteWritten keeps, with sync off, what a sync job's referenceWritten
+// would: the title and subtitle ids of each subtitle this plugin wrote once
+// HolyArrs saved it, which name it on the status page and let the refresh
+// list write it again, and its reference checks. It changes nothing in
+// HolyArrs.
+func (a *app) noteWritten(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case j := <-a.written:
+			files, err := a.ha.TitleSubtitles(ctx, j.TitleID)
+			if err != nil {
+				if ctx.Err() == nil {
+					a.logf("%s: reading it for its written report: %v", j, err)
+				}
+				continue
+			}
+			a.referenceWritten(files, j)
+		}
+	}
+}
+
 func (a *app) referenceWritten(files []FileView, j Job) {
 	if a.reports == nil {
 		return

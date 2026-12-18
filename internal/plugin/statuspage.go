@@ -114,7 +114,16 @@ func (a *app) statusData() any {
 	ctx, cancel := context.WithTimeout(context.Background(), labelWait)
 	for i := range d.Syncs {
 		if ctx.Err() == nil {
-			d.Syncs[i].Label = a.labels.label(ctx, d.Syncs[i].TitleID, d.Syncs[i].FileID)
+			d.Syncs[i].Label = a.labels.label(ctx, d.Syncs[i].TitleID, d.Syncs[i].FileID, d.Syncs[i].File)
+		}
+	}
+	// A transcription knows its title once HolyArrs saved the subtitle
+	// (its written report's title id); one still unsaved stays by file.
+	for i := range d.Makes {
+		if ctx.Err() == nil && a.reports != nil {
+			if t := a.reports.writeTitle(d.Makes[i].FileID, d.Makes[i].Language); t > 0 {
+				d.Makes[i].Label = a.labels.label(ctx, t, d.Makes[i].FileID, d.Makes[i].File)
+			}
 		}
 	}
 	cancel()

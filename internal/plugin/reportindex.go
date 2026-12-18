@@ -192,6 +192,20 @@ func (s *reportStore) setOutcome(key, outcome string) {
 	}
 }
 
+// writeTitle is the title of the written subtitle of fileID in lang, from
+// the index: 0 until HolyArrs saved it (app.referenceWritten).
+func (s *reportStore) writeTitle(fileID int64, lang string) int64 {
+	if fileID <= 0 {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e, ok := s.loadIndex().Entries[writeReportName(fileID, lang)]; ok {
+		return e.TitleID
+	}
+	return 0
+}
+
 // refreshList is the subtitles that could do with a refresh, lowest score
 // first, at most n, and how many there are. A subtitle checked more than
 // once (a new id after a sync, or an upgrade under the same name for the
