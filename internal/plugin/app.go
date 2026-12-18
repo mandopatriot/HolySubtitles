@@ -257,6 +257,7 @@ func (a *app) handleLine(raw []byte) {
 			select {
 			case a.written <- *j:
 			default: // full: the next save of that subtitle brings it again
+				fmt.Fprintf(a.out, "written-subtitle queue full: %s's report keeps no ids until its next save\n", j)
 			}
 		}
 		j = nil

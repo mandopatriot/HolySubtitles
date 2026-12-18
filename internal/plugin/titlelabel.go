@@ -111,11 +111,12 @@ func (l *labeler) names(ctx context.Context, id int64) *titleNames {
 }
 
 // byStem is the label of the video file is named after: the longest stem
-// that file is, or starts with followed by a dot.
+// that file is, or starts with followed by a dot. An ambiguous longest
+// stem ("") names nothing rather than letting a shorter one decide.
 func (t *titleNames) byStem(file string) string {
 	best, label := "", ""
 	for s, l := range t.stems {
-		if l != "" && (file == s || strings.HasPrefix(file, s+".")) && len(s) > len(best) {
+		if (file == s || strings.HasPrefix(file, s+".")) && len(s) > len(best) {
 			best, label = s, l
 		}
 	}

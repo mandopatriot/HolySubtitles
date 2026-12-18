@@ -57,6 +57,16 @@ func TestLabeler(t *testing.T) {
 	if got := l.label(ctx, 7, 0, "Film.en.srt"); got != "Film" {
 		t.Errorf("same name twice: %q", got)
 	}
+	// An ambiguous longer name doesn't fall back to a shorter one it starts
+	// with: "Film.x.en.srt" is Film.x's, not Film's.
+	ft.extra = []FileView{{FileID: 72, ItemID: 76, RelativePath: "A/Film.x.mkv"}, {FileID: 73, ItemID: 76, RelativePath: "B/Film.x.mkv"}}
+	now = now.Add(labelTTL)
+	if got := l.label(ctx, 7, 0, "Film.x.en.srt"); got != "Film" {
+		t.Errorf("ambiguous longer name: %q", got)
+	}
+	if got := l.label(ctx, 7, 0, "Film.en.srt"); got != "Film · S01E04 · Beloved · Main" {
+		t.Errorf("shorter name still: %q", got)
+	}
 	ft.version, ft.extra = "", nil
 	// Numbers two episodes share name neither.
 	ft.episodes = append(ft.episodes, EpisodeInfo{ID: 78, Season: 1, Episode: 5, Name: "Harvest"}, EpisodeInfo{ID: 79, Season: 1, Episode: 5, Name: "Extra"})
