@@ -2,8 +2,10 @@ package plugin
 
 import (
 	"context"
+	"path"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -29,7 +31,11 @@ type titleNames struct {
 	// eps names a show's episodes by season and episode, for rows saved
 	// before 2.1 without a file id (named by the SxxEyy in their file name).
 	eps map[[2]int]string
-	ok  bool
+	// stems names each video by its file name without the extension: a
+	// row's subtitle ("<stem>.en.srt") or video file name finds its own
+	// video, Version and all.
+	stems map[string]string
+	ok    bool
 	// partial: the name was read, but not the files or episodes, so the
 	// title is asked for again as soon as after a failure.
 	partial bool
@@ -63,6 +69,9 @@ func (l *labeler) label(ctx context.Context, titleID, fileID int64, file string)
 		return ""
 	}
 	if f, ok := t.files[fileID]; ok {
+		return f
+	}
+	if f := t.byStem(file); f != "" {
 		return f
 	}
 	if m := sxxeyy.FindStringSubmatch(file); m != nil {
@@ -101,6 +110,18 @@ func (l *labeler) names(ctx context.Context, id int64) *titleNames {
 	return t
 }
 
+// byStem is the label of the video file is named after: the longest stem
+// that file is, or starts with followed by a dot.
+func (t *titleNames) byStem(file string) string {
+	best, label := "", ""
+	for s, l := range t.stems {
+		if (file == s || strings.HasPrefix(file, s+".")) && len(s) > len(best) {
+			best, label = s, l
+		}
+	}
+	return label
+}
+
 // ttl is how long t is kept: a full read longer than a failed or partial one.
 func (t *titleNames) ttl() time.Duration {
 	if t.ok && !t.partial {
@@ -112,7 +133,7 @@ func (t *titleNames) ttl() time.Duration {
 // read asks HolyArrs for the title, its files and, for a show, its
 // episodes. Episodes that can't be read leave the files by the title's name.
 func (l *labeler) read(ctx context.Context, id int64) *titleNames {
-	out := &titleNames{files: map[int64]string{}, eps: map[[2]int]string{}}
+	out := &titleNames{files: map[int64]string{}, eps: map[[2]int]string{}, stems: map[string]string{}}
 	t, err := l.ha.Title(ctx, id)
 	if err != nil || t.ID != id || t.Name == "" {
 		if err != nil {
@@ -156,6 +177,9 @@ func (l *labeler) read(ctx context.Context, id int64) *titleNames {
 			s += " · " + f.VersionLabel
 		}
 		out.files[f.FileID] = s
+		if b := path.Base(f.RelativePath); b != "" && b != "." && b != "/" {
+			out.stems[strings.TrimSuffix(b, path.Ext(b))] = s
+		}
 	}
 	return out
 }

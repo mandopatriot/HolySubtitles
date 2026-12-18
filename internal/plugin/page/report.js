@@ -58,7 +58,9 @@
     var t = s.replace(/(\.(forced|hi|sdh|cc))*(\.[a-z]{2,3}(-[A-Za-z0-9]{2,8})?)?(\.(forced|hi|sdh|cc))*\.(srt|ass|ssa|vtt|sub)$/i, '')
       .replace(/\.(mkv|mp4|m4v|avi|webm|ts|mov)$/i, '');
     if (!/[\[{]/.test(t)) return s;
-    t = t.replace(/\s*(\[[^\]]*\]|\{[^}]*\})/g, '').replace(/\s*-[A-Za-z0-9.]+$/, '').replace(/\s+-\s*$/, '').trim();
+    // A release group ("-RMTEAM") goes only where it follows a tag, so a
+    // title such as Spider-Man keeps its hyphen.
+    t = t.replace(/([\]}])-[A-Za-z0-9.]+$/, '$1').replace(/\s*(\[[^\]]*\]|\{[^}]*\})/g, '').replace(/\s+-\s*$/, '').trim();
     return t ? t.split(' - ').join(' · ') : s;
   }
   window.whisperCompactName = compactName;

@@ -30,6 +30,22 @@ func TestLabeler(t *testing.T) {
 	if got := l.label(ctx, 7, 0, "Film.s1e4.mkv"); got != "Film · S01E04 · Beloved" {
 		t.Errorf("by s1e4: %q", got)
 	}
+	// Two Versions of the episode: an old row finds its own video by its
+	// file name, Version and all; one matching neither has the SxxEyy only.
+	ft.version, ft.extra = "Main", []FileView{{FileID: 71, ItemID: 77, VersionLabel: "4K", RelativePath: "Film/Film - S01E04 - 2160p.mkv"}}
+	now = now.Add(labelTTL)
+	for f, want := range map[string]string{
+		"Film.en.srt":                     "Film · S01E04 · Beloved · Main",
+		"Film - S01E04 - 2160p.en.hi.srt": "Film · S01E04 · Beloved · 4K",
+		"Film - S01E04 - 2160p.mkv":       "Film · S01E04 · Beloved · 4K",
+		"Other - S01E04 - x.srt":          "Film · S01E04 · Beloved",
+		"Filmx.en.srt":                    "Film",
+	} {
+		if got := l.label(ctx, 7, 0, f); got != want {
+			t.Errorf("%s: %q, want %q", f, got, want)
+		}
+	}
+	ft.version, ft.extra = "", nil
 	// Numbers two episodes share name neither.
 	ft.episodes = append(ft.episodes, EpisodeInfo{ID: 78, Season: 1, Episode: 5, Name: "Harvest"}, EpisodeInfo{ID: 79, Season: 1, Episode: 5, Name: "Extra"})
 	now = now.Add(labelTTL)
@@ -38,7 +54,7 @@ func TestLabeler(t *testing.T) {
 	}
 	ft.episodes = ft.episodes[:1]
 	now = now.Add(labelTTL)
-	for _, f := range []string{"Film - S02E01 - Other.srt", "Film.S01E045x.srt", "Prefix1S01E04.srt"} {
+	for _, f := range []string{"Film - S02E01 - Other.srt", "Movie.S01E045x.srt", "Prefix1S01E04.srt"} {
 		if got := l.label(ctx, 7, 0, f); got != "Film" {
 			t.Errorf("%s: %q", f, got)
 		}
@@ -120,5 +136,33 @@ func TestStatusAndReportLabels(t *testing.T) {
 	// Only served: the saved report has no label.
 	if r, ok := a.reports.get(700); !ok || r.Label != "" {
 		t.Errorf("saved: %+v", r)
+	}
+}
+
+// With sync off and writing on, a saved subtitle's event still reaches
+// noteWritten, so a written report learns its ids; with sync on, the sync
+// job does that and there is no queue.
+func TestWrittenNotedWithSyncOff(t *testing.T) {
+	set := readySettings()
+	set.Sync, set.Transcribe = false, true
+	a, log := testApp(t, set, t.TempDir())
+	if a.written == nil {
+		t.Fatal("no queue with sync off")
+	}
+	a.handleLine([]byte(arrivalLine))
+	select {
+	case j := <-a.written:
+		if j.TitleID != 42 || j.FileID != 311 || j.Path != "Arrival (2016)/Arrival (2016).en.srt" {
+			t.Errorf("job %+v", j)
+		}
+	default:
+		t.Errorf("nothing queued; log:\n%s", log.String())
+	}
+	if len(a.st.Pending) != 0 {
+		t.Errorf("a sync job was queued: %+v", a.st.Pending)
+	}
+	set.Sync = true
+	if b, _ := testApp(t, set, t.TempDir()); b.written != nil {
+		t.Error("a queue with sync on")
 	}
 }
