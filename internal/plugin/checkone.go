@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -67,13 +68,25 @@ func (a *app) menuList(ctx context.Context, id int64) checkList {
 		return out
 	}
 	ours := a.ours()
+	// What menuCheckOne would answer "already" to: the subtitle or the
+	// whole title waiting or running, or the subtitle queued from here
+	// within menuTitleGap.
+	now := a.clock()
 	a.mu.Lock()
 	waiting := map[string]bool{}
+	whole := slices.ContainsFunc(a.st.Pending, func(j Job) bool { return j.TitleID == id && j.wholeTitle() })
 	for _, j := range a.st.Pending {
 		waiting[fmt.Sprintf("%d/%s", j.FileID, j.Path)] = true
 	}
 	for j := range a.inFlight {
 		waiting[fmt.Sprintf("%d/%s", j.FileID, j.Path)] = true
+		whole = whole || j.TitleID == id && j.wholeTitle()
+	}
+	recent := map[int64]time.Duration{}
+	for sub, t := range a.st.MenuSubQueued {
+		if d := now.Sub(time.UnixMilli(t)); d < menuTitleGap {
+			recent[sub] = d
+		}
 	}
 	a.mu.Unlock()
 	for _, f := range files {
@@ -87,8 +100,10 @@ func (a *app) menuList(ctx context.Context, id int64) checkList {
 				v.Why = "its video has no path"
 			case err != nil:
 				v.Why = strings.TrimPrefix(err.Error(), errRule.Error()+": ")
-			case waiting[fmt.Sprintf("%d/%s", f.FileID, *r.RelativePath)]:
+			case whole || waiting[fmt.Sprintf("%d/%s", f.FileID, *r.RelativePath)]:
 				v.Why = "queued or being checked"
+			case hasKey(recent, r.ID):
+				v.Why = "queued from this page " + agoWords(recent[r.ID]) + "; it can be asked for again after 10 minutes"
 			default:
 				v.OK = true
 			}
@@ -106,6 +121,8 @@ func (a *app) menuList(ctx context.Context, id int64) checkList {
 	}
 	return out
 }
+
+func hasKey(m map[int64]time.Duration, k int64) bool { _, ok := m[k]; return ok }
 
 // menuCheckOne queues one subtitle of a title, with the same limits as the
 // whole title: the hour's asks are shared, and the same subtitle asked for
@@ -167,7 +184,13 @@ func (a *app) menuCheckOne(ctx context.Context, title, sub int64) checkAnswer {
 		return checkAnswer{"unknown", "This title has no such subtitle any more. Open the page again."}
 	}
 	a.mu.Lock()
-	for _, j := range a.st.Pending {
+	// Running jobs stay in Pending until they end; inFlight is checked too
+	// so that never matters here.
+	running := make([]Job, 0, len(a.inFlight))
+	for j := range a.inFlight {
+		running = append(running, j)
+	}
+	for _, j := range append(running, a.st.Pending...) {
 		if j.FileID == job.FileID && j.Path == job.Path || j.TitleID == title && j.wholeTitle() {
 			a.mu.Unlock()
 			return checkAnswer{"already", "Already queued or being checked. The status page shows how it went."}

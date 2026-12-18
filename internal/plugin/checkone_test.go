@@ -36,6 +36,17 @@ func TestMenuList(t *testing.T) {
 	if r := a.menuList(ctx, 7).Rows[0]; r.OK || r.Why != "queued or being checked" {
 		t.Errorf("queued row: %+v", r)
 	}
+	// The whole title queued: the same.
+	a.st.Pending = []Job{{TitleID: 7, Manual: true}}
+	if r := a.menuList(ctx, 7).Rows[0]; r.OK || r.Why != "queued or being checked" {
+		t.Errorf("title queued: %+v", r)
+	}
+	// Queued from the page 4 minutes ago and done: waits out the 10 minutes.
+	a.st.Pending = nil
+	a.st.MenuSubQueued = map[int64]int64{700: a.clock().Add(-4 * time.Minute).UnixMilli()}
+	if r := a.menuList(ctx, 7).Rows[0]; r.OK || !strings.Contains(r.Why, "queued from this page 4 minutes ago") {
+		t.Errorf("recently queued: %+v", r)
+	}
 	// Already synced once: listed with why.
 	row := siteRow()
 	row.Sync = map[string]any{"offset_ms": 900}
@@ -75,7 +86,14 @@ func TestMenuCheckOne(t *testing.T) {
 	if got := a.menuCheckOne(ctx, 7, 700); got.State != "already" {
 		t.Errorf("title queued: %+v", got)
 	}
+	// Running, though no longer waiting: already.
 	a.st.Pending = nil
+	a.inFlight[want] = true
+	*now = now.Add(11 * time.Minute)
+	if got := a.menuCheckOne(ctx, 7, 700); got.State != "already" {
+		t.Errorf("running: %+v", got)
+	}
+	delete(a.inFlight, want)
 	*now = now.Add(11 * time.Minute)
 	if got := a.menuCheckOne(ctx, 7, 700); got.State != "queued" {
 		t.Errorf("after: %+v", got)

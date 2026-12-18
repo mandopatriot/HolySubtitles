@@ -82,7 +82,8 @@
     var rows = Array.isArray(d.rows) ? d.rows : [];
     if (!rows.length) { ul.appendChild(el('li', 'empty', 'HolyArrs has no subtitle file beside this title’s videos.')); return; }
     rows.forEach(function (r) {
-      if (!r || !Number.isSafeInteger(r.id) || r.id <= 0) return;
+      // The same bound as the file name the plugin answers: 1 to 12 digits.
+      if (!r || !Number.isSafeInteger(r.id) || r.id <= 0 || r.id > 999999999999) return;
       var li = el('li');
       li.appendChild(el('div', 'name', r.video || ''));
       var b = el('button', 'link', 'Check');
@@ -119,7 +120,11 @@
   };
   var ls = document.createElement('script');
   ls.addEventListener('load', function () { ls.remove(); });
-  ls.addEventListener('error', function () { ls.remove(); });
+  ls.addEventListener('error', function () {
+    ls.remove();
+    $('subs-card').hidden = false;
+    $('subs').textContent = 'Couldn’t load the list. Open this page again from the title’s menu.';
+  });
   ls.setAttribute('src', 'check-list-' + id + '.js');
   document.body.appendChild(ls);
 
