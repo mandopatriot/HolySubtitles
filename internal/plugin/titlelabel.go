@@ -115,7 +115,7 @@ func (l *labeler) names(ctx context.Context, id int64) *titleNames {
 func (t *titleNames) byStem(file string) string {
 	best, label := "", ""
 	for s, l := range t.stems {
-		if (file == s || strings.HasPrefix(file, s+".")) && len(s) > len(best) {
+		if l != "" && (file == s || strings.HasPrefix(file, s+".")) && len(s) > len(best) {
 			best, label = s, l
 		}
 	}
@@ -178,7 +178,14 @@ func (l *labeler) read(ctx context.Context, id int64) *titleNames {
 		}
 		out.files[f.FileID] = s
 		if b := path.Base(f.RelativePath); b != "" && b != "." && b != "/" {
-			out.stems[strings.TrimSuffix(b, path.Ext(b))] = s
+			// The same file name in two folders names neither: "" is no
+			// match.
+			k := strings.TrimSuffix(b, path.Ext(b))
+			if _, seen := out.stems[k]; seen {
+				out.stems[k] = ""
+			} else {
+				out.stems[k] = s
+			}
 		}
 	}
 	return out

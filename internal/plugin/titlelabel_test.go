@@ -2,7 +2,13 @@ package plugin
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -44,6 +50,12 @@ func TestLabeler(t *testing.T) {
 		if got := l.label(ctx, 7, 0, f); got != want {
 			t.Errorf("%s: %q, want %q", f, got, want)
 		}
+	}
+	// The same file name in two folders names neither; SxxEyy decides.
+	ft.extra = []FileView{{FileID: 72, ItemID: 76, RelativePath: "Other/Film.mkv"}}
+	now = now.Add(labelTTL)
+	if got := l.label(ctx, 7, 0, "Film.en.srt"); got != "Film" {
+		t.Errorf("same name twice: %q", got)
 	}
 	ft.version, ft.extra = "", nil
 	// Numbers two episodes share name neither.
@@ -164,5 +176,81 @@ func TestWrittenNotedWithSyncOff(t *testing.T) {
 	set.Sync = true
 	if b, _ := testApp(t, set, t.TempDir()); b.written != nil {
 		t.Error("a queue with sync on")
+	}
+}
+
+// noteWritten, with sync off, only reads HolyArrs and subtitle text: it
+// records the written subtitle's ids and compares it with a person's
+// subtitle, and never calls the Whisper server or opens the video.
+func TestNoteWrittenNoServer(t *testing.T) {
+	var whisperHits atomic.Int32
+	whisper := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		whisperHits.Add(1)
+		http.Error(w, "no", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(whisper.Close)
+	str := func(s string) *string { return &s }
+	made := madeTranscribed
+	files := []FileView{{FileID: 311, RelativePath: "Arrival (2016)/Arrival (2016).mkv", Subtitles: []SubRow{
+		{ID: 3, Language: "nl", Place: "beside", State: "present", RelativePath: str("Arrival (2016)/Arrival (2016).nl.srt")},
+		{ID: 4, Language: "fr", Place: "beside", State: "present", RelativePath: str("Arrival (2016)/Arrival (2016).fr.srt"), Made: &made},
+	}}}
+	ha := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/42/subtitles" {
+			json.NewEncoder(w).Encode(map[string]any{"files": files})
+			return
+		}
+		http.Error(w, `{"error":"no such route"}`, http.StatusNotFound)
+	}))
+	t.Cleanup(ha.Close)
+	h, err := newHolyArrs(ha.URL, "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(lib, "Arrival (2016)"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// An empty video: locating checks it is there, and anything that read
+	// its audio would fail on it.
+	touch(t, filepath.Join(lib, "Arrival (2016)/Arrival (2016).mkv"))
+	for src, rel := range map[string]string{"ref_written.srt": "Arrival (2016).fr.srt", "ref_reference.srt": "Arrival (2016).nl.srt"} {
+		b, err := os.ReadFile(filepath.Join("testdata", src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(lib, "Arrival (2016)", rel), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set := readySettings()
+	set.ASRURL, set.Sync, set.Transcribe = whisper.URL, false, true
+	log := &syncBuf{}
+	a, err := newApp(t.TempDir(), set, h, []Folder{{"movies", lib}}, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.reports.putWrite(&writeReport{FileID: 311, Language: "fr", Lines: 8})
+	before := whisperHits.Load()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); a.noteWritten(ctx) }()
+	a.written <- Job{EventID: 1, TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).fr.srt", Kind: "movie"}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("log:\n%s", log.String())
+		}
+	})
+	waitFor(t, "the written report's ids and reference", func() bool {
+		r, ok := a.reports.getWrite(311, "fr")
+		return ok && r.TitleID == 42 && r.SubtitleID == 4 && r.Ref != nil
+	})
+	cancel()
+	<-done
+	if n := whisperHits.Load() - before; n != 0 {
+		t.Errorf("the Whisper server was called %d times", n)
+	}
+	if !strings.Contains(log.String(), "written report compared with Arrival (2016).nl.srt") {
+		t.Errorf("no reference check in the log:\n%s", log.String())
 	}
 }
