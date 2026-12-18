@@ -44,6 +44,17 @@ func TestLabeler(t *testing.T) {
 	if got := l.label(ctx, 7, 70); got != "Film" {
 		t.Errorf("after the failure: %q", got)
 	}
+	// The files not read: the title's name, read again after a minute.
+	ft.kind, ft.filesFail = "show", true
+	now = now.Add(labelTTL)
+	if got := l.label(ctx, 7, 70); got != "Film" {
+		t.Errorf("no files: %q", got)
+	}
+	ft.filesFail = false
+	now = now.Add(labelFailTTL)
+	if got := l.label(ctx, 7, 70); got != "Film · S01E04 · Beloved" {
+		t.Errorf("files again: %q", got)
+	}
 	if got := (*labeler)(nil).label(ctx, 7, 70); got != "" {
 		t.Errorf("nil: %q", got)
 	}

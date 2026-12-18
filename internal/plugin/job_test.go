@@ -127,6 +127,8 @@ type fakeTitle struct {
 	// and of Version version.
 	episodes []EpisodeInfo
 	version  string
+	// filesFail answers 503 to GET /api/v1/titles/7/subtitles.
+	filesFail bool
 }
 
 func (ft *fakeTitle) server(t *testing.T) *HolyArrs {
@@ -146,6 +148,8 @@ func (ft *fakeTitle) server(t *testing.T) *HolyArrs {
 				kind = "movie"
 			}
 			json.NewEncoder(w).Encode(map[string]any{"id": 7, "kind": kind, "name": "Film"})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/7/subtitles" && ft.filesFail:
+			http.Error(w, `{"error":"busy"}`, http.StatusServiceUnavailable)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/7/subtitles":
 			ft.gets.Add(1)
 			json.NewEncoder(w).Encode(map[string]any{"files": []FileView{{FileID: 70, ItemID: 77, VersionLabel: ft.version, RelativePath: "Film/Film.mkv", Subtitles: []SubRow{ft.row}}}})

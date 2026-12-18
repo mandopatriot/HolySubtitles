@@ -25,6 +25,9 @@ type titleNames struct {
 	name  string
 	files map[int64]string // file id: its label
 	ok    bool
+	// partial: the name was read, but not the files or episodes, so the
+	// title is asked for again as soon as after a failure.
+	partial bool
 }
 
 // labeler reads titles through HolyArrs and keeps their names a while.
@@ -59,7 +62,7 @@ func (l *labeler) label(ctx context.Context, titleID, fileID int64) string {
 func (l *labeler) names(ctx context.Context, id int64) *titleNames {
 	now := l.now()
 	l.mu.Lock()
-	if t, ok := l.known[id]; ok && (t.ok && now.Sub(t.at) < labelTTL || !t.ok && now.Sub(t.at) < labelFailTTL) {
+	if t, ok := l.known[id]; ok && now.Sub(t.at) < t.ttl() {
 		l.mu.Unlock()
 		return t
 	}
@@ -82,6 +85,14 @@ func (l *labeler) names(ctx context.Context, id int64) *titleNames {
 	return t
 }
 
+// ttl is how long t is kept: a full read longer than a failed or partial one.
+func (t *titleNames) ttl() time.Duration {
+	if t.ok && !t.partial {
+		return labelTTL
+	}
+	return labelFailTTL
+}
+
 // read asks HolyArrs for the title, its files and, for a show, its
 // episodes. Episodes that can't be read leave the files by the title's name.
 func (l *labeler) read(ctx context.Context, id int64) *titleNames {
@@ -97,6 +108,7 @@ func (l *labeler) read(ctx context.Context, id int64) *titleNames {
 	files, err := l.ha.TitleSubtitles(ctx, id)
 	if err != nil {
 		l.logf("title %d: reading its files for the status page: %v", id, err)
+		out.partial = true
 		return out
 	}
 	eps := map[int64]EpisodeInfo{}
@@ -104,6 +116,7 @@ func (l *labeler) read(ctx context.Context, id int64) *titleNames {
 		list, err := l.ha.Episodes(ctx, id)
 		if err != nil {
 			l.logf("title %d: reading its episodes for the status page: %v", id, err)
+			out.partial = true
 		}
 		for _, e := range list {
 			eps[e.ID] = e
