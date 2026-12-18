@@ -86,10 +86,12 @@ func TestMenuListShow(t *testing.T) {
 	if r := a.menuList(ctx, 7).Rows[0]; !r.OK || r.Label != "Film.mkv" {
 		t.Errorf("no episode: %+v", r)
 	}
-	// Not a movie or show: nothing listed.
-	ft.kind = "artist"
-	if l := a.menuList(ctx, 7); l.Error == "" || len(l.Rows) != 0 {
-		t.Errorf("artist: %+v", l)
+	// Not a movie or show, or not known which: nothing listed.
+	for _, k := range []string{"artist", "fail"} {
+		ft.kind = k
+		if l := a.menuList(ctx, 7); l.Error == "" || len(l.Rows) != 0 {
+			t.Errorf("%s: %+v", k, l)
+		}
 	}
 }
 

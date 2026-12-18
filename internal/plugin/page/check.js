@@ -91,11 +91,12 @@
     if (!d || typeof d !== 'object' || d.title !== id) return;
     $('subs-card').hidden = false;
     if (d.error) { ul.appendChild(el('li', 'empty', d.error)); return; }
-    var rows = Array.isArray(d.rows) ? d.rows : [];
+    // The same bound as the file name the plugin answers: 1 to 12 digits.
+    var rows = (Array.isArray(d.rows) ? d.rows : []).filter(function (r) {
+      return r && Number.isSafeInteger(r.id) && r.id > 0 && r.id <= 999999999999;
+    });
     if (!rows.length) { ul.appendChild(el('li', 'empty', 'HolyArrs has no subtitle file beside this title’s videos.')); return; }
     rows.forEach(function (r) {
-      // The same bound as the file name the plugin answers: 1 to 12 digits.
-      if (!r || !Number.isSafeInteger(r.id) || r.id <= 0 || r.id > 999999999999) return;
       var li = el('li', 'sub');
       // The video in a few words, the subtitle by language; the full file
       // names only on hover.

@@ -120,7 +120,8 @@ type fakeTitle struct {
 	// answered instead.
 	turnDowns   []string
 	turnDownErr int
-	// kind is what GET /api/v1/titles/7 says title 7 is; "" is a movie.
+	// kind is what GET /api/v1/titles/7 says title 7 is; "" is a movie,
+	// "fail" answers 503.
 	kind string
 	// episodes answer GET /api/v1/titles/7/episodes; file 70 is of item 77.
 	episodes []EpisodeInfo
@@ -135,6 +136,8 @@ func (ft *fakeTitle) server(t *testing.T) *HolyArrs {
 		ft.mu.Lock()
 		defer ft.mu.Unlock()
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/7" && ft.kind == "fail":
+			http.Error(w, `{"error":"busy"}`, http.StatusServiceUnavailable)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/7":
 			kind := ft.kind
 			if kind == "" {

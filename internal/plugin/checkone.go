@@ -109,8 +109,11 @@ func (a *app) menuList(ctx context.Context, id int64) checkList {
 	t, err := a.ha.Title(ctx, id)
 	switch {
 	case err != nil:
+		// As Check would: unsure what the title is, nothing is offered.
 		a.logf("title %d: reading it for the check page: %v", id, err)
-	case t.Kind != "movie" && t.Kind != "show":
+		out.Error = "HolyArrs didn't answer. Open this page again in a moment."
+		return out
+	case t.ID != id || t.Kind != "movie" && t.Kind != "show":
 		out.Error = "Only a movie's or show's subtitles can be checked."
 		return out
 	case t.Kind == "show":
