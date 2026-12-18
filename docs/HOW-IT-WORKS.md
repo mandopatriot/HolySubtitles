@@ -417,7 +417,8 @@ show's menu, not an episode's (asked for in HolyArrs/HolyArrs#2516). Each
 subtitle shows its language, such as `English · hearing impaired`; the
 full file names show on hover. The episode names come from HolyArrs's
 episode list (`GET /api/v1/titles/{id}/episodes`, under `library.read`);
-without it, rows are named by video file. A subtitle that can't be
+without it, a row is named by its video's Version, if HolyArrs gave it a
+name, or else by the video's file name. A subtitle that can't be
 checked has no **Check** button and a tag saying why: HolyArrs didn't
 save it, its timing was already changed, or it was written from the
 audio. One that is already queued, or was queued from the page in the
