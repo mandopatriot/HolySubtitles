@@ -4,6 +4,16 @@ A [HolyArrs](https://github.com/HolyArrs/HolyArrs) plugin that writes
 subtitles from a video's audio and lines up saved subtitles with the speech,
 using your own Whisper server. It needs HolyArrs 1.3.23 or later.
 
+## Screenshots
+
+<p>
+<a href="docs/images/dashboard.png"><img src="docs/images/dashboard.png" width="32%" alt="Status page overview: the Whisper server is up and idle, the queue is empty, no subtitle needs a refresh, and the recent syncs were left alone as already in sync"></a>
+<a href="docs/images/sync-report.png"><img src="docs/images/sync-report.png" width="32%" alt="A sync report: fit score 99 of 100, a timeline of the heard windows, 89% of 74 measured lines within 0.3 s, and spots to check with their times and lines"></a>
+<a href="docs/images/transcriptions-and-data.png"><img src="docs/images/transcriptions-and-data.png" width="32%" alt="Recent transcriptions, with a 456-line subtitle written in 7 minutes, and the data folder's size by kind"></a>
+</p>
+
+The status page, a sync report, and recent transcriptions with the data folder. Click one to see it full size.
+
 ## Highlights
 
 - **Subtitles from the audio.** Offers one subtitle per wanted language
