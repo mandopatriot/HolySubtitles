@@ -2,7 +2,9 @@
 
 A [HolyArrs](https://github.com/HolyArrs/HolyArrs) plugin that writes
 subtitles from a video's audio and lines up saved subtitles with the speech,
-using your own Whisper server. It needs HolyArrs 1.3.23 or later.
+using your own Whisper server.
+[HolyWhisper](https://github.com/mandopatriot/HolyWhisper) is the recommended
+server. The plugin needs HolyArrs 1.3.23 or later.
 
 ## Screenshots
 
@@ -63,7 +65,8 @@ The status page, a sync report, and recent transcriptions with the data folder. 
    choose that path, so the mover doesn't stop the plugin (HolyArrs 1.4.1
    and newer, while no plugin may write to another folder; see HolyArrs's
    [Folders and updates](https://github.com/HolyArrs/HolyArrs/blob/main/docs/run/plugins.md#folders-and-updates)).
-2. Set **Whisper server address**, such as `http://whisper.example.lan:9000`,
+2. Set **Whisper server address** (HolyWhisper recommended), such as
+   `http://whisper.example.lan:9000`,
    and add the same name and port under **Also allow your own server**.
 3. For subtitles from the audio, add a subtitle site of kind **Plugin** with
    the address `plugin://whisper-subtitles`.
@@ -76,6 +79,7 @@ The status page, a sync report, and recent transcriptions with the data folder. 
 
 | Server | Engine | Timing | Sync fixes offsets from |
 | --- | --- | --- | --- |
+| [HolyWhisper](https://github.com/mandopatriot/HolyWhisper) (recommended) | Every engine | Words | 0.3 s |
 | [Whisper Pro ASR](https://github.com/ventura8/Whisper-Pro-ASR) | FASTER-WHISPER | Words | 0.3 s |
 | Whisper Pro ASR | INTEL-WHISPER | Phrases; words in builds with `INTEL_WORD_TIMESTAMPS=true` | 1 s; 0.3 s with words |
 | Whisper Pro ASR | PARAKEET | Words | 0.3 s |
@@ -83,6 +87,8 @@ The status page, a sync report, and recent transcriptions with the data folder. 
 | whisper-asr-webservice | `whisperx` | Words | 0.3 s |
 | whisper-asr-webservice | `openai_whisper` | Words (not tested) | 0.3 s |
 | [subgen](https://github.com/McCloudS/subgen) | `whispercpp`; `faster-whisper` (not tested) | Phrases (within 0.22 s of words on 7 subtitles) | 0.5 s |
+
+HolyWhisper is made by the same author as this plugin.
 
 With word timings, a subtitle that needs one shift (no frame-rate change)
 and whose lines come up to 0.65 s before the speech is left alone: people's
