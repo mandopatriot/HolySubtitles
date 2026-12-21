@@ -1,6 +1,6 @@
 # Whisper Subtitles
 
-> A HolyArrs plugin (Go) that writes subtitles from a video's audio and lines up saved subtitles with the speech, using the owner's own Whisper server (Whisper Pro ASR, whisper-asr-webservice or subgen). It acts only through HolyArrs: a subtitle site for written subtitles, and HolyArrs's Sync fix for timing. Licence AGPL-3.0.
+> A HolyArrs plugin (Go) that writes subtitles from a video's audio and lines up saved subtitles with the speech, using the owner's own Whisper server (HolyWhisper, by the same author, is the recommended one; Whisper Pro ASR, whisper-asr-webservice and subgen also work). It acts only through HolyArrs: a subtitle site for written subtitles, and HolyArrs's Sync fix for timing. Licence AGPL-3.0.
 
 ## Docs
 
