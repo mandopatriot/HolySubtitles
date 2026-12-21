@@ -79,13 +79,9 @@ The status page, a sync report, and recent transcriptions with the data folder. 
 
 | Server | Engine | Timing | Sync fixes offsets from |
 | --- | --- | --- | --- |
-| [HolyWhisper](https://github.com/mandopatriot/HolyWhisper) (recommended) | Every engine | Words | 0.3 s |
-| [Whisper Pro ASR](https://github.com/ventura8/Whisper-Pro-ASR) | FASTER-WHISPER | Words | 0.3 s |
-| Whisper Pro ASR | INTEL-WHISPER | Phrases; words in builds with `INTEL_WORD_TIMESTAMPS=true` | 1 s; 0.3 s with words |
-| Whisper Pro ASR | PARAKEET | Words | 0.3 s |
-| [whisper-asr-webservice](https://github.com/ahmetoner/whisper-asr-webservice) | `faster_whisper` | Words | 0.3 s |
-| whisper-asr-webservice | `whisperx` | Words | 0.3 s |
-| whisper-asr-webservice | `openai_whisper` | Words (not tested) | 0.3 s |
+| [HolyWhisper](https://github.com/mandopatriot/HolyWhisper) (recommended) | FASTER-WHISPER, INTEL-WHISPER, PARAKEET | Words | 0.3 s |
+| [Whisper Pro ASR](https://github.com/ventura8/Whisper-Pro-ASR) | FASTER-WHISPER, INTEL-WHISPER, PARAKEET | Words; INTEL-WHISPER gives phrases unless `INTEL_WORD_TIMESTAMPS=true` | 0.3 s; 1 s on phrases |
+| [whisper-asr-webservice](https://github.com/ahmetoner/whisper-asr-webservice) | `faster_whisper`, `whisperx`, `openai_whisper` (not tested) | Words | 0.3 s |
 | [subgen](https://github.com/McCloudS/subgen) | `whispercpp`; `faster-whisper` (not tested) | Phrases (within 0.22 s of words on 7 subtitles) | 0.5 s |
 
 HolyWhisper is made by the same author as this plugin.
