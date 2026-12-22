@@ -49,7 +49,8 @@ func undoJob() Job {
 }
 
 // The pickers flag the row with the held original to look for, on every
-// path: an event, a retry, a re-check, a manual job and Check these titles.
+// path: an event, a retry, a manual job and Check these titles. A re-check
+// was of the synced row, so it leaves the put-back one alone.
 func TestUndoFlagged(t *testing.T) {
 	files := undoFiles(t, undone)
 	set := defaults()
@@ -57,7 +58,10 @@ func TestUndoFlagged(t *testing.T) {
 	ours := map[int64]bool{501: true} // the plugin made the fix that was undone
 	retry, again, manual := undoJob(), undoJob(), undoJob()
 	retry.Tries, again.Again, manual.Manual = 1, true, true
-	for name, j := range map[string]Job{"event": undoJob(), "retry": retry, "re-check": again, "manual": manual} {
+	if c, err := pickForEvent(files, again, set, ours); !errors.Is(err, errRule) {
+		t.Errorf("re-check: %+v, %v", c, err)
+	}
+	for name, j := range map[string]Job{"event": undoJob(), "retry": retry, "manual": manual} {
 		c, err := pickForEvent(files, j, set, ours)
 		if err != nil || c.SubtitleID != 502 || c.Held != heatHeld {
 			t.Errorf("%s: %+v, %v", name, c, err)

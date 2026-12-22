@@ -222,8 +222,13 @@ func pickForEvent(files []FileView, j Job, set Settings, ours map[int64]bool) (C
 			return Candidate{}, fmt.Errorf("%w: file %d has no video path", errRule, f.FileID)
 		}
 		r := rowOf(f, j)
-		if r == nil {
+		switch {
+		case r == nil:
 			return Candidate{}, fmt.Errorf("%w: no present subtitle %s on file %d any more", errRule, j.Path, j.FileID)
+		case j.Again && r.ID != j.SubtitleID && !(j.SubtitleID == 0 && ours[r.ID]):
+			// Jobs of older versions have no id. Another subtitle there has
+			// its own event, with the score rule a re-check doesn't have.
+			return Candidate{}, fmt.Errorf("%w: the subtitle this plugin synced at %s was replaced since", errRule, j.Path)
 		}
 		if err := checkRow(*r, j.Kind, set, j.Manual, ours); err != nil {
 			return Candidate{}, err

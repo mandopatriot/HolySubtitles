@@ -347,7 +347,7 @@ sites (3 of them hearing-impaired) was flagged.
   like a person's, so the plugin keeps its own list (the newest 5,000) from
   version 1.2.0 on. Subtitles a person synced, or synced before 1.2.0, are
   never checked again. One found right (under the minimum shift) is left
-  as it is.
+  as it is, and so is another subtitle that has taken its place since.
 - A subtitle put back with HolyArrs's undo of a Sync fix is never synced
   again on the plugin's own, not by an event, a retry, a re-check or
   **Check these titles**: the log says a person undid its sync. Use

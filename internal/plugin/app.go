@@ -241,7 +241,7 @@ func (a *app) queueRechecksLocked() {
 		if whole[r.TitleID] {
 			continue
 		}
-		a.st.push(Job{TitleID: r.TitleID, FileID: r.FileID, Path: r.Path, Manual: true, Again: true})
+		a.st.push(Job{TitleID: r.TitleID, FileID: r.FileID, Path: r.Path, SubtitleID: r.SubtitleID, Manual: true, Again: true})
 		n++
 	}
 	if left := a.st.RecheckEnd - a.st.RecheckNext; left > 0 {
