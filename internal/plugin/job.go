@@ -199,6 +199,13 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		}
 		return fmt.Errorf("%w: %s", errRule, r)
 	}
+	if lost, first := lostWindows(wins); lost > 0 && r.lostPart(wins) {
+		return fmt.Errorf("%w: %d of %d windows were lost (%v), so part of the film wasn't heard; no fix is sent for lines nobody heard", errCutOff, lost, len(wins), first)
+	}
+	if why, ok := r.oddEnd(); ok {
+		r.Sync, r.Reason = false, why
+		return fmt.Errorf("%w: %s", errRule, r)
+	}
 	fix := SyncFix{OffsetMS: r.OffsetMs, FromFPS: r.FromFPS, ToFPS: r.ToFPS}
 	if len(r.Segments) > 1 {
 		if err := k.confirmParts(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, wins, r); err != nil {

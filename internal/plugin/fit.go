@@ -74,6 +74,7 @@ type FitResult struct {
 	Segments []fitSegment
 	cands    []cueCand
 	anchors  []anchor
+	before   []anchor // timed without a frame-rate change
 	words    bool
 	// k is the exact frame-rate ratio the anchors were timed with (1 for
 	// none); FromFPS/ToFPS are what is sent for it.
@@ -549,6 +550,7 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 	}
 
 	r.Usable, r.Inliers, r.Anchors = best.usable, len(best.inlierWins), len(best.anchors)
+	r.anchors, r.before = best.anchors, none.anchors
 	r.SpreadMs = int64(math.Round(best.spread))
 	r.OffsetMs = int64(math.Round(best.b/10) * 10)
 	if best.k != 1 {

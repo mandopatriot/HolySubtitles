@@ -126,7 +126,11 @@ subtitle whose pieces are heard at different shifts is left alone, and the
 log names the parts; it is never given one shift for all of them.
 When three or more pieces in a row agree on one shift and three or more on
 another, the plugin sends HolyArrs a break where the shift changes. One
-piece that disagrees with its neighbours never makes a break, and two
+piece that disagrees with its neighbours never makes a break. When it is the
+first or the last piece with matched lines, and the fix would leave its lines
+a second or more further off than they are now, the subtitle is left alone:
+that end may be right already. An end that is off already can still get up to
+a second worse, for the rest that is put right. Two
 shifts closer than the minimum (0.3 seconds with word timings, 1 second with
 phrase timings) count as one. Where only two pieces in a row heard enough,
 because the pieces around them were quiet, the plugin listens to an extra
@@ -362,8 +366,11 @@ while `GET /asr` answers at once (the server is up but busy): uploads then
 pause for 5 minutes, doubling up to an hour. A subtitle being written
 waits out the pause and goes on, keeping its pieces; it fails only if the
 pause would run past HolyArrs's hour. A sync stops and is tried again
-later, and so is one that lost windows to the connection and then had too
-few windows to decide: it is not counted as left alone.
+later, and so is one that lost windows to the connection, a server error or
+the disk and then had too few to decide, or lost them where no other piece
+tells the shift: at the start, at the end, or two in a row. It is not
+counted as left alone. After two more tries it stops, and nothing is sent;
+**Check now** starts it afresh.
 
 An upload gets 10 minutes to be answered. When that runs out, the plugin
 first reads the server's `GET /status` (Whisper Pro ASR has it) to see

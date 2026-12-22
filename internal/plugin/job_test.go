@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -705,6 +706,115 @@ func TestCheckUnspacedLanguage(t *testing.T) {
 		if !errors.Is(err, errRule) || out.TurnedDown != c.turnDown || (av.calls > 0) != c.turnDown ||
 			strings.Contains(err.Error(), "without spaces") == c.turnDown {
 			t.Errorf("%s: turned down %t after %d uploads: %v", c.lang, out.TurnedDown, av.calls, err)
+		}
+	}
+}
+
+// The first or last window alone hears its lines at another shift. No fix
+// is sent that leaves them a second or more further off than they are, also
+// not one with a frame-rate change. An end that is off already doesn't stop
+// it, and one window in the middle is noise as before.
+func TestCheckOddEnd(t *testing.T) {
+	const ntsc = 25 / (24000.0 / 1001)
+	for _, c := range []struct {
+		name   string
+		k, b   float64 // what the other windows hear
+		window int
+		off    float64 // what this one hears, with no frame-rate change
+		sync   bool
+	}{
+		{"the last is right now", 1, 2500, 11, 0, false},
+		{"the first is right now", 1, 2500, 0, 0, false},
+		{"the last 0.7 s off now, 1.8 s after", 1, 2500, 11, 700, false},
+		{"the last 0.8 s off now, 1.7 s after", 1, 2500, 11, 800, true},
+		{"the last 4.5 s off now, 2 s after", 1, 2500, 11, 4500, true},
+		{"one in the middle is right now", 1, 2500, 6, 0, true},
+		{"another frame rate, the last is right now", ntsc, -120, 11, 0, false},
+		{"another frame rate, the first is right now", ntsc, 1500, 0, 0, false},
+	} {
+		cues := film(39, filmMs)
+		r := newRig(t, newFakeAV(cues, c.k, c.b), cues)
+		w := hearWords(cues, filmMs, 1, c.off, "en", 31)[c.window]
+		r.av.heard[w.BaseMs] = w.Tr
+		out := &syncOutcome{}
+		err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc)
+		if c.sync {
+			if err != nil || len(r.ft.syncs) != 1 {
+				t.Errorf("%s: %v, %d syncs", c.name, err, len(r.ft.syncs))
+			}
+			continue
+		}
+		r.noSync(t)
+		if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "at an end of the subtitle, heard its lines") || out.Misfit || out.TurnedDown {
+			t.Errorf("%s: %v, %+v", c.name, err, out)
+		}
+	}
+}
+
+// A part close enough to be left as it is gets no shift, so its end is
+// judged by that, not by the shift heard in the part. It shows with a
+// frame-rate change, which moves that part's lines all the same.
+func TestOddEndUsesSentShift(t *testing.T) {
+	for _, c := range []struct {
+		first float64 // what the first window hears, right as it is
+		odd   bool
+	}{{1500, true}, {-500, false}} {
+		r := FitResult{Segments: []fitSegment{
+			{FirstWin: 0, LastWin: 5, raw: 640},
+			{FirstWin: 6, LastWin: 11, raw: -2000, OffsetMs: -2000},
+		}}
+		for w := range 12 {
+			at := -2000.0
+			if w < 6 {
+				at = 640
+			}
+			if w == 0 {
+				at = c.first
+			}
+			for range fitMinAnchors {
+				r.anchors = append(r.anchors, anchor{window: w, d: at})
+			}
+		}
+		if why, odd := r.oddEnd(); odd != c.odd {
+			t.Errorf("the first window at %+.0f ms: %t (%s), want %t", c.first, odd, why, c.odd)
+		}
+	}
+}
+
+// Lost windows leave lines nobody heard: the subtitle may be right there, so
+// no fix is sent though the others agree. It is tried again. One lost
+// between windows that agree says nothing new.
+func TestCheckLostPart(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		lost []int
+		sync bool
+	}{
+		{"the second half", []int{7, 8, 9, 10, 11, 12}, false},
+		{"the last one", []int{12}, false},
+		{"the first one", []int{1}, false},
+		{"two in the middle", []int{6, 7}, false},
+		{"one in the middle", []int{6}, true},
+		{"two apart", []int{4, 8}, true},
+	} {
+		cues := film(39, filmMs)
+		r := newRig(t, newFakeAV(cues, 1, 2500), cues)
+		r.av.onCall = func(k int) error {
+			if slices.Contains(c.lost, k) {
+				return errASRFailed
+			}
+			return nil
+		}
+		err := r.run()
+		if c.sync {
+			if err != nil || len(r.ft.syncs) != 1 {
+				t.Errorf("%s: %v, %d syncs", c.name, err, len(r.ft.syncs))
+			}
+			continue
+		}
+		r.noSync(t)
+		if want := fmt.Sprintf("%d of 12 windows were lost", len(c.lost)); !errors.Is(err, errCutOff) || !stoppedByLimit(context.Background(), err) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", c.name, err)
 		}
 	}
 }
