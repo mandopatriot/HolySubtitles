@@ -751,6 +751,36 @@ func TestCheckOddEnd(t *testing.T) {
 	}
 }
 
+// A part close enough to be left as it is gets no shift, so its end is
+// judged by that, not by the shift heard in the part. It shows with a
+// frame-rate change, which moves that part's lines all the same.
+func TestOddEndUsesSentShift(t *testing.T) {
+	for _, c := range []struct {
+		first float64 // what the first window hears, right as it is
+		odd   bool
+	}{{1500, true}, {-500, false}} {
+		r := FitResult{Segments: []fitSegment{
+			{FirstWin: 0, LastWin: 5, raw: 640},
+			{FirstWin: 6, LastWin: 11, raw: -2000, OffsetMs: -2000},
+		}}
+		for w := range 12 {
+			at := -2000.0
+			if w < 6 {
+				at = 640
+			}
+			if w == 0 {
+				at = c.first
+			}
+			for range fitMinAnchors {
+				r.anchors = append(r.anchors, anchor{window: w, d: at})
+			}
+		}
+		if why, odd := r.oddEnd(); odd != c.odd {
+			t.Errorf("the first window at %+.0f ms: %t (%s), want %t", c.first, odd, why, c.odd)
+		}
+	}
+}
+
 // Lost windows leave lines nobody heard: the subtitle may be right there, so
 // no fix is sent though the others agree. It is tried again. One lost
 // between windows that agree says nothing new.

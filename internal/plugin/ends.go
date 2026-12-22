@@ -21,14 +21,15 @@ func windowShifts(anchors []anchor) map[int]float64 {
 	return out
 }
 
-// shiftAt is the shift the fix gives the lines around window w.
-func (r FitResult) shiftAt(w int) float64 {
+// shiftAt is the shift heard in the part around window w, and the one the
+// fix gives its lines: 0 for a part close enough to be left as it is.
+func (r FitResult) shiftAt(w int) (heard, sent float64) {
 	for i, g := range r.Segments {
 		if w <= g.LastWin || i == len(r.Segments)-1 {
-			return g.raw
+			return g.raw, float64(g.OffsetMs)
 		}
 	}
-	return float64(r.OffsetMs)
+	return float64(r.OffsetMs), float64(r.OffsetMs)
 }
 
 // lostPart says whether windows were lost where no other tells the shift:
@@ -38,7 +39,8 @@ func (r FitResult) lostPart(wins []WindowText) bool {
 	heard := windowShifts(r.anchors)
 	lost, agreed := 0, false
 	for i := range wins {
-		if m, ok := heard[i]; ok && math.Abs(m-r.shiftAt(i)) <= fitInlierTolMs {
+		part, _ := r.shiftAt(i)
+		if m, ok := heard[i]; ok && math.Abs(m-part) <= fitInlierTolMs {
 			if lost > 1 || lost == 1 && !agreed {
 				return true
 			}
@@ -63,7 +65,8 @@ func (r FitResult) oddEnd() (why string, ok bool) {
 	}
 	for _, w := range []int{ws[0], ws[len(ws)-1]} {
 		// Too few lines matched as they are count as right now (0).
-		now, after := math.Abs(asIs[w]), math.Abs(heard[w]-r.shiftAt(w))
+		_, sent := r.shiftAt(w)
+		now, after := math.Abs(asIs[w]), math.Abs(heard[w]-sent)
 		if after-now >= fitTolMs {
 			return fmt.Sprintf("window %d, at an end of the subtitle, heard its lines %.0f ms off, and the fix would leave them %.0f ms off; no fix is sent that moves an end away from its speech", w+1, now, after), true
 		}
