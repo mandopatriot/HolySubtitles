@@ -30,7 +30,9 @@ and the site's **Downloads per day** caps how many subtitles it writes.
 - **What is offered.** One subtitle for each wanted language spoken in one of
   the video's audio tracks. Commentary and audio description aren't
   offered; the plugin knows them by the track's flag or a word in its name,
-  such as "Commentary", so one marked by neither can be. Searching reads only the video's header and never calls Whisper.
+  such as "Commentary", so one marked by neither can be. A language with only
+  such tracks counts as one the video doesn't have. A track marked for the hard
+  of hearing is used like any other. Searching reads only the video's header and never calls Whisper.
 - **Untagged tracks.** A dialogue track with no language tag is offered once
   Whisper has heard which language it is. The first search for it asks for
   a check and offers nothing for that track. The check waits until no

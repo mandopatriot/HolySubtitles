@@ -30,7 +30,7 @@ const (
 	idFlagDefault = 0x88
 	idFlagEnabled = 0xB9
 	idFlagComment = 0x55AF // FlagCommentary
-	idFlagVisual  = 0x55AB // FlagVisualImpaired: audio description
+	idFlagVisual  = 0x55AC // FlagVisualImpaired: audio description (0x55AB is FlagHearingImpaired)
 	idName        = 0x536E
 	idLanguage    = 0x22B59C
 	idLangIETF    = 0x22B59D
