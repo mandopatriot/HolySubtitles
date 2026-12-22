@@ -25,8 +25,7 @@ keeps the words of each window it heard until it is done: the 12 usual
 windows, up to 12 more where pieces disagree, and the probes that place a
 break. A 90-second window of real speech is a few hundred words, about
 20 KB, so even 4 syncs at once (**Sync jobs at once**) keep a few MB. Only a
-broken server answering with thousands of words per window, or a video file
-made to waste memory, could go past
+broken server answering with thousands of words per window could go past
 the cap; HolyArrs then stops the plugin and starts it again. The plugin
 keeps its own memory target at 256 MiB, below the cap, so it collects
 garbage well before reaching it.

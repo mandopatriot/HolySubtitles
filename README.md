@@ -23,7 +23,8 @@ The status page, a sync report, and recent transcriptions with the data folder. 
   subtitle made by a person.
 - **Sync.** Fixes a saved subtitle that is early, late, made for another
   frame rate, or made for another cut (with a different shift after a scene
-  the cuts don't share; this needs word timings).
+  the cuts don't share; this needs word timings). Not yet for Japanese,
+  Chinese, Thai, Lao, Khmer and Burmese, which put no spaces between words.
 - **Careful.** When it isn't sure, it leaves the subtitle alone and logs why.
 - **Spots subtitles that don't fit.** A saved subtitle that stops early,
   holds far too few lines, or matches under 10% of the speech (wrong
@@ -34,7 +35,8 @@ The status page, a sync report, and recent transcriptions with the data folder. 
   little speech aren't judged, and translations aren't judged for matching
   the speech.
 - **Through HolyArrs only.** It never writes into your Library: a sync is
-  HolyArrs's own Sync fix, so History shows it and it can be undone.
+  HolyArrs's own Sync fix, so History shows it and it can be undone (from
+  HolyArrs 1.3.27 on).
 - **Your server.** Audio goes only to your Whisper server, one piece at a
   time.
 - **Survives restarts.** Finished pieces and waiting syncs are kept, and a
@@ -89,7 +91,7 @@ HolyWhisper is made by the same author as this plugin.
 With word timings, and with subgen, a subtitle that needs one shift (no
 frame-rate change) and whose lines come up to 0.65 s before the speech is left alone: people's
 subtitles often show a line a little before it is spoken. Lines late by
-0.3 s or more are fixed.
+0.3 s or more (0.5 s with subgen) are fixed.
 
 subgen sends no word times and no language confidence: after its first
 language answer, untagged audio tracks aren't offered until the plugin

@@ -645,7 +645,9 @@ The weights were tuned on the 42 titles of the word-timing tests (1,840
 checks of their subtitles and 11 shifted, frame-rate and break versions):
 subtitles left within 0.3 s of the speech scored 81 or more, released ones
 left a little early 72 or more, none of them listed, and ones left over a
-second off 53 or less. Written ones, on 12 titles, scored 73 to 100.
+second off 53 or less. That leaves out four titles whose released subtitle
+couldn't be placed for sure (ER, Kim's Convenience, My Hero Academia and
+Spirited Away). Written ones, on 12 titles, scored 73 to 100.
 
 ### Refreshing from the list
 
