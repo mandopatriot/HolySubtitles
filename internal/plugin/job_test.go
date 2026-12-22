@@ -307,6 +307,67 @@ func TestCheckSyncsOffset(t *testing.T) {
 	}
 }
 
+// A machine translation is checked and reported, never synced: HolyArrs would
+// not replace it with a person's any more. One an earlier version synced isn't
+// synced once more either.
+func TestMachineMadeNotSynced(t *testing.T) {
+	cues := film(21, filmMs)
+	fps := newFakeAV(cues, 25/(24000.0/1001), -120)
+	for _, c := range []struct {
+		name string
+		av   *fakeAV
+		set  func(*checkRig)
+		note string
+	}{
+		{"shift", newFakeAV(cues, 1, 2500), func(*checkRig) {}, "it needs a shift of +2.5 s, but a machine translation isn't synced"},
+		{"frame rate", fps, func(*checkRig) {}, "it needs a frame-rate change from 25 to 23.976 fps and a shift of "},
+		{"check only", newFakeAV(cues, 1, 2500), func(r *checkRig) { r.k.checkOnly = true }, "it needs a shift of +2.5 s"},
+		{"re-check", newFakeAV(cues, 1, 2500), func(r *checkRig) { r.c.Again, r.ft.row.Sync = true, map[string]any{"offset_ms": 1000.0} }, "it needs a shift of +2.5 s"},
+	} {
+		r := newRig(t, c.av, cues)
+		r.c.Machine = true
+		c.set(r)
+		out := &syncOutcome{}
+		err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc)
+		r.noSync(t)
+		e := syncEntryFor(r.c, out, err, time.Now())
+		if e.Outcome != "left alone" || !strings.HasPrefix(e.Note, c.note) || len(e.Note) > statusNoteMax || stoppedByLimit(context.Background(), err) {
+			t.Errorf("%s: %+v", c.name, e)
+		}
+		if rep := out.Report; rep == nil || rep.Fix != nil || rep.LinesMeasured == 0 {
+			t.Errorf("%s: report %+v", c.name, rep)
+		}
+	}
+}
+
+// In one title, by a check of the title and by its own event, the machine
+// translation is left as it is while the person's subtitle is synced.
+func TestMachineMadeInTitle(t *testing.T) {
+	cues := film(21, filmMs)
+	r := newRig(t, newFakeAV(cues, 1, 2500), cues)
+	lib, rel, made := filepath.Dir(filepath.Dir(r.loc.Video)), "Film/Film 4K.en.srt", "translated"
+	writeSRT(t, filepath.Join(lib, rel), cues)
+	touch(t, filepath.Join(lib, "Film/Film 4K.mkv"))
+	r.ft.extra = []FileView{{FileID: 71, RelativePath: "Film/Film 4K.mkv", Subtitles: []SubRow{
+		{ID: 900, FileID: 71, Language: "en", Place: "beside", RelativePath: &rel, Origin: "fetched", State: "present", Made: &made}}}}
+	a, err := newApp(t.TempDir(), readySettings(), r.k.ha, []Folder{{"movies", lib}}, r.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.check = r.k.check
+	a.runJob(context.Background(), Job{TitleID: 7, Manual: true})
+	a.runJob(context.Background(), Job{EventID: 1, TitleID: 7, Kind: "movie", FileID: 71, Path: rel})
+	r.syncBody(t)
+	var got []string
+	s, _ := a.status.recent()
+	for _, e := range s {
+		got = append(got, fmt.Sprint(e.SubtitleID, " ", e.Outcome))
+	}
+	if want := "900 left alone, 900 left alone, 700 synced"; strings.Join(got, ", ") != want {
+		t.Errorf("%s, want %s; log:\n%s", strings.Join(got, ", "), want, r.log)
+	}
+}
+
 // HolyArrs answers 400 both when its own disk or database fails during a Sync
 // and when it refuses one: only the first is tried again.
 func TestSyncDiskErrorTriedAgain(t *testing.T) {

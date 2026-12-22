@@ -176,12 +176,16 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 			return k.misfit(ctx, c, loc, sum, ig)
 		}
 	}
-	// A refine that fails keeps the windows already heard for the report.
-	more, err := k.refine(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins)
-	if err != nil {
-		return err
+	// A refine that fails keeps the windows already heard for the report. A
+	// machine translation is never synced, so no window is sent to find or
+	// place its breaks.
+	if !c.Machine {
+		more, err := k.refine(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins)
+		if err != nil {
+			return err
+		}
+		wins = more
 	}
-	wins = more
 	r := fitSubtitle(cues, c.Language, wins)
 	repFit = &r
 	if !r.Sync {
@@ -199,7 +203,7 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		}
 		return fmt.Errorf("%w: %s", errRule, r)
 	}
-	if lost, first := lostWindows(wins); lost > 0 && r.lostPart(wins) {
+	if lost, first := lostWindows(wins); lost > 0 && !c.Machine && r.lostPart(wins) {
 		return fmt.Errorf("%w: %d of %d windows were lost (%v), so part of the film wasn't heard; no fix is sent for lines nobody heard", errCutOff, lost, len(wins), first)
 	}
 	if r.lostPart(wins) { // damaged or refused: another try hears no more
@@ -210,6 +214,9 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	if why, ok := r.oddEnd(); ok {
 		r.Sync, r.Reason = false, why
 		return fmt.Errorf("%w: %s", errRule, r)
+	}
+	if c.Machine {
+		return fmt.Errorf("%w: %s", errRule, machineNote(r))
 	}
 	fix := SyncFix{OffsetMS: r.OffsetMs, FromFPS: r.FromFPS, ToFPS: r.ToFPS}
 	if len(r.Segments) > 1 {
@@ -247,6 +254,25 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		}
 	}
 	return nil
+}
+
+// machineNote says how far off a machine translation is and why it stays so.
+// HolyArrs replaces one as soon as it finds a subtitle a person made, but its
+// search leaves out every subtitle with a Sync fix, so a sync would keep the
+// translation for good.
+func machineNote(r FitResult) string {
+	need := fmt.Sprintf("a shift of %+.1f s", float64(r.OffsetMs)/1000)
+	if len(r.Segments) > 1 {
+		parts := make([]string, len(r.Segments))
+		for i, g := range r.Segments {
+			parts[i] = fmt.Sprintf("%+.1f s", float64(g.OffsetMs)/1000)
+		}
+		need = "shifts of " + strings.Join(parts, ", ") + " in its parts"
+	}
+	if r.FromFPS != 0 {
+		need = fmt.Sprintf("a frame-rate change from %g to %g fps and %s", r.FromFPS, r.ToFPS, need)
+	}
+	return "it needs " + need + ", but a machine translation isn't synced: HolyArrs would then keep it for good instead of one a person made. To keep it anyway, re-time it with HolyArrs's Sync fix"
 }
 
 // misfit reports a subtitle the integrity check flagged, and turns it down

@@ -356,6 +356,12 @@ sites (3 of them hearing-impaired) was flagged.
   so a new download, an upgrade, or the same subtitle saved again over the
   synced one is checked as usual. Fixes from before HolyArrs 1.3.27 can't be
   undone and aren't affected.
+- A machine translation (HolyArrs's own, or a site's) is checked and
+  reported, but never synced. HolyArrs replaces one once it finds a subtitle
+  a person made, and it never replaces a subtitle with a Sync fix, so a sync
+  would keep the translation for good. The status page says how far off it
+  is. To keep it, re-time it yourself with HolyArrs's Sync fix. One that an
+  earlier version synced stays as it is.
 - Shows scoring at or above 96, and movies at or above 97 (86 for scores
   HolyArrs saved before 1.4.0), are trusted and skipped (all three can be
   changed; see [Score thresholds](SETTINGS.md#score-thresholds)).

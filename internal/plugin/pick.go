@@ -35,7 +35,8 @@ type Candidate struct {
 	Fetched bool
 	// Machine: a machine made it (HolyArrs's translation, a site's machine
 	// translation). Its wording is not the speech's, so it is never judged
-	// for not matching the speech.
+	// for not matching the speech. It is checked and reported, but never
+	// synced (machineNote).
 	Machine bool
 }
 
