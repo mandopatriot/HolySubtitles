@@ -288,8 +288,9 @@ func (a *app) handleLine(raw []byte) {
 	}
 }
 
-// A sync that was cut off (stoppedByLimit) is tried again
-// by itself, at most maxRetries times, after each wait in retryWaits.
+// A sync that was cut off (stoppedByLimit), or whose Library folder was away
+// (errFolderAway), is tried again by itself, at most maxRetries times, after
+// each wait in retryWaits.
 const maxRetries = 2
 
 var retryWaits = []time.Duration{30 * time.Minute, 2 * time.Hour}
@@ -341,7 +342,7 @@ func (a *app) finish(j Job, stopped bool, retries []Job) {
 	a.queueRechecksLocked()
 	for _, r := range retries {
 		r.Tries = j.Tries + 1
-		if r.Tries > maxRetries || r.Tries > len(a.retryWaits) {
+		if a.lastTry(j) {
 			fmt.Fprintf(a.out, "%s: not tried again, after %d retries\n", r, maxRetries)
 			continue
 		}
@@ -353,6 +354,17 @@ func (a *app) finish(j Job, stopped bool, retries []Job) {
 		fmt.Fprintf(a.out, "%s: tried again in %s\n", r, wait)
 	}
 	a.saveLocked()
+}
+
+// lastTry says whether j is not tried again when it is cut off.
+func (a *app) lastTry(j Job) bool { return j.Tries >= min(maxRetries, len(a.retryWaits)) }
+
+// giveUp is note, saying so when job j was cut off and isn't tried again.
+func (a *app) giveUp(j Job, note string) string {
+	if a.lastTry(j) {
+		return fmt.Sprintf("not tried again, after %d retries: %s", maxRetries, note)
+	}
+	return note
 }
 
 // worker runs jobs until ctx ends.
@@ -430,7 +442,7 @@ func (a *app) guarded(do func() error) (err error) {
 }
 
 // runJob picks, locates and checks the subtitles of one job. It returns the
-// subtitles to try again, cut off by the time limit or a Whisper timeout.
+// jobs to try again: subtitles that were cut off or whose folder is away.
 func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 	files, err := a.ha.TitleSubtitles(ctx, j.TitleID)
 	if err != nil {
@@ -456,6 +468,8 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 		}
 		cands = []Candidate{c}
 	}
+	var away []Job // retries of subtitles in a folder that is away
+	found := false
 	for _, c := range cands {
 		if ctx.Err() != nil {
 			if stoppedByLimit(ctx, nil) {
@@ -467,14 +481,22 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 		loc, err := locateIn(a.folders, files, c.VideoRel, c.SubRel)
 		if err != nil {
 			a.logf("%s: %s: %v", j, c, err)
-			if errors.Is(err, ErrTwoCopies) { // it stops every check in both folders
-				e := syncEntryFor(c, &syncOutcome{}, err, time.Now())
+			e := syncEntryFor(c, &syncOutcome{}, err, time.Now())
+			switch {
+			case errors.Is(err, ErrTwoCopies): // it stops every check in both folders
 				e.Outcome, e.Note = "left alone", scrubPaths(e.Note, c.SubRel, c.VideoRel)
 				a.status.addSync(e)
 				a.reports.remove(c.SubtitleID) // it may be of the other copy
+			case errors.Is(err, errFolderAway):
+				away = append(away, retryOf(j, c))
+				if a.lastTry(j) && len(away) == 1 { // one row is enough for a title
+					e.Note = a.giveUp(j, scrubPaths(e.Note, c.SubRel, c.VideoRel))
+					a.status.addSync(e)
+				}
 			}
 			continue
 		}
+		found = true
 		if c.Held != "" && !heldThere(a.folders, loc.Folder, c.Held) {
 			a.logf("%s: %s: %v", j, c, errUndone)
 			continue
@@ -507,7 +529,10 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 			}
 		}
 	}
-	return retry
+	if len(away) > 0 && !found {
+		return []Job{j} // a title stays one job in the queue
+	}
+	return append(retry, away...)
 }
 
 // run reads events from r and runs jobs until r ends or ctx is done.

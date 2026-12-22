@@ -192,8 +192,8 @@ func heldThere(folders []Folder, folder, rel string) bool {
 		if f.Name != folder {
 			continue
 		}
-		_, ok := inside(f.Path, rel) // a regular file, really inside f
-		return ok
+		_, err := inside(f.Path, rel) // a regular file, really inside f
+		return err == nil
 	}
 	return false
 }

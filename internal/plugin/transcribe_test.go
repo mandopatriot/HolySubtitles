@@ -615,6 +615,28 @@ func TestMakeGivesUpWhileDown(t *testing.T) {
 	}
 }
 
+// A folder that is away when a make starts is waited for as long as HolyArrs
+// waits: a failed make would hold the language back for a day.
+func TestMakeWaitsForFolder(t *testing.T) {
+	r := newMakeRig(t, 2*chunkMs)
+	r.m.folderWait = 10 * time.Millisecond
+	if err := os.Rename(r.lib, r.lib+".away"); err != nil {
+		t.Fatal(err)
+	}
+	giveUp := time.Now().Add(50 * time.Millisecond)
+	ctx := withGiveUp(context.Background(), func() time.Time { return giveUp })
+	if _, err := r.m.make(ctx, r.req); !errors.Is(err, errFolderAway) {
+		t.Fatalf("away for good: %v", err)
+	}
+	giveUp = time.Now().Add(time.Minute)
+	go func() { time.Sleep(50 * time.Millisecond); os.Rename(r.lib+".away", r.lib) }()
+	b, err := r.m.make(ctx, r.req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEveryLine(t, b, 2*chunkMs)
+}
+
 // A busy server makes a make wait out the backoff and send the chunk again,
 // keeping its pieces; it fails only when the pause would run past
 // HolyArrs's wait.

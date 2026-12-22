@@ -23,9 +23,9 @@ type Job struct {
 	FileID  int64  `json:"file_id,omitempty"`
 	Path    string `json:"path,omitempty"` // subtitle path inside the Library folder
 	Manual  bool   `json:"manual,omitempty"`
-	// Tries is how many times this subtitle was tried before and stopped
-	// by the time limit or a Whisper timeout; NotBefore (Unix ms) is when
-	// it may run again.
+	// Tries is how many times this subtitle was tried before and cut off
+	// (stoppedByLimit, errFolderAway); NotBefore (Unix ms) is when it may
+	// run again.
 	Tries     int   `json:"tries,omitempty"`
 	NotBefore int64 `json:"not_before_ms,omitempty"`
 	// Again is a re-check of a subtitle this plugin synced (recheck_synced).

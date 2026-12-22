@@ -205,11 +205,11 @@ Waiting syncs are kept in the plugin's data folder, so a restart picks
 them up again (the results of language checks are kept too, for at most
 180 days, but a check still waiting isn't: the next search asks for it
 again); one cut off by the restart runs again from its start. A sync
-stopped by the time limit, by the Whisper server or HolyArrs failing, or by a
-video that stopped being readable partway is tried again by itself, after 30
-minutes and then after 2 hours, and then given up. When the video's folder is
-already away as a sync starts, that sync is dropped: check the title again by
-hand. A subtitle that was checked and left alone is not tried again.
+stopped by the time limit, by the Whisper server or HolyArrs failing, by a
+video that stopped being readable partway, or by a Library folder that is
+away or empty as it starts (a NAS that is off, say) is tried again by itself,
+after 30 minutes and then after 2 hours, and then given up. A subtitle that
+was checked and left alone is not tried again.
 
 ### Timing: words or phrases
 
@@ -387,7 +387,8 @@ an upload and never answered is different, and so is a 429, 502, 503 or 504
 while `GET /asr` answers at once (the server is up but busy): uploads then
 pause for 5 minutes, doubling up to an hour. A subtitle being written
 waits out the pause and goes on, keeping its pieces; it fails only if the
-pause would run past HolyArrs's hour. A sync stops and is tried again
+pause would run past HolyArrs's hour. One whose Library folder is away as it
+starts waits for the folder just as long. A sync stops and is tried again
 later, and so is one that lost windows to the connection, a server error or
 the disk and then had too few to decide, or lost them where no other piece
 tells the shift: at the start, at the end, or two in a row. It is not

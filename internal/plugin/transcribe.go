@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -121,8 +122,11 @@ func resolveVideo(folders []Folder, folder, rel string) (string, os.FileInfo, er
 		if f.Name != folder {
 			continue
 		}
-		full, ok := inside(f.Path, rel)
-		if !ok {
+		full, err := inside(f.Path, rel)
+		switch {
+		case f.away(err):
+			return "", nil, fmt.Errorf("%w: %s can't be read or is empty", errFolderAway, folder)
+		case err != nil:
 			return "", nil, fmt.Errorf("%s is not a file in the %s folder", rel, folder)
 		}
 		fi, err := os.Stat(full)
@@ -162,6 +166,9 @@ type maker struct {
 	detect *langDetector
 	// pieceMs is the audio each upload owns; 0 means chunkMs.
 	pieceMs int64
+	// folderWait is how often a make looks for a folder that is away; 0
+	// means a minute.
+	folderWait time.Duration
 	// reports, when set, keeps a report of each subtitle written.
 	reports *reportStore
 }
@@ -197,6 +204,9 @@ func (m *maker) current(r makeReq) (string, offerKey, error) {
 		return "", k, rule("asked for %q, but the offer was for %s", r.Language, k.Lang)
 	}
 	full, fi, err := resolveVideo(m.folders, r.Folder, r.Path)
+	if errors.Is(err, errFolderAway) {
+		return "", k, err // the video may be there again later
+	}
 	if err != nil {
 		return "", k, rule("%v", err)
 	}
@@ -224,6 +234,17 @@ func giveUpOf(ctx context.Context) func() time.Time {
 func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 	rule := func(f string, a ...any) error { return fmt.Errorf("%w: %s", errMakeRule, fmt.Sprintf(f, a...)) }
 	full, k, err := m.current(r)
+	// A failed make holds the language back for a day in HolyArrs, so one
+	// whose folder is away waits for it as long as HolyArrs waits.
+	giveUp, wait := giveUpOf(ctx), cmp.Or(m.folderWait, time.Minute)
+	for errors.Is(err, errFolderAway) && giveUp != nil && time.Now().Add(wait).Before(giveUp()) {
+		m.logf("%s, %s: %v; looking again in %s", filepath.Base(r.Path), r.Language, err, wait)
+		sleepCtx(ctx, wait)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		full, k, err = m.current(r)
+	}
 	if err != nil {
 		return nil, err
 	}
