@@ -450,6 +450,7 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 				e := syncEntryFor(c, &syncOutcome{}, err, time.Now())
 				e.Outcome, e.Note = "left alone", scrubPaths(e.Note, c.SubRel, c.VideoRel)
 				a.status.addSync(e)
+				a.reports.remove(c.SubtitleID) // it may be of the other copy
 			}
 			continue
 		}

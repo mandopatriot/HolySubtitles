@@ -36,8 +36,8 @@ func TestHolyArrsFailures(t *testing.T) {
 		ha.HTTP.Timeout = 200 * time.Millisecond
 		_, read := ha.TitleSubtitles(context.Background(), 42)
 		_, sync := ha.Sync(context.Background(), 700, SyncFix{OffsetMS: 500})
-		for call, err := range map[string]error{"reading": read, "syncing": fmt.Errorf("sync: %w", sync)} {
-			if got := stoppedByLimit(context.Background(), err); err == nil || got != c.retry {
+		for call, err := range map[string]error{"reading": read, "syncing": sync} {
+			if got := stoppedByLimit(context.Background(), fmt.Errorf("sync: %w", err)); err == nil || got != c.retry {
 				t.Errorf("%s, HolyArrs answers %d: %v; tried again %t, want %t", call, c.status, err, got, c.retry)
 			}
 		}

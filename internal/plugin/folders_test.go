@@ -84,7 +84,11 @@ func TestTwoCopiesOnStatusPage(t *testing.T) {
 	a, _ := testApp(t, readySettings(), t.TempDir())
 	a.folders = append(a.folders, Folder{"more_movies", library(t)[0].Path})
 	a.check = func(context.Context, Candidate, Located) error { t.Error("checked"); return nil }
+	a.reports.put(&syncReport{SubtitleID: 9001}) // from before, maybe of the other copy
 	a.runJob(context.Background(), Job{EventID: 5120, TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt"})
+	if _, ok := a.reports.get(9001); ok {
+		t.Error("the old report is still shown")
+	}
 	if s, _ := a.status.recent(); len(s) != 1 || s[0].Outcome != "left alone" ||
 		!strings.Contains(s[0].Note, "movies and more_movies both hold Arrival (2016).mkv and Arrival (2016).en.srt") {
 		t.Errorf("syncs: %+v", s)
