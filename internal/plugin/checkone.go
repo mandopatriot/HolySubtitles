@@ -258,7 +258,7 @@ func (a *app) menuCheckOne(ctx context.Context, title, sub int64) checkAnswer {
 			if f.RelativePath == "" {
 				return checkAnswer{"unknown", "Not checked: its video has no path."}
 			}
-			job = &Job{TitleID: title, FileID: f.FileID, Path: *r.RelativePath, Manual: true}
+			job = &Job{TitleID: title, FileID: f.FileID, Path: *r.RelativePath, SubtitleID: r.ID, Manual: true}
 		}
 	}
 	if job == nil {

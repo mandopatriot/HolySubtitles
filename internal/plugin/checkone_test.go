@@ -105,7 +105,7 @@ func TestMenuCheckOne(t *testing.T) {
 	if got := a.menuCheckOne(ctx, 7, 700); got.State != "queued" {
 		t.Fatalf("first: %+v", got)
 	}
-	want := Job{TitleID: 7, FileID: 70, Path: "Film/Film.en.srt", Manual: true}
+	want := Job{TitleID: 7, FileID: 70, Path: "Film/Film.en.srt", SubtitleID: 700, Manual: true}
 	if len(a.st.Pending) != 1 || a.st.Pending[0] != want || a.st.Pending[0].wholeTitle() {
 		t.Errorf("queued %+v, want %+v", a.st.Pending, want)
 	}

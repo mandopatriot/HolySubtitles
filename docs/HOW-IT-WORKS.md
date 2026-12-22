@@ -209,7 +209,8 @@ stopped by the time limit, by the Whisper server or HolyArrs failing, by a
 video that stopped being readable partway, or by a Library folder that is
 away or empty as it starts (a NAS that is off, say) is tried again by itself,
 after 30 minutes and then after 2 hours, and then given up. A subtitle that
-was checked and left alone is not tried again.
+was checked and left alone is not tried again. A video renamed in HolyArrs
+while its sync waits is still checked, under its new name.
 
 ### Timing: words or phrases
 

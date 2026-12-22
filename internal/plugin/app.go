@@ -423,7 +423,7 @@ func stoppedByLimit(ctx context.Context, err error) bool {
 
 // retryOf is the job that tries c again by itself.
 func retryOf(j Job, c Candidate) Job {
-	return Job{EventID: j.EventID, TitleID: j.TitleID, Kind: j.Kind, FileID: c.FileID, Path: c.SubRel, Manual: j.Manual, Tries: j.Tries, Again: j.Again}
+	return Job{EventID: j.EventID, TitleID: j.TitleID, Kind: j.Kind, FileID: c.FileID, Path: c.SubRel, SubtitleID: c.SubtitleID, Manual: j.Manual, Tries: j.Tries, Again: j.Again}
 }
 
 var errCrashed = errors.New("dropped after a crash in the plugin; the log has the cause, please report it")
@@ -736,6 +736,10 @@ func (a *app) referenceWritten(files []FileView, j Job) {
 		if f.FileID != j.FileID || f.RelativePath == "" {
 			continue
 		}
+		named := rowOf(f, j)
+		if named == nil {
+			return
+		}
 		var written, ref *SubRow
 		for i := range f.Subtitles {
 			r := &f.Subtitles[i]
@@ -743,7 +747,7 @@ func (a *app) referenceWritten(files []FileView, j Job) {
 				continue
 			}
 			switch {
-			case *r.RelativePath == j.Path && !r.Forced && r.Made != nil && *r.Made == madeTranscribed:
+			case r.ID == named.ID && !r.Forced && r.Made != nil && *r.Made == madeTranscribed:
 				written = r
 			case r.Made == nil && !r.Forced && ref == nil:
 				ref = r

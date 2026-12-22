@@ -22,7 +22,10 @@ type Job struct {
 	Kind    string `json:"kind,omitempty"` // movie or episode; "" for a check_titles run
 	FileID  int64  `json:"file_id,omitempty"`
 	Path    string `json:"path,omitempty"` // subtitle path inside the Library folder
-	Manual  bool   `json:"manual,omitempty"`
+	// SubtitleID is the subtitle's row in HolyArrs, 0 when not known: an
+	// event doesn't name it, and jobs of older versions don't hold it.
+	SubtitleID int64 `json:"subtitle_id,omitempty"`
+	Manual     bool  `json:"manual,omitempty"`
 	// Tries is how many times this subtitle was tried before and cut off
 	// (stoppedByLimit, errFolderAway); NotBefore (Unix ms) is when it may
 	// run again.

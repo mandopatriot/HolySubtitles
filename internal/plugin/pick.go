@@ -221,18 +221,47 @@ func pickForEvent(files []FileView, j Job, set Settings, ours map[int64]bool) (C
 		if f.RelativePath == "" {
 			return Candidate{}, fmt.Errorf("%w: file %d has no video path", errRule, f.FileID)
 		}
-		for _, r := range f.Subtitles {
-			if r.RelativePath == nil || *r.RelativePath != j.Path || r.State != "present" {
-				continue
-			}
-			if err := checkRow(r, j.Kind, set, j.Manual, ours); err != nil {
-				return Candidate{}, err
-			}
-			return candidate(f, r), nil
+		r := rowOf(f, j)
+		if r == nil {
+			return Candidate{}, fmt.Errorf("%w: no present subtitle %s on file %d any more", errRule, j.Path, j.FileID)
 		}
-		return Candidate{}, fmt.Errorf("%w: no present subtitle %s on file %d any more", errRule, j.Path, j.FileID)
+		if err := checkRow(*r, j.Kind, set, j.Manual, ours); err != nil {
+			return Candidate{}, err
+		}
+		return candidate(f, *r), nil
 	}
 	return Candidate{}, fmt.Errorf("%w: title %d has no file %d any more", errRule, j.TitleID, j.FileID)
+}
+
+// rowOf is the present subtitle of f that j names: the one with its id, else
+// the one at its path, else nil. When HolyArrs renamed the video while j
+// waited, its subtitles moved along and only what follows the video's name
+// stayed (.en.hi.srt), so then it is the one whose name ends the same.
+func rowOf(f FileView, j Job) *SubRow {
+	stem := strings.TrimSuffix(f.RelativePath, path.Ext(f.RelativePath))
+	var at, moved *SubRow
+	for i := range f.Subtitles {
+		r := &f.Subtitles[i]
+		if r.State != "present" || r.RelativePath == nil {
+			continue
+		}
+		end, beside := strings.CutPrefix(*r.RelativePath, stem)
+		switch {
+		case r.ID == j.SubtitleID:
+			return r
+		case *r.RelativePath == j.Path:
+			at = r
+		case beside && strings.Count(end, ".") > 1 && strings.HasSuffix(j.Path, end):
+			// .en.hi.srt also ends as .hi.srt, which is Hindi: the longest.
+			if moved == nil || len(*r.RelativePath) > len(*moved.RelativePath) {
+				moved = r
+			}
+		}
+	}
+	if at != nil {
+		return at
+	}
+	return moved
 }
 
 // pickForTitle lists every subtitle of a title that passes the rules, for a
