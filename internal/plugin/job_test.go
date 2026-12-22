@@ -832,6 +832,19 @@ func (v endsEarly) Extract(t media.Track, start, dur, max int64, w io.Writer) (m
 	return v.fakeAV.Extract(t, start, dur, max, w)
 }
 
+// onlyWindows is a video with audio at the given starts only.
+type onlyWindows struct {
+	*fakeAV
+	at map[int64]bool
+}
+
+func (v onlyWindows) Extract(t media.Track, start, dur, max int64, w io.Writer) (media.Window, error) {
+	if !v.at[start] {
+		return media.Window{BaseMs: -1}, nil
+	}
+	return v.fakeAV.Extract(t, start, dur, max, w)
+}
+
 // A window without an answer leaves lines nobody heard, whatever the reason:
 // here the subtitle is 2.5 s off up to a cut and right after it, and those
 // after the cut fail. Nothing is sent, and it is tried again only when one of

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"slices"
 	"strings"
@@ -629,6 +630,18 @@ func TestCheckBreakProbeRefusals(t *testing.T) {
 	}
 	if log := r.log.String(); !strings.Contains(log, "not heard: whisper: answered 413") || strings.Contains(log, "heard 0 lines") || r.av.calls != n+2 {
 		t.Errorf("refused probes: %d uploads, log %s", r.av.calls, log)
+	}
+	r.noSync(t)
+
+	// The same goes for a gap in the audio track where the change is: no
+	// audio there is no silence between two lines, so no break is placed.
+	r = breakRig(t, cues, two, true, 61)
+	r.k.open = func(string) (video, io.Closer, error) { return onlyWindows{r.av, starts}, io.NopCloser(nil), nil }
+	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "no new place to listen") {
+		t.Errorf("no audio at the probes: %v\n%s", err, r.log)
+	}
+	if log := r.log.String(); !strings.Contains(log, "not heard: no audio at") || r.av.calls != n {
+		t.Errorf("no audio at the probes: %d uploads, log %s", r.av.calls, log)
 	}
 	r.noSync(t)
 }
