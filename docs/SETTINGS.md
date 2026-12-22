@@ -18,6 +18,7 @@ titles**, anything that isn't a title id is left out with a log line.
 | Check these titles | `check_titles` | Text | (empty) | Title ids |
 | Check only | `check_only` | Toggle | Off | |
 | Turn down subtitles that don't fit the speech | `turn_down_misfits` | Toggle | Off | |
+| Refresh subtitles that fit badly | `refresh_from_list` | Toggle | Off | |
 | Check subtitles this plugin synced again | `recheck_synced` | Toggle | Off | |
 
 ## Whisper server address
@@ -59,7 +60,7 @@ one threshold serves both. Movies moved more: a subtitle from the same
 group and source at another size went from 83 to 96, so 86 would now skip
 it. The plugin tells the two apart from the score's parts and uses
 **Movies: trust at or above** (97) for 1.4.0's scores and **Movies
-(scores from before 1.4)** (86) for older ones, which HolyArrs keeps as
+scored before 1.4: trust at or above** (86) for older ones, which HolyArrs keeps as
 they were. A score counts as 1.4.0's only when its parts carry a state
 and none of them is a `codec`, `audio` or `trusted` part, which 1.4.0
 dropped. A score with no parts, or parts without a state, counts as older

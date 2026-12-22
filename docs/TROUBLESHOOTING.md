@@ -15,7 +15,7 @@ Below, `...` stands for the parts that vary.
 | `... is not reachable: ...` / `... jobs wait and try when they run (add the server as one of your own hosts)` | The server can't be reached, often because HolyArrs's proxy doesn't allow it. | Add the server's name and port under **Also allow your own server**. |
 | `Whisper server ... is ready` | The server answered at start. | Nothing. |
 | `Whisper server went away (...); uploads wait, trying GET /asr every 30s` / `Whisper server is back after ...; uploads carry on` | The server stopped answering, then came back. Nothing failed in between. | See [When the Whisper server is away](HOW-IT-WORKS.md#when-the-whisper-server-is-away). |
-| `Whisper server went away (whisper: 401 Unauthorized, the server wants an API key ...)` | The server has an API key set (`API_KEY` on Whisper Pro ASR), and the plugin didn't send the right one. Uploads wait. | Give the plugin the server's key if it has a setting for one; otherwise take the key off the server. |
+| `Whisper server went away (whisper: 401 Unauthorized, the server wants an API key ...), which this version can't send` | The server has an API key set (`API_KEY` on Whisper Pro ASR), and this version of the plugin can't send one. Uploads wait. | Take the key off the server. |
 | `Whisper server busy with a long job (...), waiting; this upload has waited ...` | The upload's 10 minutes ran out while the server's `/status` showed another client's work ahead of it or beside it (a whole film, say). The upload keeps waiting, for 75 minutes at most; it times out (and the usual pause follows) only if it is still unanswered then. | Nothing; it carries on when the other job is done. Give long jobs from other clients a quieter time if this happens often. |
 | `Whisper gave no answer in time; no uploads for ...` | The server took an upload and didn't answer: it is busy. Uploads pause for 5 minutes, doubling up to an hour. | Check the server's load; the plugin carries on by itself. |
 | `Whisper answered 5xx (...); sending it again in 15s` / `sent again, Whisper answered 5xx too` | The server failed on an upload (a crashed worker answers 500). It is sent once more; a second failure counts as a lost window. | Check the server's log for that upload. |
@@ -94,9 +94,9 @@ Other sync lines:
 | `answered from a subtitle written before` | A finished subtitle was kept and served again. |
 | `no subtitle written: heard almost no speech` | No lines were heard, or a video over 20 minutes gave fewer than 10. |
 | `no offer: the ... container is not supported yet (MKV and WebM are)` | Only MKV, MK3D and WebM are read. |
-| `no ... offer: the only dialogue track has no language tag` / `no ... offer yet from untagged track N: ...; it is being checked` | An untagged track is offered once a language check hears it. |
+| `no ... offer yet from untagged track N: ...; it is being checked` | An untagged track is offered once a language check hears it. |
 | `no ... offer: the ... track runs at N kb/s, too large to send` | The track is too large per second for a 64 MiB piece. |
-| `language check of ..., track N: no language was sure enough ...; checked again after 7 days` | The language check heard no clear language. |
+| `language check of ..., track N: no language was sure enough ...; checked again after 168h0m0s` | The language check heard no clear language. It is tried again after 7 days, when a search asks for that track. |
 
 ## Still stuck
 
