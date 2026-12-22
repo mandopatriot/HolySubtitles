@@ -50,16 +50,16 @@
   // quotes first, so “"And did you get” reads “And did you get”.
   function quoted(text) { return '“' + String(text).replace(/^\s*["“”„]+|["“”]+\s*$/g, '') + '”'; }
   // compactName shortens a long file name when the plugin has no better
-  // name for it: "Secret Invasion (2023) - S01E01 - Resurrection
-  // [WEBRip-1080p][AAC 5.1][x265]-RMTEAM.en.hi.srt" reads "Secret Invasion
-  // (2023) · S01E01 · Resurrection". A name it can't read stays as it is.
+  // name for it: "Night Ferry (2023) - S01E01 - Slipway
+  // [WEBRip-1080p][AAC 5.1][x265]-GRP.en.hi.srt" reads "Night Ferry
+  // (2023) · S01E01 · Slipway". A name it can't read stays as it is.
   function compactName(file) {
     var s = String(file || '');
     var t = s.replace(/(\.(forced|hi|sdh|cc))*(\.[a-z]{2,3}(-[A-Za-z0-9]{2,8})?)?(\.(forced|hi|sdh|cc))*\.(srt|ass|ssa|vtt|sub)$/i, '')
       .replace(/\.(mkv|mp4|m4v|avi|webm|ts|mov)$/i, '');
     if (!/[\[{]/.test(t)) return s;
-    // A release group ("-RMTEAM") goes only where it follows a tag, so a
-    // title such as Spider-Man keeps its hyphen.
+    // A release group ("-GRP") goes only where it follows a tag, so a
+    // title with a hyphen of its own keeps it.
     t = t.replace(/([\]}])-[A-Za-z0-9.]+$/, '$1').replace(/\s*(\[[^\]]*\]|\{[^}]*\})/g, '').replace(/\s+-\s*$/, '').trim();
     return t ? t.split(' - ').join(' · ') : s;
   }

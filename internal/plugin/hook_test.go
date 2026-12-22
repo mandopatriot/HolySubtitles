@@ -435,7 +435,7 @@ func TestAppRunsSite(t *testing.T) {
 	done := make(chan error)
 	go func() { done <- a.run(ctx, pr) }()
 	ans := hook.answer(hook.push("search", searchAsk{Kind: "movie", Languages: []string{"en"}, FileID: 311,
-		Folder: "movies", Path: "Arrival (2016)/Arrival (2016).mkv"}))
+		Folder: "movies", Path: "Tin Harbor (2016)/Tin Harbor (2016).mkv"}))
 	if string(ans.Data) != "[]" { // an empty file is not a film
 		t.Errorf("search: %+v", ans)
 	}

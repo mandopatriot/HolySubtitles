@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	heatSub  = "Heat (1995)/Heat (1995).en.srt"
-	heatHeld = ".holyarrs-replaced/Heat (1995)/Heat (1995).en.20261204T205821.srt"
+	filmSub  = "Short Film (1995)/Short Film (1995).en.srt"
+	filmHeld = ".holyarrs-replaced/Short Film (1995)/Short Film (1995).en.20261204T205821.srt"
 )
 
 // undoJSON is a GET /api/v1/titles/3/subtitles answer for one subtitle as
@@ -22,10 +22,10 @@ const (
 // Sync fix (a copy with a sync record and the held original), then a third
 // row at the path, whose differing fields are last.
 func undoJSON(last string) string {
-	const p = `"place":"beside","relative_path":"` + heatSub + `","file_id":7,"language":"en","forced":false,"hearing_impaired":false,"score_parts":[],"tries":0`
-	return `{"wishes":[],"files":[{"file_id":7,"relative_path":"Heat (1995)/Heat (1995).mkv","subtitles":[
+	const p = `"place":"beside","relative_path":"` + filmSub + `","file_id":7,"language":"en","forced":false,"hearing_impaired":false,"score_parts":[],"tries":0`
+	return `{"wishes":[],"files":[{"file_id":7,"relative_path":"Short Film (1995)/Short Film (1995).mkv","subtitles":[
 	  {"ID":502,` + p + `,` + last + `},
-	  {"ID":501,` + p + `,"site_key":"12657599","score":80,"origin":"fetched","state":"replaced","saved_at":"2026-12-04T20:58:21Z","sync":{"from_subtitle_id":500,"offset_ms":-1960,"original":"` + heatHeld + `"}},
+	  {"ID":501,` + p + `,"site_key":"12657599","score":80,"origin":"fetched","state":"replaced","saved_at":"2026-12-04T20:58:21Z","sync":{"from_subtitle_id":500,"offset_ms":-1960,"original":"` + filmHeld + `"}},
 	  {"ID":500,` + p + `,"site_key":"12657599","score":80,"origin":"fetched","state":"replaced","saved_at":"2026-12-04T19:37:36Z","sync":{}}
 	]}]}`
 }
@@ -45,7 +45,7 @@ func undoFiles(t *testing.T, last string) []FileView {
 const undone = `"site_key":"12657599","score":80,"origin":"fetched","state":"present","saved_at":"2026-12-06T10:00:00Z","sync":{}`
 
 func undoJob() Job {
-	return Job{EventID: 9, TitleID: 3, Kind: "movie", FileID: 7, Path: heatSub}
+	return Job{EventID: 9, TitleID: 3, Kind: "movie", FileID: 7, Path: filmSub}
 }
 
 // The pickers flag the row with the held original to look for, on every
@@ -63,18 +63,18 @@ func TestUndoFlagged(t *testing.T) {
 	}
 	for name, j := range map[string]Job{"event": undoJob(), "retry": retry, "manual": manual} {
 		c, err := pickForEvent(files, j, set, ours)
-		if err != nil || c.SubtitleID != 502 || c.Held != heatHeld {
+		if err != nil || c.SubtitleID != 502 || c.Held != filmHeld {
 			t.Errorf("%s: %+v, %v", name, c, err)
 		}
 	}
 	picked, _ := pickForTitle(files, set, ours)
-	if len(picked) != 1 || picked[0].Held != heatHeld {
+	if len(picked) != 1 || picked[0].Held != filmHeld {
 		t.Errorf("Check these titles: %+v", picked)
 	}
 	// Null scores on both rows are the same subtitle too.
 	f := undoFiles(t, strings.ReplaceAll(undone, `"score":80`, `"score":null`))
 	f[0].Subtitles[1].Score, f[0].Subtitles[2].Score = nil, nil
-	if h := undoneSync(f[0], f[0].Subtitles[0]); h != heatHeld {
+	if h := undoneSync(f[0], f[0].Subtitles[0]); h != filmHeld {
 		t.Errorf("null scores: held %q", h)
 	}
 }
@@ -88,7 +88,7 @@ func TestUndoneThenCleaned(t *testing.T) {
 		cleaned.ID, cleaned.State = cleaned.ID+1, state
 		files[0].Subtitles = append([]SubRow{cleaned}, files[0].Subtitles...)
 	}
-	if picked, _ := pickForTitle(files, defaults(), nil); len(picked) != 1 || picked[0].SubtitleID != 504 || picked[0].Held != heatHeld {
+	if picked, _ := pickForTitle(files, defaults(), nil); len(picked) != 1 || picked[0].SubtitleID != 504 || picked[0].Held != filmHeld {
 		t.Errorf("Check these titles: %+v", picked)
 	}
 	// Cleaned, never synced: nothing was undone.
@@ -119,7 +119,7 @@ func TestUndoNotFlagged(t *testing.T) {
 
 	// A fix with no held original (before 1.3.27) can't be undone; one
 	// outside the holding folder or leaving the Library folder is refused.
-	for _, orig := range []any{nil, "", "Heat (1995)/x.srt", "../" + heatHeld, "/" + heatHeld, 5} {
+	for _, orig := range []any{nil, "", "Short Film (1995)/x.srt", "../" + filmHeld, "/" + filmHeld, 5} {
 		f := undoFiles(t, undone)
 		if orig == nil {
 			delete(f[0].Subtitles[1].Sync, "original")
@@ -134,7 +134,7 @@ func TestUndoNotFlagged(t *testing.T) {
 	// An upgrade after an undo: 503 replaces the put-back 502.
 	files = undoFiles(t, strings.Replace(undone, `"state":"present"`, `"state":"replaced"`, 1))
 	var up SubRow
-	if err := json.Unmarshal([]byte(`{"ID":503,"place":"beside","relative_path":"`+heatSub+`","file_id":7,"language":"en","site_key":"777","score":84,"origin":"fetched","state":"present","sync":{}}`), &up); err != nil {
+	if err := json.Unmarshal([]byte(`{"ID":503,"place":"beside","relative_path":"`+filmSub+`","file_id":7,"language":"en","site_key":"777","score":84,"origin":"fetched","state":"present","sync":{}}`), &up); err != nil {
 		t.Fatal(err)
 	}
 	files[0].Subtitles = append([]SubRow{up}, files[0].Subtitles...)
@@ -158,7 +158,7 @@ func TestUndoNotFlagged(t *testing.T) {
 		t.Errorf("synced row: err = %v, want the already-changed rule", err)
 	}
 	// An earlier row at another path, or not beside the video, doesn't count.
-	other := "Heat (1995)/Heat (1995).en.hi.srt"
+	other := "Short Film (1995)/Short Film (1995).en.hi.srt"
 	f := undoFiles(t, undone)
 	f[0].Subtitles[1].RelativePath = &other
 	if undoneSync(f[0], f[0].Subtitles[0]) != "" {
@@ -179,7 +179,7 @@ func TestUndoNotFlagged(t *testing.T) {
 }
 
 // undoApp is an app whose HolyArrs answers title 3 with body, over a movies
-// folder holding Heat and, when held, the fix's held original.
+// folder holding the film and, when held, the fix's held original.
 func undoApp(t *testing.T, body string, held bool) (*app, *syncBuf, *[]Candidate) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -196,10 +196,10 @@ func undoApp(t *testing.T, body string, held bool) (*app, *syncBuf, *[]Candidate
 		t.Fatal(err)
 	}
 	lib := t.TempDir()
-	touch(t, filepath.Join(lib, "Heat (1995)/Heat (1995).mkv"))
-	touch(t, filepath.Join(lib, heatSub))
+	touch(t, filepath.Join(lib, "Short Film (1995)/Short Film (1995).mkv"))
+	touch(t, filepath.Join(lib, filmSub))
 	if held {
-		touch(t, filepath.Join(lib, filepath.FromSlash(heatHeld)))
+		touch(t, filepath.Join(lib, filepath.FromSlash(filmHeld)))
 	}
 	log := &syncBuf{}
 	a, err := newApp(t.TempDir(), readySettings(), ha, []Folder{{"movies", lib}}, log)

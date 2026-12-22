@@ -34,7 +34,7 @@ const checkListMax = 500
 // checkRowView is one subtitle on the page's list.
 type checkRowView struct {
 	ID int64 `json:"id"`
-	// Label names the video in a few words: an episode's "S01E04 · Beloved",
+	// Label names the video in a few words: an episode's "S01E04 · Undertow",
 	// a Version's name, or the video's file name when nothing shorter tells
 	// it apart; "" for a movie's only video.
 	Label    string `json:"label"`
@@ -78,7 +78,7 @@ func (h *HolyArrs) Episodes(ctx context.Context, titleID int64) ([]EpisodeInfo, 
 	return out.Episodes, err
 }
 
-// episodeLabel is "S01E04 · Beloved", or "S01E04" with no name.
+// episodeLabel is "S01E04 · Undertow", or "S01E04" with no name.
 func episodeLabel(e EpisodeInfo) string {
 	l := fmt.Sprintf("S%02dE%02d", e.Season, e.Episode)
 	if n := strings.TrimSpace(e.Name); n != "" {

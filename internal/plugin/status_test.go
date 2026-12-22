@@ -486,21 +486,21 @@ func TestStatusDataNoSecrets(t *testing.T) {
 	set.Transcribe = true
 	a, _ := testApp(t, set, dir)
 	lib := a.folders[0].Path
-	a.status.addSync(syncEntry{TitleID: 42, File: "Arrival (2016)/Arrival (2016).en.srt", Outcome: "failed",
-		Note: "can't read " + lib + "/Arrival (2016)/Arrival (2016).mkv via " + set.ASRURL + " with tok"})
-	a.status.addMake(makeEntry{File: "Arrival (2016)/Arrival (2016).mkv", Outcome: "failed", Note: "POST " + a.ha.Base + "/x: refused"})
+	a.status.addSync(syncEntry{TitleID: 42, File: "Tin Harbor (2016)/Tin Harbor (2016).en.srt", Outcome: "failed",
+		Note: "can't read " + lib + "/Tin Harbor (2016)/Tin Harbor (2016).mkv via " + set.ASRURL + " with tok"})
+	a.status.addMake(makeEntry{File: "Tin Harbor (2016)/Tin Harbor (2016).mkv", Outcome: "failed", Note: "POST " + a.ha.Base + "/x: refused"})
 	b, err := json.Marshal(a.statusData())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{lib, dir, "whisper.test", a.ha.Base, "Arrival (2016)/", `"tok"`, " tok"} {
+	for _, secret := range []string{lib, dir, "whisper.test", a.ha.Base, "Tin Harbor (2016)/", `"tok"`, " tok"} {
 		if bytes.Contains(b, []byte(secret)) {
 			t.Errorf("status data holds %q: %s", secret, b)
 		}
 	}
 	var d statusData
 	json.Unmarshal(b, &d)
-	if d.Server.State != "up" || !d.Settings.Sync || !d.Settings.Transcribe || d.Syncs[0].File != "Arrival (2016).en.srt" || len(d.Data.Parts) != 6 {
+	if d.Server.State != "up" || !d.Settings.Sync || !d.Settings.Transcribe || d.Syncs[0].File != "Tin Harbor (2016).en.srt" || len(d.Data.Parts) != 6 {
 		t.Errorf("status data %s", b)
 	}
 	a.set.ASRURL = ""
@@ -524,20 +524,20 @@ func TestRunJobRecordsSyncs(t *testing.T) {
 		}
 		return result
 	}
-	j := Job{EventID: 1, TitleID: 42, Kind: "movie", FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt"}
+	j := Job{EventID: 1, TitleID: 42, Kind: "movie", FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).en.srt"}
 	a.runJob(context.Background(), j)
 	mu.Lock()
-	result = fmt.Errorf("%w: can't read %s: EOF", errRule, filepath.Join(a.folders[0].Path, "Arrival (2016)/Arrival (2016).en.srt"))
+	result = fmt.Errorf("%w: can't read %s: EOF", errRule, filepath.Join(a.folders[0].Path, "Tin Harbor (2016)/Tin Harbor (2016).en.srt"))
 	mu.Unlock()
 	a.runJob(context.Background(), j)
 	syncs, _ := a.status.recent()
 	if len(syncs) != 2 {
 		t.Fatalf("recorded %+v", syncs)
 	}
-	if s := syncs[1]; s.Outcome != "synced" || s.Breaks != 2 || s.Unconfirmed != 6 || s.OffsetMs != -3310 || s.TitleID != 42 || s.File != "Arrival (2016).en.srt" {
+	if s := syncs[1]; s.Outcome != "synced" || s.Breaks != 2 || s.Unconfirmed != 6 || s.OffsetMs != -3310 || s.TitleID != 42 || s.File != "Tin Harbor (2016).en.srt" {
 		t.Errorf("synced entry %+v", s)
 	}
-	if s := syncs[0]; s.Outcome != "left alone" || s.Note != "can't read Arrival (2016).en.srt: EOF" {
+	if s := syncs[0]; s.Outcome != "left alone" || s.Note != "can't read Tin Harbor (2016).en.srt: EOF" {
 		t.Errorf("left-alone entry %+v", s)
 	}
 	// A check cut off by the plugin stopping isn't recorded: it stays queued.

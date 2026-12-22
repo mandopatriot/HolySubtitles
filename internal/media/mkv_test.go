@@ -685,7 +685,7 @@ func TestOpenReadsNoClusters(t *testing.T) {
 }
 
 // TestClusterLeadingElements: a cluster may start with CRC-32 or Void
-// before its Timestamp (Secret Invasion's encodes do); only a block before
+// before its Timestamp (some encodes do); only a block before
 // the Timestamp is an error.
 func TestClusterLeadingElements(t *testing.T) {
 	var te []byte

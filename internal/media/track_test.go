@@ -39,17 +39,17 @@ func TestPickAudio(t *testing.T) {
 		err      string // part of the error; "" for a pick
 	}{
 		// The test library's own layouts.
-		{"2012: main DTS, not the cheaper commentary", []Track{video,
+		{"main DTS, not the cheaper commentary", []Track{video,
 			audio(1, "eng", "A_DTS", 6, 1_536_000, true, "Main Audio DTS 5.1 @ 1.5 mbps"),
 			audio(2, "eng", "A_VORBIS", 2, 0, false, "Commentary Vorbis 2.0")}, "en", 1, false, ""},
-		{"Cars: main AAC 5.1, not the two AAC 2.0 commentaries", []Track{video,
+		{"main AAC 5.1, not the two AAC 2.0 commentaries", []Track{video,
 			audio(1, "eng", "A_AAC", 6, 0, true, ""),
 			audio(2, "eng", "A_AAC", 2, 0, false, "Commentary 1"),
 			audio(3, "eng", "A_AAC", 2, 0, false, "Commentary 2")}, "en", 1, false, ""},
-		{"Apocalypse Z: English subtitle takes the English track", []Track{video,
+		{"two dialogue tracks: English subtitle takes the English track", []Track{video,
 			audio(1, "spa", "A_EAC3", 6, 576_000, true, ""),
 			audio(2, "eng", "A_EAC3", 6, 640_000, false, "")}, "en", 2, false, ""},
-		{"Apocalypse Z: Spanish subtitle takes the Spanish default", []Track{video,
+		{"two dialogue tracks: Spanish subtitle takes the Spanish default", []Track{video,
 			audio(1, "es-ES", "A_EAC3", 6, 576_000, true, ""),
 			audio(2, "eng", "A_EAC3", 6, 640_000, false, "")}, "es-419", 1, false, ""},
 		// Smallest of the matching dialogue tracks.
@@ -69,14 +69,14 @@ func TestPickAudio(t *testing.T) {
 			audio(3, "eng", "A_AAC", 2, 0, true, "")}, "en", 3, false, ""},
 		{"pt-BR subtitle matches por", []Track{audio(1, "por", "A_AC3", 6, 0, true, "")}, "pt-BR", 1, false, ""},
 		// A small track beside the only default, a surround one.
-		{"Blood Diamond: an unmarked AC-3 2.0 is not taken for the film", []Track{video,
+		{"an unmarked AC-3 2.0 is not taken for the film", []Track{video,
 			audio(1, "eng", "A_DTS", 6, 0, true, ""),
 			audio(2, "eng", "A_AC3", 2, 0, false, "")}, "en", 1, false, ""},
 		{"nor by its stated bitrate, nor a mono one with no channels stated", []Track{
 			audio(1, "eng", "A_EAC3", 8, 1_536_000, true, ""),
 			audio(2, "eng", "A_AC3", 2, 192_000, false, ""),
 			audio(3, "eng", "A_AAC", 0, 96_000, false, "")}, "en", 1, false, ""},
-		{"X-Men Origins: the small surround copy, not the stereo track", []Track{
+		{"the small surround copy, not the stereo track", []Track{
 			audio(1, "eng", "A_DTS/LOSSLESS", 6, 4_000_000, true, ""),
 			audio(2, "eng", "A_AC3", 6, 448_000, false, ""),
 			audio(3, "eng", "A_AC3", 2, 224_000, false, "Stereo")}, "en", 2, false, ""},
@@ -101,8 +101,8 @@ func TestPickAudio(t *testing.T) {
 			audio(3, "eng", "A_AAC", 2, 0, false, "")}, "en", 3, false, ""},
 		// Misspelled, or a score, in real files.
 		{"Comentary, Commetary and an isolated score", []Track{
-			audio(1, "eng", "A_AC3", 2, 0, false, "Comentary by  Director: Roxann Dawson"),
-			audio(2, "eng", "A_AC3", 2, 0, false, "Commetary By Michael Gracey"),
+			audio(1, "eng", "A_AC3", 2, 0, false, "Comentary by  Director: Jane Doe"),
+			audio(2, "eng", "A_AC3", 2, 0, false, "Commetary By John Doe"),
 			audio(3, "eng", "A_AC3", 6, 0, false, "Isolated Score (Compatibility Track)"),
 			audio(4, "eng", "A_DTS", 6, 0, false, "")}, "en", 4, false, ""},
 		// Commentary and description by flag, and by name in other languages.

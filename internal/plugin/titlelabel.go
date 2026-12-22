@@ -11,7 +11,7 @@ import (
 )
 
 // The status page and reports name a subtitle's video in a few words, as
-// the check page does: "Secret Invasion · S01E04 · Beloved" for an
+// the check page does: "Night Ferry · S01E04 · Undertow" for an
 // episode, the title's name for a movie, with the Version's name only when
 // the title has more than one. The file names stay for hover and details.
 

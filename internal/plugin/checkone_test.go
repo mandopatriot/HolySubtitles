@@ -74,10 +74,10 @@ func TestMenuListShow(t *testing.T) {
 	ctx := context.Background()
 	a, ft, _ := oneRig(t, siteRow())
 	ft.kind = "show"
-	ft.episodes = []EpisodeInfo{{ID: 76, Season: 1, Episode: 3}, {ID: 77, Season: 1, Episode: 4, Name: "Beloved"}}
+	ft.episodes = []EpisodeInfo{{ID: 76, Season: 1, Episode: 3}, {ID: 77, Season: 1, Episode: 4, Name: "Undertow"}}
 	// One Version: its name tells nothing apart, so it's left out.
 	ft.version = "Main"
-	if r := a.menuList(ctx, 7).Rows[0]; !r.OK || r.Label != "S01E04 · Beloved" || r.Video != "Film.mkv" || r.season != 1 || r.episode != 4 {
+	if r := a.menuList(ctx, 7).Rows[0]; !r.OK || r.Label != "S01E04 · Undertow" || r.Video != "Film.mkv" || r.season != 1 || r.episode != 4 {
 		t.Errorf("episode row: %+v", r)
 	}
 	ft.episodes = []EpisodeInfo{{ID: 77, Season: 2, Episode: 10}}

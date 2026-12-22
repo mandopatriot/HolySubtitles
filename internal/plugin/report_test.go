@@ -219,7 +219,7 @@ func TestRunJobSavesReport(t *testing.T) {
 		outcomeOf(ctx).Report = &syncReport{SubtitleID: c.SubtitleID, Windows: []reportWindow{{State: "measured"}}}
 		return fmt.Errorf("%w: %s", errRule, long)
 	}
-	j := Job{TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt", Kind: "movie"}
+	j := Job{TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).en.srt", Kind: "movie"}
 	a.runJob(context.Background(), j)
 	rep, ok := a.reports.get(9001)
 	if !ok || rep.TitleID != 42 || rep.Outcome != "left alone" || len(rep.Windows) != 1 {

@@ -44,7 +44,7 @@ func TestTwoEventsOneSync(t *testing.T) {
 			_, err := a.ha.Sync(ctx, c.SubtitleID, SyncFix{OffsetMS: 500})
 			return err
 		}
-		stop := startApp(t, a, arrivalLine, strings.Replace(arrivalLine, "5120", "5121", 1))
+		stop := startApp(t, a, movieLine, strings.Replace(movieLine, "5120", "5121", 1))
 		waitFor(t, "the queue to empty", func() bool { return reads.Load() >= 2 && len(pendingOf(a)) == 0 })
 		stop()
 		srv.Close()

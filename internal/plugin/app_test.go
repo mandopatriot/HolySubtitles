@@ -50,13 +50,13 @@ func fakeHolyArrs(t *testing.T) *HolyArrs {
 	return ha
 }
 
-// library makes the Arrival files of titleJSON in a "movies" folder.
+// library makes the Tin Harbor files of titleJSON in a "movies" folder.
 func library(t *testing.T) []Folder {
 	t.Helper()
 	lib := t.TempDir()
-	touch(t, filepath.Join(lib, "Arrival (2016)/Arrival (2016).mkv"))
-	touch(t, filepath.Join(lib, "Arrival (2016)/Arrival (2016).en.srt"))
-	touch(t, filepath.Join(lib, "Arrival (2016)/Arrival (2016).nl.vtt"))
+	touch(t, filepath.Join(lib, "Tin Harbor (2016)/Tin Harbor (2016).mkv"))
+	touch(t, filepath.Join(lib, "Tin Harbor (2016)/Tin Harbor (2016).en.srt"))
+	touch(t, filepath.Join(lib, "Tin Harbor (2016)/Tin Harbor (2016).nl.vtt"))
 	return []Folder{{"movies", lib}}
 }
 
@@ -77,7 +77,7 @@ func readySettings() Settings {
 	return s
 }
 
-const arrivalLine = `{"event":"library.subtitle","id":5120,"payload":{"event_kind":"subtitle_saved","movie":{"id":42},"data":{"file_id":311,"language":"en","path":"Arrival (2016)/Arrival (2016).en.srt","score":85}}}` + "\n"
+const movieLine = `{"event":"library.subtitle","id":5120,"payload":{"event_kind":"subtitle_saved","movie":{"id":42},"data":{"file_id":311,"language":"en","path":"Tin Harbor (2016)/Tin Harbor (2016).en.srt","score":85}}}` + "\n"
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
@@ -102,9 +102,9 @@ func TestRunEventToCheck(t *testing.T) {
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() { done <- a.run(context.Background(), pr) }()
-	io.WriteString(pw, arrivalLine)
+	io.WriteString(pw, movieLine)
 	loc := <-got
-	if seen.SubtitleID != 9001 || loc.Folder != "movies" || !strings.HasSuffix(loc.Video, "Arrival (2016).mkv") || !strings.HasSuffix(loc.Sub, "Arrival (2016).en.srt") {
+	if seen.SubtitleID != 9001 || loc.Folder != "movies" || !strings.HasSuffix(loc.Video, "Tin Harbor (2016).mkv") || !strings.HasSuffix(loc.Sub, "Tin Harbor (2016).en.srt") {
 		t.Errorf("checked %+v at %+v", seen, loc)
 	}
 	waitFor(t, "the job to finish", func() bool { a.mu.Lock(); defer a.mu.Unlock(); return len(a.st.Pending) == 0 })
@@ -135,7 +135,7 @@ func TestRunStopKeepsJobQueued(t *testing.T) {
 	defer pw.Close()
 	done := make(chan error, 1)
 	go func() { done <- a.run(ctx, pr) }()
-	io.WriteString(pw, arrivalLine)
+	io.WriteString(pw, movieLine)
 	<-started
 	stop() // SIGTERM
 	if err := <-done; err != nil {
@@ -152,7 +152,7 @@ func TestRunStopKeepsJobQueued(t *testing.T) {
 	pr2, pw2 := io.Pipe()
 	done2 := make(chan error, 1)
 	go func() { done2 <- b.run(context.Background(), pr2) }()
-	io.WriteString(pw2, arrivalLine) // catch-up replays the same event
+	io.WriteString(pw2, movieLine) // catch-up replays the same event
 	select {
 	case <-ran:
 	case <-time.After(5 * time.Second):
@@ -186,7 +186,7 @@ func TestStopEndsWorkers(t *testing.T) {
 		pr, pw := io.Pipe()
 		done := make(chan error, 1)
 		go func() { done <- a.run(ctx, pr) }()
-		io.WriteString(pw, arrivalLine)
+		io.WriteString(pw, movieLine)
 		<-started
 		stop()
 		select {
@@ -211,7 +211,7 @@ func TestRunWaitsForASRAddress(t *testing.T) {
 		t.Error("check ran without a Whisper address")
 		return nil
 	}
-	if err := a.run(context.Background(), strings.NewReader(arrivalLine)); err != nil {
+	if err := a.run(context.Background(), strings.NewReader(movieLine)); err != nil {
 		t.Fatal(err)
 	}
 	st, _ := loadState(dir)
@@ -229,8 +229,8 @@ func TestRunJobsAtOnce(t *testing.T) {
 		dir := t.TempDir()
 		a, _ := testApp(t, set, dir)
 		// Two queued event jobs plus the check_titles job.
-		a.st.push(Job{EventID: 1, TitleID: 42, Kind: "movie", FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt"})
-		a.st.push(Job{EventID: 2, TitleID: 42, Kind: "movie", FileID: 311, Path: "Arrival (2016)/Arrival (2016).nl.vtt"})
+		a.st.push(Job{EventID: 1, TitleID: 42, Kind: "movie", FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).en.srt"})
+		a.st.push(Job{EventID: 2, TitleID: 42, Kind: "movie", FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).nl.vtt"})
 		var now, peak, calls atomic.Int32
 		a.check = func(ctx context.Context, c Candidate, loc Located) error {
 			if v := now.Add(1); v > peak.Load() {
@@ -302,7 +302,7 @@ func TestRunJobTimeoutRetries(t *testing.T) {
 		mu.Unlock()
 		return ctx.Err()
 	}
-	stop := startApp(t, a, arrivalLine)
+	stop := startApp(t, a, movieLine)
 	waitFor(t, "three tries", func() bool { mu.Lock(); defer mu.Unlock(); return len(at) == 3 })
 	waitFor(t, "the queue to empty", func() bool { return len(pendingOf(a)) == 0 })
 	stop()
@@ -311,8 +311,8 @@ func TestRunJobTimeoutRetries(t *testing.T) {
 	}
 	l := log.String()
 	for _, want := range []string{
-		"event 5120, title 42, file 311, Arrival (2016)/Arrival (2016).en.srt: stopped at the time limit of 50ms",
-		"event 5120, title 42, file 311, Arrival (2016)/Arrival (2016).en.srt, retry 1 of 2: tried again in 150ms",
+		"event 5120, title 42, file 311, Tin Harbor (2016)/Tin Harbor (2016).en.srt: stopped at the time limit of 50ms",
+		"event 5120, title 42, file 311, Tin Harbor (2016)/Tin Harbor (2016).en.srt, retry 1 of 2: tried again in 150ms",
 		"retry 1 of 2: stopped at the time limit",
 		"retry 2 of 2: tried again in 300ms",
 		"not tried again, after 2 retries",
@@ -339,12 +339,12 @@ func TestRunWhisperTimeoutRetryAfterRestart(t *testing.T) {
 		calls.Add(1)
 		return fmt.Errorf("%w (10m0s): context deadline exceeded", errASRTimeout)
 	}
-	stop := startApp(t, a, arrivalLine)
+	stop := startApp(t, a, movieLine)
 	waitFor(t, "the retry to be queued", func() bool { p := pendingOf(a); return len(p) == 1 && p[0].Tries == 1 })
 	stop()
 	st, _ := loadState(dir)
 	if len(st.Pending) != 1 || st.Pending[0].Tries != 1 || st.Pending[0].NotBefore <= time.Now().UnixMilli() ||
-		st.Pending[0].Path != "Arrival (2016)/Arrival (2016).en.srt" || st.Pending[0].EventID != 5120 {
+		st.Pending[0].Path != "Tin Harbor (2016)/Tin Harbor (2016).en.srt" || st.Pending[0].EventID != 5120 {
 		t.Fatalf("saved %+v, want the retry waiting", st.Pending)
 	}
 	due := time.UnixMilli(st.Pending[0].NotBefore)
@@ -357,7 +357,7 @@ func TestRunWhisperTimeoutRetryAfterRestart(t *testing.T) {
 		mu.Unlock()
 		return nil
 	}
-	stop = startApp(t, b, arrivalLine) // the replayed event is skipped
+	stop = startApp(t, b, movieLine) // the replayed event is skipped
 	waitFor(t, "the retry", func() bool { return len(pendingOf(b)) == 0 })
 	time.Sleep(100 * time.Millisecond)
 	stop()
@@ -382,7 +382,7 @@ func TestRunLeftAloneNotRetried(t *testing.T) {
 		a.retryWaits = []time.Duration{time.Millisecond, time.Millisecond}
 		var calls atomic.Int32
 		a.check = func(ctx context.Context, c Candidate, loc Located) error { calls.Add(1); return e }
-		stop := startApp(t, a, arrivalLine)
+		stop := startApp(t, a, movieLine)
 		waitFor(t, "the job", func() bool { return calls.Load() == 1 && len(pendingOf(a)) == 0 })
 		time.Sleep(50 * time.Millisecond)
 		stop()
@@ -416,11 +416,11 @@ func TestRunCheckTitlesRetriesOne(t *testing.T) {
 	waitFor(t, "the retry", func() bool { mu.Lock(); defer mu.Unlock(); return len(seen) == 3 })
 	waitFor(t, "the queue to empty", func() bool { return len(pendingOf(a)) == 0 })
 	stop()
-	want := []string{"Arrival (2016)/Arrival (2016).en.srt", "Arrival (2016)/Arrival (2016).nl.vtt", "Arrival (2016)/Arrival (2016).en.srt"}
+	want := []string{"Tin Harbor (2016)/Tin Harbor (2016).en.srt", "Tin Harbor (2016)/Tin Harbor (2016).nl.vtt", "Tin Harbor (2016)/Tin Harbor (2016).en.srt"}
 	if strings.Join(seen, "|") != strings.Join(want, "|") {
 		t.Errorf("checked %v, want %v", seen, want)
 	}
-	if !strings.Contains(log.String(), "title 42, file 311, Arrival (2016)/Arrival (2016).en.srt (checked by hand), retry 1 of 2: tried again in 50ms") {
+	if !strings.Contains(log.String(), "title 42, file 311, Tin Harbor (2016)/Tin Harbor (2016).en.srt (checked by hand), retry 1 of 2: tried again in 50ms") {
 		t.Errorf("log:\n%s", log)
 	}
 }
@@ -429,7 +429,7 @@ func TestRunCheckTitlesRetriesOne(t *testing.T) {
 // next start, each run once, even with two at a time.
 func TestRestartWithSyncsWaiting(t *testing.T) {
 	dir := t.TempDir()
-	en, nl := "Arrival (2016)/Arrival (2016).en.srt", "Arrival (2016)/Arrival (2016).nl.vtt"
+	en, nl := "Tin Harbor (2016)/Tin Harbor (2016).en.srt", "Tin Harbor (2016)/Tin Harbor (2016).nl.vtt"
 	soon := time.Now().Add(300 * time.Millisecond)
 	st := State{Highest: 5121, Pending: []Job{
 		{EventID: 5120, TitleID: 42, Kind: "movie", FileID: 311, Path: en},
@@ -451,7 +451,7 @@ func TestRestartWithSyncsWaiting(t *testing.T) {
 		mu.Unlock()
 		return nil
 	}
-	stop := startApp(t, a, arrivalLine) // 5120 again, replayed: skipped
+	stop := startApp(t, a, movieLine) // 5120 again, replayed: skipped
 	waitFor(t, "every waiting sync", func() bool { return len(pendingOf(a)) == 0 })
 	time.Sleep(100 * time.Millisecond)
 	stop()
@@ -511,12 +511,12 @@ func TestRunLogsRulesAndMissingFolders(t *testing.T) {
 		t.Error("check ran without an approved folder")
 		return nil
 	}
-	high := strings.Replace(arrivalLine, `"id":5120`, `"id":5200`, 1)
-	high = strings.Replace(high, "Arrival (2016).en.srt", "Arrival (2016).es.srt", 1)
+	high := strings.Replace(movieLine, `"id":5120`, `"id":5200`, 1)
+	high = strings.Replace(high, "Tin Harbor (2016).en.srt", "Tin Harbor (2016).es.srt", 1)
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() { done <- a.run(context.Background(), pr) }()
-	io.WriteString(pw, arrivalLine+high)
+	io.WriteString(pw, movieLine+high)
 	waitFor(t, "both jobs", func() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.st.Highest == 5200 && len(a.st.Pending) == 0 })
 	pw.Close()
 	<-done
@@ -566,7 +566,7 @@ func TestRunSyncOff(t *testing.T) {
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() { done <- a.run(context.Background(), pr) }()
-	io.WriteString(pw, arrivalLine)
+	io.WriteString(pw, movieLine)
 	waitFor(t, "the event to be read", func() bool { return strings.Contains(log.String(), "sync is off; event 5120") })
 	pw.Close()
 	if err := <-done; err != nil {
@@ -618,7 +618,7 @@ func TestCrashDropsOneJob(t *testing.T) {
 		}
 		return nil
 	}
-	stop := startApp(t, a, arrivalLine, strings.Replace(arrivalLine, "5120", "5121", 1))
+	stop := startApp(t, a, movieLine, strings.Replace(movieLine, "5120", "5121", 1))
 	waitFor(t, "both jobs", func() bool { s, _ := a.status.recent(); return len(s) == 2 && len(pendingOf(a)) == 0 })
 	stop()
 	s, _ := a.status.recent()
@@ -638,7 +638,7 @@ func TestCrashAtTimeLimit(t *testing.T) {
 	a.check = func(ctx context.Context, _ Candidate, _ Located) error { <-ctx.Done(); panic("late") }
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	retry := a.runJob(ctx, Job{EventID: 5120, TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt"})
+	retry := a.runJob(ctx, Job{EventID: 5120, TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).en.srt"})
 	if s, _ := a.status.recent(); len(retry) != 0 || len(s) != 1 || !strings.Contains(s[0].Note, "dropped after a crash") {
 		t.Errorf("tried again: %v, status %+v", retry, s)
 	}

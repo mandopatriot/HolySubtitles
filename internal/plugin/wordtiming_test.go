@@ -255,7 +255,7 @@ func TestCheckWordTiming(t *testing.T) {
 	}
 }
 
-// The Pitt on WhisperX: a correct subtitle whose aligned words read 0.33 s
+// An episode on WhisperX: a correct subtitle whose aligned words read 0.33 s
 // late was moved +330 ms before the correction. Read 0.15 s earlier it is
 // within the 300 ms floor and left alone, whether the server says "align"
 // or the words carry WhisperX's scores; a subtitle 0.6 s off is still

@@ -86,12 +86,12 @@ func TestTwoCopiesOnStatusPage(t *testing.T) {
 	a.folders = append(a.folders, Folder{"more_movies", library(t)[0].Path})
 	a.check = func(context.Context, Candidate, Located) error { t.Error("checked"); return nil }
 	a.reports.put(&syncReport{SubtitleID: 9001}) // from before, maybe of the other copy
-	a.runJob(context.Background(), Job{EventID: 5120, TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt"})
+	a.runJob(context.Background(), Job{EventID: 5120, TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).en.srt"})
 	if _, ok := a.reports.get(9001); ok {
 		t.Error("the old report is still shown")
 	}
 	if s, _ := a.status.recent(); len(s) != 1 || s[0].Outcome != "left alone" ||
-		!strings.Contains(s[0].Note, "movies and more_movies both hold Arrival (2016).mkv and Arrival (2016).en.srt") {
+		!strings.Contains(s[0].Note, "movies and more_movies both hold Tin Harbor (2016).mkv and Tin Harbor (2016).en.srt") {
 		t.Errorf("syncs: %+v", s)
 	}
 }
@@ -102,7 +102,7 @@ func TestHiddenCopy(t *testing.T) {
 	files := titleFiles(t)
 	uhd := files[0]
 	uhd.FileID, uhd.Subtitles = 312, nil
-	video, sub := "Arrival (2016)/Arrival (2016).mkv", "Arrival (2016)/Arrival (2016).en.srt"
+	video, sub := "Tin Harbor (2016)/Tin Harbor (2016).mkv", "Tin Harbor (2016)/Tin Harbor (2016).en.srt"
 	if _, err := locateIn(library(t), files, video, sub); err != nil {
 		t.Errorf("one file: %v", err)
 	}
@@ -158,7 +158,7 @@ func TestEmptyFolderHoldsNothingUp(t *testing.T) {
 		checked = append(checked, c.SubtitleID)
 		return nil
 	}
-	const en = "Arrival (2016)/Arrival (2016).en.srt"
+	const en = "Tin Harbor (2016)/Tin Harbor (2016).en.srt"
 	if again := a.runJob(context.Background(), Job{EventID: 5120, TitleID: 42, Kind: "movie", FileID: 311, Path: en}); len(again) != 0 {
 		t.Errorf("an event: tried again %+v", again)
 	}
@@ -182,7 +182,7 @@ func TestFolderAwayTriedAgain(t *testing.T) {
 	a, _ := testApp(t, readySettings(), t.TempDir())
 	a.check = func(context.Context, Candidate, Located) error { t.Error("checked"); return nil }
 	lib := a.folders[0].Path
-	one := Job{EventID: 5120, TitleID: 42, Kind: "movie", FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt"}
+	one := Job{EventID: 5120, TitleID: 42, Kind: "movie", FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).en.srt"}
 	title := Job{TitleID: 42, Manual: true}
 	if err := os.Rename(lib, lib+".away"); err != nil {
 		t.Fatal(err)
