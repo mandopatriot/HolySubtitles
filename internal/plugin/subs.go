@@ -126,7 +126,7 @@ func parseASSTime(s string) (int64, bool) {
 	h, e1 := strconv.ParseInt(p[0], 10, 64)
 	m, e2 := strconv.ParseInt(p[1], 10, 64)
 	sf, e3 := strconv.ParseFloat(p[2], 64)
-	if e1 != nil || e2 != nil || e3 != nil || h < 0 || h > 999 || m < 0 || m > 59 || sf < 0 || sf >= 60 {
+	if e1 != nil || e2 != nil || e3 != nil || h < 0 || h > 999 || m < 0 || m > 59 || !(sf >= 0 && sf < 60) { // also NaN
 		return 0, false
 	}
 	return (h*60+m)*60_000 + int64(sf*1000+0.5), true

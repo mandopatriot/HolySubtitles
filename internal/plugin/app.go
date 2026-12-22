@@ -384,7 +384,9 @@ func (a *app) worker(ctx context.Context) {
 		var retries []Job
 		if err := a.guarded(func() error { retries = a.runJob(jctx, j); return nil }); err != nil {
 			a.logf("%s: %v", j, err)
-			a.status.addSync(syncEntry{At: time.Now().Unix(), TitleID: j.TitleID, FileID: j.FileID, File: j.Path, Outcome: "failed", Note: errCrashed.Error()})
+			if ctx.Err() == nil { // else it stays in the queue for the next start
+				a.status.addSync(syncEntry{At: time.Now().Unix(), TitleID: j.TitleID, FileID: j.FileID, File: j.Path, Outcome: "failed", Note: errCrashed.Error()})
+			}
 		}
 		timedOut := errors.Is(jctx.Err(), context.DeadlineExceeded)
 		cancel()
@@ -401,7 +403,7 @@ func (a *app) worker(ctx context.Context) {
 // (errCutOff), HolyArrs failing or a disk error, rather than checked: such a
 // sync is tried again. A subtitle a rule left alone never is.
 func stoppedByLimit(ctx context.Context, err error) bool {
-	if errors.Is(err, errRule) {
+	if errors.Is(err, errRule) || errors.Is(err, errCrashed) {
 		return false
 	}
 	return errors.Is(err, errASRTimeout) || errors.Is(err, errCutOff) || holyArrsFailing(err) || diskError(err) || errors.Is(ctx.Err(), context.DeadlineExceeded)
@@ -486,7 +488,7 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 		// recorded; one stopped by the time limit is, as failed.
 		if !errors.Is(ctx.Err(), context.Canceled) {
 			e := syncEntryFor(c, out, err, time.Now())
-			if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if err != nil && !errors.Is(err, errCrashed) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				e.Outcome, e.Note = "failed", fmt.Sprintf("stopped at the time limit of %s; tried again later unless it was the last try", a.jobTimeout)
 			}
 			e.Note = scrubPaths(e.Note, c.SubRel, c.VideoRel)
@@ -694,7 +696,9 @@ func (a *app) noteWritten(ctx context.Context) {
 				}
 				continue
 			}
-			_ = a.guarded(func() error { a.referenceWritten(files, j); return nil })
+			if err := a.guarded(func() error { a.referenceWritten(files, j); return nil }); err != nil {
+				a.logf("%s: %v", j, err)
+			}
 		}
 	}
 }

@@ -610,21 +610,36 @@ func TestBuildHash(t *testing.T) {
 // its cause, shown as failed, and gone from the queue.
 func TestCrashDropsOneJob(t *testing.T) {
 	a, log := testApp(t, readySettings(), t.TempDir())
+	checks := 0
 	a.check = func(context.Context, Candidate, Located) error {
-		var none []int
-		_ = none[a.set.Jobs]
+		if checks++; checks == 1 {
+			var none []int
+			_ = none[a.set.Jobs]
+		}
 		return nil
 	}
-	stop := startApp(t, a, arrivalLine)
-	waitFor(t, "the job to be dropped", func() bool { s, _ := a.status.recent(); return len(s) > 0 && len(pendingOf(a)) == 0 })
+	stop := startApp(t, a, arrivalLine, strings.Replace(arrivalLine, "5120", "5121", 1))
+	waitFor(t, "both jobs", func() bool { s, _ := a.status.recent(); return len(s) == 2 && len(pendingOf(a)) == 0 })
 	stop()
 	s, _ := a.status.recent()
-	if len(s) != 1 || s[0].Outcome != "failed" || !strings.Contains(s[0].Note, "dropped after a crash in the plugin") {
+	if s[1].Outcome != "failed" || !strings.Contains(s[1].Note, "dropped after a crash in the plugin") || s[0].Outcome != "left alone" {
 		t.Errorf("status: %+v", s)
 	}
 	for _, want := range []string{"index out of range", "app_test.go"} {
 		if !strings.Contains(log.String(), want) {
 			t.Errorf("the log lacks %q:\n%s", want, log)
 		}
+	}
+}
+
+// A crash at the time limit is a crash: not tried again, and shown as one.
+func TestCrashAtTimeLimit(t *testing.T) {
+	a, _ := testApp(t, readySettings(), t.TempDir())
+	a.check = func(ctx context.Context, _ Candidate, _ Located) error { <-ctx.Done(); panic("late") }
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	retry := a.runJob(ctx, Job{EventID: 5120, TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt"})
+	if s, _ := a.status.recent(); len(retry) != 0 || len(s) != 1 || !strings.Contains(s[0].Note, "dropped after a crash") {
+		t.Errorf("tried again: %v, status %+v", retry, s)
 	}
 }
