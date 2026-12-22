@@ -50,8 +50,8 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   (or **Look for subtitles**) then offers it. A language a tagged dialogue
   track in the same file already has is never taken for an untagged one,
   since that is most likely another mix of the same dialogue. A check that
-  named no language is tried again after 7 days; checks are kept in the
-  plugin's data folder.
+  named no language is tried again after 7 days, and one the server was too
+  busy for at the next search; checks are kept in the plugin's data folder.
 - **How it is written.** When HolyArrs picks an offer, the plugin sends the
   track to Whisper in 90-second pieces (with 15 seconds more on each side, so
   speech across a cut is heard whole), always with the track's language. The

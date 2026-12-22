@@ -150,6 +150,18 @@ func TestDetectVotes(t *testing.T) {
 	}
 }
 
+// A 503 from a busy server, whose GET /asr answers, says nothing about the
+// track: no more windows are sent and nothing is kept for detectRetry.
+func TestDetectBusyNotKept(t *testing.T) {
+	f := &fakeDetect{answers: []detectAnswer{{err: fmt.Errorf("%w 503", errASRGateway)}}}
+	d, _ := newTestDetector(t, f)
+	d.queue.watchDown(func(context.Context) error { return nil }, t.Logf)
+	r, err := d.check(context.Background(), detectJob{key: detectKey{Path: "Film.mkv", Track: 2}, full: "x", track: engTrack()})
+	if err == nil || f.calls != 1 {
+		t.Errorf("kept %+v after %d uploads (%v); want an error after 1", r, f.calls, err)
+	}
+}
+
 // A check runs through the queue at the lowest priority, is kept in the
 // data folder across starts, and one that named nothing is asked again
 // after detectRetry.
