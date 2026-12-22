@@ -1,6 +1,11 @@
 package plugin
 
-import "math"
+import (
+	"fmt"
+	"maps"
+	"math"
+	"slices"
+)
 
 // heardShifts is the median shift of each usable window.
 func (r FitResult) heardShifts() map[int]float64 {
@@ -43,4 +48,22 @@ func (r FitResult) lostPart(wins []WindowText) bool {
 		}
 	}
 	return lost > 0
+}
+
+// oddEnd says why the first or last usable window speaks against the fix:
+// it is fitTolMs or more off the shift its lines would get. A subtitle that
+// is right again after a late cut is heard by that window alone, and
+// segmentize takes a lone one for noise.
+func (r FitResult) oddEnd() (why string, ok bool) {
+	heard := r.heardShifts()
+	ws := slices.Sorted(maps.Keys(heard))
+	if len(ws) == 0 {
+		return "", false
+	}
+	for _, w := range []int{ws[0], ws[len(ws)-1]} {
+		if m, at := heard[w], r.shiftAt(w); math.Abs(m-at) >= fitTolMs {
+			return fmt.Sprintf("window %d, at an end of the subtitle, heard its lines at %+.0f ms, not at %+.0f ms; that end is not given a shift it doesn't hear", w+1, m, at), true
+		}
+	}
+	return "", false
 }

@@ -710,6 +710,40 @@ func TestCheckUnspacedLanguage(t *testing.T) {
 	}
 }
 
+// The first or last window alone hears its lines where the subtitle has
+// them: it is right there, and gets no shift that would move them. One in
+// the middle, or a little off, is noise as before.
+func TestCheckOddEnd(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		window int // heard at off, the others at +2500 ms
+		off    float64
+		sync   bool
+	}{
+		{"the last at 0", 11, 0, false},
+		{"the first at 0", 0, 0, false},
+		{"the last 0.9 s off", 11, 1600, true},
+		{"one in the middle at 0", 6, 0, true},
+	} {
+		cues := film(39, filmMs)
+		r := newRig(t, newFakeAV(cues, 1, 2500), cues)
+		w := hearWords(cues, filmMs, 1, c.off, "en", 31)[c.window]
+		r.av.heard[w.BaseMs] = w.Tr
+		out := &syncOutcome{}
+		err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc)
+		if c.sync {
+			if err != nil || len(r.ft.syncs) != 1 {
+				t.Errorf("%s: %v, %d syncs", c.name, err, len(r.ft.syncs))
+			}
+			continue
+		}
+		r.noSync(t)
+		if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "at an end of the subtitle, heard its lines at") || out.Misfit || out.TurnedDown {
+			t.Errorf("%s: %v, %+v", c.name, err, out)
+		}
+	}
+}
+
 // Lost windows leave lines nobody heard: the subtitle may be right there, so
 // no fix is sent though the others agree. It is tried again. One lost
 // between windows that agree says nothing new.
