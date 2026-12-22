@@ -149,39 +149,43 @@ const holdingDir = ".holyarrs-replaced"
 // the same subtitle as r: same site key, score, origin, language, forced,
 // hearing impaired and made. The same subtitle saved again over a synced
 // row matches too, but leaves the held original in place, so runJob
-// decides by whether it is still there. A row with its own sync record is
-// left to checkRow.
+// decides by whether it is still there. Cleaning a put-back subtitle in
+// HolyArrs saves one more copy of its row, so copies without a sync record
+// are looked past. A row with its own sync record is left to checkRow.
 func undoneSync(f FileView, r SubRow) string {
 	if r.RelativePath == nil || len(r.Sync) > 0 {
 		return ""
 	}
-	var prev *SubRow
-	for i := range f.Subtitles {
-		o := &f.Subtitles[i]
-		if o.ID >= r.ID || o.Place != "beside" || o.RelativePath == nil || *o.RelativePath != *r.RelativePath {
+	for id := r.ID; ; {
+		var prev *SubRow
+		for i := range f.Subtitles {
+			o := &f.Subtitles[i]
+			if o.ID >= id || o.Place != "beside" || o.RelativePath == nil || *o.RelativePath != *r.RelativePath {
+				continue
+			}
+			if prev == nil || o.ID > prev.ID {
+				prev = o
+			}
+		}
+		if prev == nil || prev.State != "replaced" {
+			return ""
+		}
+		same := eqStr(prev.SiteKey, r.SiteKey) && eqInt(prev.Score, r.Score) && eqStr(prev.Made, r.Made) &&
+			prev.Origin == r.Origin && prev.Language == r.Language && prev.Forced == r.Forced && prev.HearingImpaired == r.HearingImpaired
+		if !same {
+			return ""
+		}
+		if len(prev.Sync) == 0 {
+			id = prev.ID
 			continue
 		}
-		if prev == nil || o.ID > prev.ID {
-			prev = o
+		// Without a held original (a fix before 1.3.27) HolyArrs can't undo it.
+		held, _ := prev.Sync["original"].(string)
+		if _, ok := prev.Sync["from_subtitle_id"]; !ok || !safeRel(held) || !strings.HasPrefix(held, holdingDir+"/") {
+			return ""
 		}
+		return held
 	}
-	if prev == nil || prev.State != "replaced" {
-		return ""
-	}
-	if _, ok := prev.Sync["from_subtitle_id"]; !ok {
-		return ""
-	}
-	// Without a held original (a fix before 1.3.27) HolyArrs can't undo it.
-	held, _ := prev.Sync["original"].(string)
-	if !safeRel(held) || !strings.HasPrefix(held, holdingDir+"/") {
-		return ""
-	}
-	same := eqStr(prev.SiteKey, r.SiteKey) && eqInt(prev.Score, r.Score) && eqStr(prev.Made, r.Made) &&
-		prev.Origin == r.Origin && prev.Language == r.Language && prev.Forced == r.Forced && prev.HearingImpaired == r.HearingImpaired
-	if !same {
-		return ""
-	}
-	return held
 }
 
 // heldThere says the held original rel is still a file in the Library
