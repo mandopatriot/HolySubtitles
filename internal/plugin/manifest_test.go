@@ -56,7 +56,7 @@ func TestManifest(t *testing.T) {
 	if err := dec.Decode(&m); err != nil {
 		t.Fatal(err)
 	}
-	if m.ID != "whisper-subtitles" || m.Name != "Whisper Subtitles" || m.Licence != "AGPL-3.0" || m.MinAppVersion != "1.3.23" || m.Version != "2.1.2" {
+	if m.ID != "whisper-subtitles" || m.Name != "Whisper Subtitles" || m.Licence != "AGPL-3.0" || m.MinAppVersion != "1.3.23" || m.Version != "2.1.3" {
 		t.Errorf("id/name/licence/min_app_version/version = %q %q %q %q %q", m.ID, m.Name, m.Licence, m.MinAppVersion, m.Version)
 	}
 	if m.SupportURL != "https://github.com/mandopatriot/whisper-subtitles/issues" {

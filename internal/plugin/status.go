@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -209,12 +210,33 @@ var (
 	urlRe   = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+`)
 	absRe   = regexp.MustCompile(`(^|[\s("'=])(/[^\s"'<>]+)`)
 	tokenRe = regexp.MustCompile(`(?i)(bearer\s+\S+|\b(?:hpt|hms|hk)_[a-z0-9_-]+|\b[0-9a-f]{32,}\b)`)
+	// certRe finds the names a refused certificate has.
+	certRe = regexp.MustCompile(`(certificate is valid for ).+(, not )`)
 )
 
+// hostRe finds the host name of an address with or without its port, as
+// lookup and certificate errors print it. A name of one word, such as
+// whisper, is also a word of the plugin's own notes: without its port it is
+// taken only where those errors put it.
+func hostRe(address string) *regexp.Regexp {
+	u, err := url.Parse(address)
+	if err != nil || u.Hostname() == "" {
+		return nil
+	}
+	h, before := regexp.QuoteMeta(u.Hostname()), `\b`
+	switch {
+	case strings.Contains(u.Hostname(), ":"): // IPv6, in brackets with a port
+		return regexp.MustCompile(`(?i)\[` + h + `\](?::\d+)?|` + h)
+	case !strings.Contains(u.Hostname(), "."):
+		before = `(lookup |, not |wanted to match )`
+	}
+	return regexp.MustCompile(`(?i)\b` + h + `:\d+|` + before + h + `\b`)
+}
+
 // newScrubber takes out of a note the secrets and paths it knows (the token,
-// the Whisper and HolyArrs addresses, the folders' paths) and then any
-// address, absolute path or token shape it sees. Library paths it knows of
-// become their file names.
+// the Whisper and HolyArrs addresses and their host names, the folders'
+// paths) and then any address, absolute path or token shape it sees.
+// Library paths it knows of become their file names.
 func newScrubber(secrets, addresses, folders []string) func(string) string {
 	type root struct {
 		prefix string
@@ -229,6 +251,12 @@ func newScrubber(secrets, addresses, folders []string) func(string) string {
 		// A file inside: its name only. Paths hold spaces, so the end is
 		// found by the file's kind; anything else inside loses the root.
 		roots = append(roots, root{p, regexp.MustCompile(regexp.QuoteMeta(p) + `[^\n"]*?` + fileEnd)})
+	}
+	var hosts []*regexp.Regexp
+	for _, x := range addresses {
+		if re := hostRe(x); re != nil {
+			hosts = append(hosts, re)
+		}
 	}
 	return func(s string) string {
 		for _, x := range secrets {
@@ -246,6 +274,10 @@ func newScrubber(secrets, addresses, folders []string) func(string) string {
 			s = strings.ReplaceAll(s, r.prefix, "")
 		}
 		s = urlRe.ReplaceAllString(s, "[server]")
+		s = certRe.ReplaceAllString(s, "${1}other names${2}")
+		for _, re := range hosts {
+			s = re.ReplaceAllString(s, "${1}[server]")
+		}
 		s = tokenRe.ReplaceAllString(s, "[hidden]")
 		s = absRe.ReplaceAllStringFunc(s, func(m string) string {
 			sub := absRe.FindStringSubmatch(m)

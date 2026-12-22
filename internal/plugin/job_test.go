@@ -3,6 +3,7 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -132,8 +133,10 @@ type fakeTitle struct {
 	turnDowns   []string
 	turnDownErr int
 	// kind is what GET /api/v1/titles/7 says title 7 is; "" is a movie,
-	// "fail" answers 503.
+	// "fail" answers 503, "gone" 404.
 	kind string
+	// made is the language title 7 was made in; "" is not known.
+	made string
 	// episodes answer GET /api/v1/titles/7/episodes; file 70 is of item 77,
 	// and of Version version.
 	episodes []EpisodeInfo
@@ -155,12 +158,14 @@ func (ft *fakeTitle) server(t *testing.T) *HolyArrs {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/7" && ft.kind == "fail":
 			http.Error(w, `{"error":"busy"}`, http.StatusServiceUnavailable)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/7" && ft.kind == "gone":
+			http.Error(w, `{"error":"no such title"}`, http.StatusNotFound)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/7":
 			kind := ft.kind
 			if kind == "" {
 				kind = "movie"
 			}
-			json.NewEncoder(w).Encode(map[string]any{"id": 7, "kind": kind, "name": "Film"})
+			json.NewEncoder(w).Encode(map[string]any{"id": 7, "kind": kind, "name": "Film", "original_language": ft.made})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/7/subtitles" && ft.filesFail:
 			http.Error(w, `{"error":"busy"}`, http.StatusServiceUnavailable)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/7/subtitles":
@@ -445,6 +450,90 @@ func TestCheckInSyncLeftAlone(t *testing.T) {
 	}
 }
 
+// A subtitle that is right but for a part isn't called in sync: the report
+// says so and scores it low enough for the refresh list. Nothing is sent.
+func TestCheckInSyncButForAPart(t *testing.T) {
+	// A 30 minute episode, 20 s late from the last window on.
+	const length = 30 * 60_000
+	late := film(53, length)
+	m := slices.IndexFunc(late, func(q Cue) bool { return q.StartMs >= 1_440_000 })
+	sceneGap(late, m, 20_000)
+	from := late[m].StartMs
+	lateAV := cutAV(late, func(ms int64) (float64, bool) {
+		if ms >= from {
+			ms -= 20_000
+		}
+		return float64(ms), true
+	}, true, 53)
+	lateAV.dur = length
+	// A film 12 minutes late from minute 55 on, more than the check looks.
+	far, place, _ := adCut(51, []int64{55}, []int64{720_000})
+	for _, c := range []struct {
+		name string
+		cues []Cue
+		av   *fakeAV
+		why  string
+	}{
+		{"late from the last window on", late, lateAV, "window 12, at an end of the subtitle, heard its lines -"},
+		{"over 10 minutes late after a gap", far, cutAV(far, place, true, 51), "5 windows, the first window 8, heard its lines -"},
+	} {
+		r := newRig(t, c.av, c.cues)
+		out := &syncOutcome{}
+		err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc)
+		r.noSync(t)
+		if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "only part of it is in sync: "+c.why) || out.Misfit || out.TurnedDown {
+			t.Errorf("%s: %v, %+v", c.name, err, out)
+		}
+		if s := scoreSync(out.Report); !out.Report.PartOff || s.Score != scorePartOffMost || s.Sure != "high" {
+			t.Errorf("%s: part off %v, scores %d, sure %s", c.name, out.Report.PartOff, s.Score, s.Sure)
+		}
+	}
+}
+
+// What a right subtitle can read like is not a part that is off.
+func TestWrongPart(t *testing.T) {
+	at := func(shifts ...float64) []anchor {
+		as := anchorsAt(shifts...) // 5 lines a window
+		for i := range as {
+			as[i].first = 10*as[i].window + i%5
+			as[i].last = as[i].first
+		}
+		return as
+	}
+	few := at(0, 0, 0, 0, 0, 0, 0, -20_000)
+	few = few[:len(few)-1]
+	noise := at(0, 0, 0, 0, 0, 0, 0, 0)
+	for i, d := range []float64{-20_000, 5000, 90_000, 5100, 5200, -40_000, 60_000} {
+		noise = append(noise, anchor{window: 8, first: 80 + i, last: 80 + i, d: d})
+	}
+	song := at(0, 0, 0, 0, 0, 0, 0, 80_000)
+	for i := range song[35:] {
+		song[35+i].first, song[35+i].last = 60+i, 60+i // the lines window 7 heard
+	}
+	for _, c := range []struct {
+		name    string
+		offset  int64 // what the rest hears
+		anchors []anchor
+		wrong   bool
+	}{
+		{"all right", 0, at(0, 0, 0, 0, 0, 0, 0, 0), false},
+		{"the last 20 s off", 0, at(0, 0, 0, 0, 0, 0, 0, -20_000), true},
+		{"the first 2 s off", 0, at(2000, 0, 0, 0, 0, 0, 0, 0), true},
+		{"the last 1.9 s off", 0, at(0, 0, 0, 0, 0, 0, 0, 1900), false},
+		{"the last 2.4 s off, the rest 0.5 s early", 500, at(500, 500, 500, 500, 500, 500, 500, 2400), false},
+		{"the last 1.9 s off, the one before 20 s", 0, at(0, 0, 0, 0, 0, 0, -20_000, 1900), true},
+		{"one in the middle 20 s off", 0, at(0, 0, 0, 0, -20_000, 0, 0, 0), false},
+		{"four lines of the last 20 s off", 0, few, false},
+		{"the last matched lines anywhere", 0, noise, false},
+		{"the last heard a song again", 0, song, false},
+	} {
+		r := FitResult{inSync: true, Timing: "words", OffsetMs: c.offset, anchors: c.anchors}
+		if why, wrong := r.wrongPart(nil, "en", make([]WindowText, 9)); wrong != c.wrong {
+			t.Errorf("%s: %t (%s), want %t", c.name, wrong, why, c.wrong)
+		}
+	}
+}
+
 // The file or the row changing while the audio was checked stops the sync.
 func TestCheckChangedBeforeSync(t *testing.T) {
 	cues := film(25, filmMs)
@@ -683,6 +772,16 @@ func TestOpenVideoRefusesOtherContainers(t *testing.T) {
 	if _, _, err := openVideo(p); !errors.Is(err, errRule) {
 		t.Errorf("broken.mkv: %v", err)
 	}
+	// A disk that fails while the header is read, such as a NAS that went
+	// away, is tried again. A folder stands in for it: it opens, and every
+	// read of it fails.
+	p = filepath.Join(dir, "away.mkv")
+	if err := os.Mkdir(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := openVideo(p); err == nil || errors.Is(err, errRule) || !stoppedByLimit(context.Background(), err) {
+		t.Errorf("the disk failing on away.mkv: %v; want it tried again", err)
+	}
 }
 
 // The app uses the real check once the Whisper address is set.
@@ -701,32 +800,38 @@ func TestAppUsesChecker(t *testing.T) {
 	}
 }
 
-// A sync keeps going through a Whisper outage and syncs once it is back.
+// A sync keeps going through a Whisper outage and syncs once it is back, also
+// when a reverse proxy answers 404 for the stopped server.
 func TestCheckWaitsForWhisper(t *testing.T) {
-	cues := film(33, filmMs)
-	r := newRig(t, newFakeAV(cues, 1, 2500), cues)
-	d := &downServer{}
-	d.up.Store(true)
-	r.k.queue.watchDown(d.probe, r.k.logf)
-	r.k.queue.probeEvery = 20 * time.Millisecond
-	r.av.onCall = func(n int) error {
-		if n == 4 {
-			d.up.Store(false)
-			go func() { time.Sleep(150 * time.Millisecond); d.up.Store(true) }()
+	for _, down := range []error{
+		fmt.Errorf("%w (whisper.test:9000 answered 502)", errASRDown),
+		statusError{404, "whisper: http://whisper.test:9000 answered 404: 404 page not found"},
+	} {
+		cues := film(33, filmMs)
+		r := newRig(t, newFakeAV(cues, 1, 2500), cues)
+		d := &downServer{}
+		d.up.Store(true)
+		r.k.queue.watchDown(d.probe, r.k.logf)
+		r.k.queue.probeEvery = 20 * time.Millisecond
+		r.av.onCall = func(n int) error {
+			if n == 4 {
+				d.up.Store(false)
+				go func() { time.Sleep(150 * time.Millisecond); d.up.Store(true) }()
+			}
+			if !d.up.Load() {
+				return down
+			}
+			return nil
 		}
-		if !d.up.Load() {
-			return fmt.Errorf("%w (whisper.test:9000 answered 502)", errASRDown)
+		if err := r.run(); err != nil {
+			t.Fatal(err)
 		}
-		return nil
-	}
-	if err := r.run(); err != nil {
-		t.Fatal(err)
-	}
-	if f := r.syncBody(t); math.Abs(float64(f.OffsetMS)-2500) > 30 {
-		t.Errorf("sent %+v", f)
-	}
-	if l := r.log.String(); strings.Count(l, "went away") != 1 || strings.Count(l, "is back after") != 1 {
-		t.Errorf("log: %s", l)
+		if f := r.syncBody(t); math.Abs(float64(f.OffsetMS)-2500) > 30 {
+			t.Errorf("sent %+v", f)
+		}
+		if l := r.log.String(); strings.Count(l, "went away") != 1 || strings.Count(l, "is back after") != 1 {
+			t.Errorf("log: %s", l)
+		}
 	}
 }
 
@@ -857,6 +962,57 @@ func TestCheckOddEnd(t *testing.T) {
 	}
 }
 
+// In a 30 minute episode the last two windows, or the first two, can each
+// hear a shift of their own, with no room for another between them. Each is
+// alone, so both are noise to the fit, but the one further in says its lines
+// are right.
+func TestCheckTwoOddWindowsAtAnEnd(t *testing.T) {
+	const length = 30 * 60_000
+	for _, c := range []struct {
+		name      string
+		cuts      [2]int64 // where the shift changes, video ms
+		offs      [3]int64
+		sync      bool
+		oddWindow string
+	}{
+		{"the last but one is right", [2]int64{1_310_000, 1_447_000}, [3]int64{2500, 0, 20_000}, false, "window 11,"},
+		{"the second is right", [2]int64{172_000, 300_000}, [3]int64{-20_000, 0, -2500}, false, "window 2,"},
+		{"neither is right", [2]int64{1_310_000, 1_447_000}, [3]int64{2500, 9000, 20_000}, true, ""},
+	} {
+		cues := film(48, length)
+		var from [2]int64 // the first line of the second part and the third
+		for i, cut := range c.cuts {
+			m := slices.IndexFunc(cues, func(q Cue) bool { return q.StartMs+c.offs[i] >= cut })
+			sceneGap(cues, m, max(0, c.offs[i]-c.offs[i+1]))
+			from[i] = cues[m].StartMs
+		}
+		av := cutAV(cues, func(ms int64) (float64, bool) {
+			switch {
+			case ms < from[0]:
+				ms += c.offs[0]
+			case ms < from[1]:
+				ms += c.offs[1]
+			default:
+				ms += c.offs[2]
+			}
+			return float64(ms), ms < length
+		}, true, 48)
+		av.dur = length
+		r := newRig(t, av, cues)
+		err := r.run()
+		if c.sync {
+			if err != nil || len(r.ft.syncs) != 1 {
+				t.Errorf("%s: %v, %d syncs", c.name, err, len(r.ft.syncs))
+			}
+			continue
+		}
+		r.noSync(t)
+		if !errors.Is(err, errRule) || !strings.Contains(err.Error(), c.oddWindow+" at an end of the subtitle, heard its lines") {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
 // A part close enough to be left as it is gets no shift, so its end is
 // judged by that, not by the shift heard in the part. It shows with a
 // frame-rate change, which moves that part's lines all the same.
@@ -921,6 +1077,25 @@ func TestCheckLostPart(t *testing.T) {
 		r.noSync(t)
 		if want := fmt.Sprintf("%d of 12 windows were lost", len(c.lost)); !errors.Is(err, errCutOff) || !stoppedByLimit(context.Background(), err) || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+// Bokmål and Norwegian are one language to Whisper, which answers no: a
+// subtitle marked as either is synced beside a track marked as either.
+func TestCheckNorwegian(t *testing.T) {
+	for _, c := range [][2]string{{"nob", "nb"}, {"nob", "no"}, {"nor", "nb"}, {"und", "nb"}} {
+		cues := film(39, filmMs)
+		av := newFakeAV(cues, 1, 2500)
+		av.tracks[0].Language = c[0]
+		for k, tr := range av.heard {
+			tr.Language = "no"
+			av.heard[k] = tr
+		}
+		r := newRig(t, av, cues)
+		r.c.Language, r.ft.row.Language = c[1], c[1]
+		if err := r.run(); err != nil || len(r.ft.syncs) != 1 {
+			t.Errorf("%s track, %s subtitle: %v, %d syncs", c[0], c[1], err, len(r.ft.syncs))
 		}
 	}
 }
@@ -1060,5 +1235,71 @@ func TestCheckLostWindowsCutOff(t *testing.T) {
 	// A cut-off check is retried by the app; a left-alone one is not.
 	if !stoppedByLimit(context.Background(), fmt.Errorf("%w: 8 of 12 windows lost", errCutOff)) || stoppedByLimit(context.Background(), fmt.Errorf("%w: x", errRule)) {
 		t.Error("stoppedByLimit")
+	}
+}
+
+// el is one EBML element with an 8-byte size.
+func el(id uint32, payload []byte) []byte {
+	var b []byte
+	for s := 24; s >= 0; s -= 8 {
+		if c := byte(id >> s); c != 0 || len(b) > 0 {
+			b = append(b, c)
+		}
+	}
+	b = binary.BigEndian.AppendUint64(b, uint64(len(payload))|1<<56)
+	return append(b, payload...)
+}
+
+// cuelessMKV is an MKV of durMs without cues: one AC-3 track in English, a
+// small block every 32 ms, in clusters of 5 s.
+func cuelessMKV(durMs int64) []byte {
+	info := append(el(0x2AD7B1, []byte{0x0F, 0x42, 0x40}), el(0x4489, binary.BigEndian.AppendUint64(nil, math.Float64bits(float64(durMs))))...)
+	track := append(append(el(0xD7, []byte{1}), el(0x83, []byte{2})...), append(el(0x86, []byte("A_AC3")), el(0x22B59C, []byte("eng"))...)...)
+	seg := append(el(0x1549A966, info), el(0x1654AE6B, el(0xAE, track))...)
+	for at := int64(0); at < durMs; at += 5000 {
+		c := el(0xE7, binary.BigEndian.AppendUint32(nil, uint32(at)))
+		for ms := int64(0); ms < 5000; ms += 32 {
+			c = append(c, el(0xA3, []byte{0x81, byte(ms >> 8), byte(ms), 0x80, 1, 2, 3, 4})...)
+		}
+		seg = append(seg, el(0x1F43B675, c)...)
+	}
+	return append(el(0x1A45DFA3, el(0x4282, []byte("matroska"))), el(0x18538067, seg)...)
+}
+
+type countReads struct {
+	r     io.ReaderAt
+	n     int
+	after func(n int)
+}
+
+func (c *countReads) ReadAt(b []byte, off int64) (int, error) {
+	c.n++
+	c.after(c.n)
+	return c.r.ReadAt(b, off)
+}
+
+// A stopped or timed-out check stops reading the video. Without cues the
+// clusters are walked from the first, which on a film of tens of GB on a NAS
+// takes minutes, and HolyArrs kills a plugin 5 s after asking it to stop.
+func TestReadingStopsWhenCancelled(t *testing.T) {
+	b := cuelessMKV(filmMs)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	const stopAt = 2000
+	r := &countReads{r: bytes.NewReader(b), after: func(n int) {
+		if n == stopAt {
+			cancel()
+		}
+	}}
+	m, err := media.OpenMKV(r, int64(len(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cues := film(39, filmMs)
+	rig := newRig(t, newFakeAV(cues, 1, 2500), cues)
+	rig.k.open = func(string) (video, io.Closer, error) { return mkvVideo{m}, io.NopCloser(nil), nil }
+	rig.k.check(ctx, rig.c, rig.loc)
+	if late := r.n - stopAt; r.n < stopAt || late > 1000 {
+		t.Errorf("%d more reads after the check was cancelled at read %d", late, stopAt)
 	}
 }

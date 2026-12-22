@@ -1,9 +1,12 @@
 package plugin
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -36,6 +39,7 @@ const (
 	fitMinImprove        = 0.25   // fit share after minus before, for a frame-rate change
 	fitMaxOffsetMs       = 600000 // HolyArrs's Sync limit
 	fitMaxNegativeCues   = 2      // cues the fix may push before 0
+	fitSameStartMs       = 100    // cues starting this close are one place to match, as a line shown twice is
 )
 
 // fpsRates are the frame rates tried, with exact values for the NTSC ones.
@@ -63,6 +67,9 @@ type FitResult struct {
 	// TooFew is a refusal for too few usable or agreeing windows: one that
 	// lost windows could have caused.
 	TooFew bool
+	// inSync is a refusal because most of the subtitle is right as it is;
+	// partOff says a part of it isn't (wrongPart).
+	inSync, partOff bool
 	// Numbers behind the decision, for the log and the evaluation.
 	LangWindows, Usable, Inliers, Anchors int
 	SpreadMs                              int64
@@ -125,14 +132,19 @@ func tokens(s string) map[string]bool {
 	return out
 }
 
+// apostrophes writes every apostrophe as Whisper does: many subtitles have
+// the typographic one, and "don’t" fell apart into two words.
+var apostrophes = strings.NewReplacer("’", "'", "‘", "'", "ʼ", "'")
+
 // tokenList is tokens in order, repeats kept. Combining marks belong to
 // their word: Hindi's vowel signs are marks, and without them a word falls
 // apart into single letters that match any line.
 func tokenList(s string) []string {
+	s = apostrophes.Replace(s)
 	s = hiNotes.ReplaceAllString(s, " ")
 	s = speakerLabel.ReplaceAllString(s, " ")
 	var out []string
-	for _, f := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+	for _, f := range strings.FieldsFunc(joinAccents(strings.ToLower(s)), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsMark(r) && !unicode.IsDigit(r) && r != '\''
 	}) {
 		// Marks alone, as after an emoji, are no word.
@@ -141,6 +153,12 @@ func tokenList(s string) []string {
 		}
 	}
 	return out
+}
+
+// unspacedRune says whether r is of a script written without spaces between
+// words.
+func unspacedRune(r rune) bool {
+	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
 }
 
 // unspacedLangs are written without spaces between words.
@@ -159,7 +177,7 @@ func unspaced(cues []Cue, lang string) bool {
 		for _, r := range c.Text {
 			if unicode.IsLetter(r) {
 				letters++
-				if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar) {
+				if unspacedRune(r) {
 					in++
 				}
 			}
@@ -217,6 +235,12 @@ func candidates(cues []Cue) []cueCand {
 	return out
 }
 
+// startApart says whether two cues are different places for a segment to
+// match. An .ass file often holds each line twice, its outline under the
+// text, at one time or a few ms apart: were the second a rival to the first,
+// no line of it would match.
+func startApart(a, b cueCand) bool { return abs64(a.startMs-b.startMs) > fitSameStartMs }
+
 // anchor is a segment matched to a cue: d is segment start - k*cue start.
 // first and last are the cues it matched (last is first+1 for two merged
 // cues), and at is when it was heard, in video ms.
@@ -235,9 +259,12 @@ func anchorsFor(cands []cueCand, wins []WindowText, counts []bool, k float64, wo
 }
 
 // anchorsWithin is anchorsFor with cues searched within searchMs of each
-// segment.
+// segment. Windows that overlap, as in a video under 22 minutes, both hear the
+// lines they share. Such a line counts for the first of them only, so each
+// usable window has lines of its own.
 func anchorsWithin(cands []cueCand, wins []WindowText, counts []bool, k float64, words bool, searchMs float64) []anchor {
 	var out []anchor
+	heard := map[int]anchor{} // by line
 	for wi, w := range wins {
 		if !counts[wi] {
 			continue
@@ -257,11 +284,11 @@ func anchorsWithin(cands []cueCand, wins []WindowText, counts []bool, k float64,
 				sh, j := overlap(st, cands[i].toks)
 				switch {
 				case j > best:
-					if best >= 0 && cands[i].first != bestC.first {
+					if best >= 0 && startApart(cands[i], bestC) {
 						second = max(second, best)
 					}
 					best, bestC, bestShared = j, cands[i], sh
-				case cands[i].first != bestC.first && j > second:
+				case startApart(cands[i], bestC) && j > second:
 					second = j
 				}
 			}
@@ -276,7 +303,12 @@ func anchorsWithin(cands []cueCand, wins []WindowText, counts []bool, k float64,
 				}
 				at = float64(w.BaseMs) + wd.Start*1000
 			}
-			out = append(out, anchor{window: wi, d: at - k*float64(bestC.startMs), first: bestC.first, last: bestC.last, at: at})
+			a := anchor{window: wi, d: at - k*float64(bestC.startMs), first: bestC.first, last: bestC.last, at: at}
+			if b, ok := heard[a.first]; ok && b.window != wi && math.Abs(b.at-at) <= saidSlackMs {
+				continue
+			}
+			heard[a.first] = a
+			out = append(out, a)
 		}
 	}
 	return out
@@ -291,13 +323,15 @@ func leadWord(words []Word, lead []string) (Word, bool) {
 	if len(lead) == 0 {
 		return Word{}, false
 	}
-	wt := make([]string, len(words))
+	var wt []string
+	var of []int // the word each piece is of
 	for i, w := range words {
-		if l := tokenList(w.Word); len(l) > 0 {
-			wt[i] = l[0]
+		for _, p := range wordPieces(tokenList(w.Word)) {
+			wt, of = append(wt, p), append(of, i)
 		}
 	}
-	need := min(2, len(lead))
+	need := len(wordPieces(lead[:min(2, len(lead))]))
+	lead = wordPieces(lead)
 	bestAt, bestN := -1, 0
 	for p := range wt {
 		n := 0
@@ -311,7 +345,18 @@ func leadWord(words []Word, lead []string) (Word, bool) {
 	if bestAt < 0 {
 		return Word{}, false
 	}
-	return words[bestAt], true
+	return words[of[bestAt]], true
+}
+
+// wordPieces cuts words at their apostrophes too: Faster-Whisper gives the
+// French "C'est" as two words, " C" and "'est", so a line that begins with
+// one was never found.
+func wordPieces(toks []string) []string {
+	var out []string
+	for _, t := range toks {
+		out = append(out, strings.FieldsFunc(t, func(r rune) bool { return r == '\'' })...)
+	}
+	return out
 }
 
 func median(xs []float64) float64 {
@@ -379,6 +424,33 @@ func consensus(k, from, to float64, anchors []anchor, nWins int) kFit {
 	return f
 }
 
+// agreesAtEnds says whether the first and the last usable window agree.
+func (f kFit) agreesAtEnds() bool {
+	ws := slices.Sorted(maps.Keys(windowShifts(f.anchors)))
+	return len(ws) > 0 && f.inlierWins[ws[0]] && f.inlierWins[ws[len(ws)-1]]
+}
+
+// partsOff is how far the usable windows are heard from their part's shift,
+// on average: at most fitInlierTolMs each, and that for one in no part.
+func partsOff(anchors []anchor, segs []fitSegment) float64 {
+	shift := map[int]float64{}
+	for _, g := range segs {
+		for _, w := range g.wins {
+			shift[w] = g.raw
+		}
+	}
+	heard := windowShifts(anchors)
+	sum := 0.0
+	for _, w := range slices.Sorted(maps.Keys(heard)) { // in order, so ties come out the same each time
+		off := float64(fitInlierTolMs)
+		if s, ok := shift[w]; ok {
+			off = min(off, math.Abs(heard[w]-s))
+		}
+		sum += off
+	}
+	return sum / float64(max(1, len(heard)))
+}
+
 // share is the part of anchors within fitTolMs of offset b.
 func share(anchors []anchor, b float64) float64 {
 	if len(anchors) == 0 {
@@ -409,6 +481,33 @@ func wordTimings(wins []WindowText, counts []bool) bool {
 		words = words && w.Tr.Words
 	}
 	return words && heardAny
+}
+
+// errNoWords is a window back without word timings where most have them.
+var errNoWords = errors.New("whisper: it came back without word timings")
+
+// loseWordless counts such windows as lost (lostWindows), and says how many:
+// one answer without words, as a server gives after a crash, would have every
+// window timed by phrases (wordTimings), and nothing under a second fixed.
+// Where half the windows or more have none, that is how the server is.
+func loseWordless(wins []WindowText, subLang string) int {
+	with := 0
+	var without []int
+	for i, w := range wins {
+		switch {
+		case withoutWords(w, subLang, true):
+			without = append(without, i)
+		case w.Err == nil && heardIn(w, subLang) && w.Tr.Words:
+			with++
+		}
+	}
+	if with <= len(without) {
+		return 0
+	}
+	for _, i := range without {
+		wins[i].Err = errNoWords
+	}
+	return len(without)
 }
 
 // subgenOnly says whether every window that counts came from subgen
@@ -502,8 +601,8 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 	// Parts of the video heard at clearly different shifts are a subtitle
 	// made for another cut: sync with breaks. A step in the shift can also
 	// half-fit a frame-rate change, so breaks win when they explain more
-	// windows than the best frame-rate change does; a real frame-rate change
-	// explains them all, and wins a tie. Breaks together with a frame-rate
+	// windows than the best frame-rate change does (breaksWin); a real
+	// frame-rate change explains them all, and wins a tie. Breaks together with a frame-rate
 	// change must beat everything without one by fitFPSAdvantage windows, as
 	// a frame-rate change alone must.
 	at := make([]int64, len(wins))
@@ -530,22 +629,44 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 	if len(noneSegs) > 1 {
 		noFPS = max(noFPS, inParts(noneSegs))
 	}
+	// 25 to 24 and 25 to 23.976 are 0.1% apart, so with breaks both can put
+	// every window in a part. The one heard closer wins then, by 1 ms or more:
+	// 24 to 23.976 and 30 to 29.97 are the same change.
 	var fpsSegs []fitSegment
 	var fpsFit kFit
+	var fpsOff float64
 	for _, f := range fits {
-		if segs := partsAt(f); len(segs) > 1 && inParts(segs) > inParts(fpsSegs) {
-			fpsSegs, fpsFit = segs, f
+		segs := partsAt(f)
+		if len(segs) < 2 {
+			continue
+		}
+		in, most, off := inParts(segs), inParts(fpsSegs), partsOff(f.anchors, segs)
+		if in > most || in == most && off <= fpsOff-1 {
+			fpsSegs, fpsFit, fpsOff = segs, f, off
 		}
 	}
-	constFPS := 0
-	if best.k != 1 {
-		constFPS = len(best.inlierWins)
+	// breaksWin says whether breaks explain more windows than the best
+	// frame-rate change alone. One window more may only be an odd one that
+	// joined its neighbours' part, so where windows on both sides of it agree
+	// on the frame rate, whichever is heard closer wins: real breaks only
+	// half-fit a frame rate, and a frame rate half-fits breaks. At an end the
+	// odd window may be all that hears a real break.
+	breaksWin := func(segs []fitSegment, anchors []anchor) bool {
+		if best.k == 1 {
+			return true
+		}
+		more := inParts(segs) - len(best.inlierWins)
+		if more != 1 || !best.agreesAtEnds() {
+			return more > 0
+		}
+		one := fitSegment{wins: slices.Collect(maps.Keys(best.inlierWins)), raw: best.b}
+		return partsOff(anchors, segs) <= partsOff(best.anchors, []fitSegment{one})
 	}
-	if in := inParts(fpsSegs); len(fpsSegs) > 1 && in >= noFPS+fitFPSAdvantage && in > constFPS {
+	if len(fpsSegs) > 1 && inParts(fpsSegs) >= noFPS+fitFPSAdvantage && breaksWin(fpsSegs, fpsFit.anchors) {
 		r.FromFPS, r.ToFPS, r.k = fpsFit.from, fpsFit.to, fpsFit.k
 		return fitWithBreaks(r, fpsSegs, fpsFit.anchors, none.anchors, cands, words, minShift, cues, at)
 	}
-	if len(noneSegs) > 1 && (best.k == 1 || inParts(noneSegs) > len(best.inlierWins)) {
+	if len(noneSegs) > 1 && breaksWin(noneSegs, none.anchors) {
 		return fitWithBreaks(r, noneSegs, none.anchors, none.anchors, cands, words, minShift, cues, at)
 	}
 
@@ -575,6 +696,7 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 	case best.k != 1 && r.Inliers < fitMinInliersFPS:
 		return tooFew("a frame-rate change needs %d agreeing windows, has %d", fitMinInliersFPS, r.Inliers)
 	case best.k == 1 && abs64(r.OffsetMs) < oneShiftMin:
+		r.inSync = true
 		return fail("already in sync (with %s timings, shifts under %d ms are left alone)", timingWords(r.Timing), oneShiftMin)
 	case r.FitAfter < fitMinFitShare:
 		return fail("only %.0f%% of matched lines fit the fix (need %.0f%%)", r.FitAfter*100, fitMinFitShare*100)
@@ -590,6 +712,7 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 	// comes after the fit rules, so a subtitle that doesn't fit says so.
 	// Other phrases than subgen's stop at their 1000 ms minimum before this.
 	case best.k == 1 && r.OffsetMs > 0 && r.OffsetMs < fitPreRollMs:
+		r.inSync = true
 		return fail("already in sync (with %s timings, lines up to %d ms before the speech are left alone, as people's subtitles often start early)", timingWords(r.Timing), fitPreRollMs)
 	case abs64(r.OffsetMs) > fitMaxOffsetMs:
 		return fail("offset %d ms is over HolyArrs's %d ms limit", r.OffsetMs, fitMaxOffsetMs)

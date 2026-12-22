@@ -60,6 +60,8 @@ type syncReport struct {
 	// Confidence is nil when the check didn't get as far as a fit.
 	Confidence *reportSure `json:"confidence,omitempty"`
 	Fit        *reportFit  `json:"fit,omitempty"` // the integrity check's numbers
+	// PartOff: most of it is in sync as it is, but not a part (wrongPart).
+	PartOff bool `json:"part_off,omitempty"`
 	// Unconfirmed is the most lines at any one break the check couldn't
 	// place for sure.
 	Unconfirmed int `json:"unconfirmed,omitempty"`
@@ -146,6 +148,9 @@ type reportFit struct {
 	// last line.
 	Uncovered int `json:"uncovered"`
 	Tail      int `json:"tail"`
+	// OtherVersion: it doesn't match the speech, and may follow another
+	// version than the audio heard. It says which.
+	OtherVersion string `json:"other_version,omitempty"`
 }
 
 // fixedAt is where fix puts a subtitle time ms in the video, as HolyArrs's
@@ -186,6 +191,7 @@ func buildReport(c Candidate, cues []Cue, wins []WindowText, durMs int64, r *Fit
 	}
 	k := 1.0
 	if r != nil {
+		rep.PartOff = r.partOff
 		// A frame rate the sync didn't send isn't used to match lines
 		// either: without a fix, the subtitle is measured as it is.
 		if r.k != 0 && fix != nil {
@@ -261,7 +267,7 @@ func buildReport(c Candidate, cues []Cue, wins []WindowText, durMs int64, r *Fit
 	}
 	if ig != nil {
 		rep.Fit = &reportFit{Judged: ig.Judged, Flags: ig.Flags, Speech: ig.Speech, Density: ig.Density, Match: ig.Match,
-			Uncovered: ig.Uncovered, Tail: ig.Tail}
+			Uncovered: ig.Uncovered, Tail: ig.Tail, OtherVersion: ig.OtherVersion}
 	}
 	return rep
 }

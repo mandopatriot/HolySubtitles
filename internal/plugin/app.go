@@ -196,11 +196,11 @@ func (a *app) recordSync(r SyncedRow) {
 	a.saveLocked()
 }
 
-// ours is the set of subtitle ids this plugin synced, now.
-func (a *app) ours() map[int64]bool {
+// ours is the set of subtitle ids in files that this plugin synced, now.
+func (a *app) ours(files []FileView) map[int64]bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.st.ours()
+	return a.st.ours(files)
 }
 
 // queueRechecks queues a re-check of every subtitle this plugin synced, once
@@ -344,6 +344,7 @@ func (a *app) finish(j Job, stopped bool, retries []Job) {
 		return
 	}
 	a.st.done(j)
+	a.queueLeftLocked()
 	a.queueRechecksLocked()
 	for _, r := range retries {
 		r.Tries = j.Tries + 1
@@ -353,12 +354,23 @@ func (a *app) finish(j Job, stopped bool, retries []Job) {
 		}
 		wait := a.retryWaits[r.Tries-1]
 		r.NotBefore = time.Now().Add(wait).UnixMilli()
-		if d := a.st.push(r); d != nil {
+		if r.Manual && len(a.st.Pending) >= recheckBatch {
+			a.st.Left = append(a.st.Left, r)
+		} else if d := a.st.push(r); d != nil {
 			fmt.Fprintf(a.out, "queue full: dropped %s\n", d)
 		}
 		fmt.Fprintf(a.out, "%s: tried again in %s\n", r, wait)
 	}
 	a.saveLocked()
+}
+
+// queueLeftLocked queues what is in Left while the queue is under
+// recheckBatch. a.mu must be held; the caller saves.
+func (a *app) queueLeftLocked() {
+	for len(a.st.Left) > 0 && len(a.st.Pending) < recheckBatch {
+		a.st.push(a.st.Left[0])
+		a.st.Left = a.st.Left[1:]
+	}
 }
 
 // lastTry says whether j is not tried again when it is cut off.
@@ -460,13 +472,13 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 	var cands []Candidate
 	if j.wholeTitle() {
 		var skipped []string
-		cands, skipped = pickForTitle(files, a.set, a.ours())
+		cands, skipped = pickForTitle(files, a.set, a.ours(files))
 		for _, s := range skipped {
 			a.logf("%s: %s", j, s)
 		}
 	} else {
 		a.referenceWritten(files, j)
-		c, err := pickForEvent(files, j, a.set, a.ours())
+		c, err := pickForEvent(files, j, a.set, a.ours(files))
 		if err != nil {
 			a.logf("%s: %v", j, err)
 			return
@@ -685,7 +697,7 @@ func Main() {
 	}
 	info, _ := debug.ReadBuildInfo()
 	a.logf("whisper-subtitles started (build %s): %d folders, sync %t (%d jobs at once, check only %t, %d jobs waiting), subtitle site %t",
-		buildHash(info), len(folders), set.Sync, set.Jobs, set.CheckOnly, len(a.st.Pending), a.site != nil)
+		buildHash(info), len(folders), set.Sync, set.Jobs, set.CheckOnly, len(a.st.Pending)+len(a.st.Left), a.site != nil)
 	if set.ASRURL == "" {
 		a.logf("set the Whisper server address before subtitles can be checked or written")
 	} else if err := newWhisper(set.ASRURL).Ready(ctx); err != nil {

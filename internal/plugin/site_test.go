@@ -118,6 +118,38 @@ func TestSearchKeepsAskCode(t *testing.T) {
 	}
 }
 
+// Bokmål and Norwegian are one language to Whisper: a track tagged as either is
+// offered for both, under one key, so it is transcribed once. The keys are the
+// ones 2.1.1 gave the same tracks: HolyArrs would write a subtitle it has, or one
+// that was turned down, again under a new one. Languages Whisper doesn't have
+// are not offered.
+func TestSearchNorwegian(t *testing.T) {
+	for _, c := range []struct{ tag, asks, langs, key string }{
+		{"nob", "nb", "nb", "nb"},
+		{"nob", "no,nb,nn", "no,nb", "nb"},
+		{"nb-NO", "no", "no", "nb"},
+		{"nor", "no", "no", "no"},
+		{"nor", "nb,no,nn", "nb,no", "no"},
+		{"nno", "nn,nb,no", "nn", "nn"},
+		{"gle", "ga,en", "", ""},
+		{"kur", "ku", "", ""},
+		{"epo", "eo", "", ""},
+	} {
+		r := newSearchRig(t, track(1, c.tag, "A_AAC", 0))
+		r.ask.Languages = strings.Split(c.asks, ",")
+		var langs []string
+		for _, o := range r.s.search(context.Background(), r.ask) {
+			langs = append(langs, o.Language)
+			if want := fmt.Sprintf("v1:t1:%s:%d:%d", c.key, r.fi.Size(), r.fi.ModTime().Unix()); o.Key != want {
+				t.Errorf("%s track, asked for %s: key %s, want %s", c.tag, o.Language, o.Key, want)
+			}
+		}
+		if got := strings.Join(langs, ","); got != c.langs {
+			t.Errorf("%s track, asked for %s: offered %q, want %q", c.tag, c.asks, got, c.langs)
+		}
+	}
+}
+
 func TestSearchNoOffer(t *testing.T) {
 	cases := []struct {
 		name string

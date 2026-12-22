@@ -191,6 +191,17 @@ func TestCheckBreakProbeWithoutWords(t *testing.T) {
 	r.noWindowFiles(t)
 }
 
+// noWords is tr as a server's fallback sends it: the lines without their
+// words' times.
+func noWords(tr Transcript) Transcript {
+	tr.Words = false
+	tr.Segments = slices.Clone(tr.Segments)
+	for i := range tr.Segments {
+		tr.Segments[i].Words = nil
+	}
+	return tr
+}
+
 // One window heard at another shift is noise: one offset, no break.
 func TestFitNoisyWindowIsNoBreak(t *testing.T) {
 	cues := film(43, filmMs)
@@ -557,6 +568,24 @@ func TestCheckShortPart(t *testing.T) {
 	}
 	r.noSync(t)
 
+	// The extra window there comes back without word timings: what it heard
+	// can't be placed, so the check is tried again later.
+	r = breakRig(t, cues, two(func(ms int64) (float64, bool) {
+		v, ok := quiet(ms)
+		return v, ok && !silentAfter2(ms)
+	}), true, 67)
+	hear := r.av.hearAt
+	r.av.hearAt = func(at int64) Transcript {
+		if at == extra {
+			return noWords(hear(at))
+		}
+		return hear(at)
+	}
+	if err := r.run(); !errors.Is(err, errCutOff) || !strings.Contains(err.Error(), "in part 1, came back without word timings") {
+		t.Errorf("without words: %v\n%s", err, r.log)
+	}
+	r.noSync(t)
+
 	// Only windows 0 and 2 hear anything before the first break.
 	only := func(ms int64) (float64, bool) { return float64(ms), windowSpan(ms, 0, 2) }
 	r = breakRig(t, cues, two(only), true, 67)
@@ -660,6 +689,29 @@ func TestCheckBreakProbeRefusals(t *testing.T) {
 	}
 	if log := r.log.String(); !strings.Contains(log, "not heard: no audio at") || r.av.calls != n {
 		t.Errorf("no audio at the probes: %d uploads, log %s", r.av.calls, log)
+	}
+	r.noSync(t)
+}
+
+// An episode of 22 minutes, heard without holes, so with no probes, with two
+// ad gaps of 30 s: the part between them lies in one usual window, which
+// hears its twenty lines at a third shift.
+func TestCheckMiddlePartInOneWindow(t *testing.T) {
+	const dur, a, b = 22 * 60_000, 545_000, 625_000
+	cues := film(5, dur-60_000)
+	av := cutAV(cues, func(ms int64) (float64, bool) {
+		switch {
+		case ms < a:
+			return float64(ms), true
+		case ms < b:
+			return float64(ms) + 30_000, true
+		}
+		return float64(ms) + 60_000, true
+	}, true, 5)
+	av.dur = dur
+	r := newRig(t, av, cues)
+	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "lines at a third shift") {
+		t.Errorf("%v\n%s", err, r.log)
 	}
 	r.noSync(t)
 }
@@ -900,6 +952,33 @@ func TestCheckBreakLoneLineAtChange(t *testing.T) {
 	}
 }
 
+// Breaks with a frame rate change: 25 to 23.976 and 25 to 24 are 0.1% apart
+// and both put every window of an episode in a part, so the one heard
+// closest must win, not the one tried first.
+func TestFitBreaksWithNearFPS(t *testing.T) {
+	const dur = 22 * 60_000
+	for _, c := range []struct{ from, to float64 }{{25, 24}, {24, 25}} {
+		k := c.from / c.to
+		cues := film(5, int64((dur-62_000)/k))
+		cut := cues[len(cues)/2].StartMs
+		place := func(ms int64) (float64, bool) {
+			if ms >= cut {
+				return k*float64(ms) + 61_500, true
+			}
+			return k*float64(ms) + 1500, true
+		}
+		av := cutAV(cues, place, true, 5)
+		var wins []WindowText
+		for _, st := range media.WindowStarts(dur) {
+			wins = append(wins, WindowText{BaseMs: st, Tr: av.hearAt(st)})
+		}
+		r := fitSubtitle(cues, "en", wins)
+		if len(r.Segments) != 2 || r.FromFPS != c.from || r.ToFPS != c.to {
+			t.Errorf("%g to %g: %s", c.from, c.to, r)
+		}
+	}
+}
+
 func TestCheckBreakWithFPS(t *testing.T) {
 	cues, place := scaledCut(73, 600, 25.0/24, 2000, 4500)
 	r := breakRig(t, cues, place, true, 73)
@@ -1004,9 +1083,8 @@ func TestCheckAdGaps(t *testing.T) {
 	}
 }
 
-// Extra windows that come back without word timings still count: they are
-// judged as the fit will time them, by phrases, so the breaks they show
-// aren't fixed.
+// Extra windows that come back without word timings are lost: what they
+// heard can't be placed among the rest, so the check is tried again later.
 func TestCheckAdGapsPhraseExtras(t *testing.T) {
 	cues, place, _ := adCut(79, []int64{25, 38, 51}, []int64{150_000, 120_000, 180_000})
 	r := breakRig(t, cues, place, true, 79)
@@ -1025,10 +1103,7 @@ func TestCheckAdGapsPhraseExtras(t *testing.T) {
 		}
 		return tr
 	}
-	// With phrase timings in the mix the fit times by phrases, which
-	// don't fix breaks: the 4 parts are found, and the subtitle is left
-	// alone.
-	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "breaks are fixed only with word timings") || !strings.Contains(err.Error(), "in windows 12-17") {
+	if err := r.run(); !errors.Is(err, errCutOff) || !strings.Contains(err.Error(), "windows were lost (whisper: it came back without word timings)") {
 		t.Fatalf("%v\n%s", err, r.log)
 	}
 	r.noSync(t)
@@ -1115,6 +1190,106 @@ func TestCheckBreakSilentStretch(t *testing.T) {
 		// (the 3 s scene gap before line 700).
 		if f.Breaks[0].FromMS != cues[700].StartMs {
 			t.Errorf("noise %v: break at %d, want %d", noise, f.Breaks[0].FromMS, cues[700].StartMs)
+		}
+	}
+}
+
+// A loud scene around the break: Whisper makes out its lines, but is only 75%
+// sure of the language, as the track has no language tag. The lines count all
+// the same, so the break goes where it goes when Whisper is sure.
+func TestCheckBreakUnsureOfTheLanguage(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		cut      int64 // where the shift changes
+		from, to int64 // the windows starting between are unsure
+	}{
+		{"every probe between two usual windows", 2_900_000, 2_500_000, 2_941_000},
+		{"two usual windows and every probe near them", 3_450_000, 2_900_000, 3_500_000},
+	} {
+		for seed := uint64(54); seed < 56; seed++ {
+			run := func(prob float64) SyncFix {
+				cues := film(seed, filmMs)
+				av := cutAV(cues, func(ms int64) (float64, bool) {
+					if ms >= c.cut {
+						ms += 8000
+					}
+					return float64(ms), ms < filmMs
+				}, true, seed)
+				av.tracks[0].Language = ""
+				hear := av.hearAt
+				av.hearAt = func(st int64) Transcript {
+					tr := hear(st)
+					if st > c.from && st < c.to {
+						tr.Probability = prob
+					}
+					return tr
+				}
+				r := newRig(t, av, cues)
+				if err := r.run(); err != nil {
+					t.Fatalf("%s, seed %d, %.0f%% sure: %v\n%s", c.name, seed, 100*prob, err, r.log)
+				}
+				return r.syncBody(t)
+			}
+			sure, unsure := run(0.98), run(0.75)
+			if len(sure.Breaks) != 1 || len(unsure.Breaks) != 1 || unsure.Breaks[0].FromMS != sure.Breaks[0].FromMS ||
+				abs64(unsure.OffsetMS-sure.OffsetMS) > 40 || abs64(unsure.Breaks[0].OffsetMS-sure.Breaks[0].OffsetMS) > 40 {
+				t.Errorf("%s, seed %d: sent %s, and %s when sure", c.name, seed, unsure, sure)
+			}
+		}
+	}
+}
+
+// The same scene, answered without word timings: its lines can't be placed,
+// which is not the same as nothing said there. Where only a usual window
+// lacks them, probes hear the place again; where the probes do too, no break
+// goes in and the check is tried again later.
+func TestCheckBreakUnsureWithoutWords(t *testing.T) {
+	in := media.WindowStarts(filmMs)[6]
+	for _, c := range []struct {
+		name     string
+		cut      int64
+		from, to int64 // the windows starting between lack them
+		again    bool  // tried again later
+	}{
+		{"the probes", 2_900_000, 2_500_000, 2_941_000, true},
+		{"the usual window it is in", in + 45_000, in - 1, in + 1, false},
+	} {
+		for seed := uint64(54); seed < 57; seed++ {
+			run := func(bad bool) (*checkRig, error) {
+				cues := film(seed, filmMs)
+				av := cutAV(cues, func(ms int64) (float64, bool) {
+					if ms >= c.cut {
+						ms += 8000
+					}
+					return float64(ms), ms < filmMs
+				}, true, seed)
+				av.tracks[0].Language = ""
+				hear := av.hearAt
+				av.hearAt = func(st int64) Transcript {
+					tr := hear(st)
+					if bad && st > c.from && st < c.to {
+						tr = noWords(tr)
+						tr.Probability = 0.75
+					}
+					return tr
+				}
+				r := newRig(t, av, cues)
+				return r, r.run()
+			}
+			r, err := run(true)
+			if c.again {
+				if !errors.Is(err, errCutOff) || errors.Is(err, errRule) || !strings.Contains(err.Error(), "came back without word timings") {
+					t.Errorf("%s, seed %d: %v, sent %d\n%s", c.name, seed, err, len(r.ft.syncs), r.log)
+				}
+				continue
+			}
+			whole, werr := run(false)
+			if err != nil || werr != nil {
+				t.Fatalf("%s, seed %d: %v, %v\n%s", c.name, seed, err, werr, r.log)
+			}
+			if got, want := r.syncBody(t), whole.syncBody(t); len(got.Breaks) != 1 || len(want.Breaks) != 1 || got.Breaks[0].FromMS != want.Breaks[0].FromMS {
+				t.Errorf("%s, seed %d: sent %s, and %s with words\n%s", c.name, seed, got, want, r.log)
+			}
 		}
 	}
 }

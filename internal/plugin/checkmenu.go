@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -24,6 +26,9 @@ type TitleInfo struct {
 	ID   int64  `json:"id"`
 	Kind string `json:"kind"` // movie, show or artist
 	Name string `json:"name"`
+	// OriginalLanguage is TMDB's code for the language the title was made
+	// in, such as en, ja or cn (Cantonese); "" when HolyArrs has none.
+	OriginalLanguage string `json:"original_language"`
 }
 
 // Title calls GET /api/v1/titles/{id} (library.read).
@@ -33,19 +38,15 @@ func (h *HolyArrs) Title(ctx context.Context, titleID int64) (TitleInfo, error) 
 	return t, err
 }
 
+// jobsLocked are the jobs that wait or run. Running jobs stay in Pending
+// until they end; inFlight is added too so that never matters here.
+func (a *app) jobsLocked() []Job {
+	return slices.Concat(slices.Collect(maps.Keys(a.inFlight)), a.st.Pending, a.st.Left)
+}
+
 // titleBusyLocked says whether a job for the title waits or runs.
 func (a *app) titleBusyLocked(id int64) bool {
-	for _, j := range a.st.Pending {
-		if j.TitleID == id {
-			return true
-		}
-	}
-	for j := range a.inFlight {
-		if j.TitleID == id {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(a.jobsLocked(), func(j Job) bool { return j.TitleID == id })
 }
 
 // menuCheck queues every subtitle of a title for a check, as check_titles

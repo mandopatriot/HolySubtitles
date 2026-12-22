@@ -40,7 +40,9 @@ func newHolyArrs(target, token string) (*HolyArrs, error) {
 // (subtitles.Subtitle). Its id comes from an embedded struct without a JSON
 // tag, so it arrives as "ID"; JSON field names match without case.
 type SubRow struct {
-	ID              int64   `json:"id"`
+	ID int64 `json:"id"`
+	// CreatedAt arrives as "CreatedAt", from the same struct.
+	CreatedAt       time.Time
 	FileID          int64   `json:"file_id"`
 	Language        string  `json:"language"`
 	Forced          bool    `json:"forced"`

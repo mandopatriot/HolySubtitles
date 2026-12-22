@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"whisper-subtitles/internal/media"
 )
 
 // otherVocab is text in another language, for subtitles that don't match
@@ -478,5 +480,40 @@ func TestIntegrityUnbackedNotEndsEarly(t *testing.T) {
 	ig := checkIntegrity(sub, "en", wins)
 	if !ig.Judged || ig.Tail < integTailWindows || ig.has(integEndsEarly) {
 		t.Errorf("got %+v: want %d+ windows after its last line, and no ends early", ig, integTailWindows)
+	}
+}
+
+// Five windows agree that the subtitle is in sync, so it is this video's,
+// however few of the other lines are worded as they are said (a dub, or a
+// free translation). "Already in sync" is not "no shift fits".
+func TestCheckInSyncNotTurnedDownForWording(t *testing.T) {
+	cues := film(21, filmMs)
+	said := otherLanguage(cues)
+	st := media.WindowStarts(filmMs)
+	for _, w := range []int{0, 2, 4, 6, 8} {
+		n := 0
+		for i, c := range cues {
+			if n < 4 && c.StartMs >= st[w]+10_000 && c.StartMs < st[w]+80_000 {
+				said[i].Text = c.Text
+				n++
+			}
+		}
+	}
+	wins := plainWindows(said, filmMs, asSaid)
+	if r := fitSubtitle(cues, "en", wins); r.Sync || r.TooFew || !strings.Contains(r.Reason, "already in sync") {
+		t.Fatalf("not the case this test is for: %s", r)
+	}
+	if ig := checkIntegrity(cues, "en", wins); ig.has(integNoMatch) {
+		t.Errorf("heard in sync in 5 windows, and yet: %s", ig)
+	}
+	av := newFakeAV(cues, 1, 0)
+	for _, w := range wins {
+		av.heard[w.BaseMs] = w.Tr
+	}
+	r := newRig(t, av, cues)
+	r.c.Fetched, r.k.turnDown = true, true
+	err := r.run()
+	if td := r.turnDowns(); len(td) > 0 {
+		t.Errorf("a subtitle heard in sync was turned down: %v", err)
 	}
 }

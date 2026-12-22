@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -175,6 +177,19 @@ func TestRefreshRefusals(t *testing.T) {
 	ft.turnDownErr = 409
 	if ans := a.refresh(ctx, "700"); ans.State != "failed" || len(a.st.RefreshActs) != 0 {
 		t.Errorf("refused by HolyArrs: %+v", ans)
+	}
+}
+
+// The answer goes to the page as it is: the error of a call that HolyArrs
+// didn't answer holds the address the plugin reaches it at.
+func TestRefreshAnswerNoAddress(t *testing.T) {
+	a, _ := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	a.ha.Base = gone.URL
+	ans := a.refresh(context.Background(), "700")
+	if ans.State != "failed" || !strings.Contains(ans.Text, "HolyArrs can't be reached") || strings.Contains(ans.Text, "127.0.0.1") {
+		t.Errorf("answer %+v", ans)
 	}
 }
 

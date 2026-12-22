@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // maxPending is how many jobs may wait; the oldest is dropped past it.
@@ -64,10 +65,17 @@ type State struct {
 	CheckTitlesDone string `json:"check_titles_done,omitempty"`
 	// Pending are queued jobs not finished yet, oldest first.
 	Pending []Job `json:"pending,omitempty"`
+	// Left are retries by hand that Pending had no room for, oldest first: a
+	// long title cut off at the time limit leaves one for each subtitle it
+	// didn't reach. They move to Pending as jobs end (queueLeftLocked).
+	Left []Job `json:"left,omitempty"`
 	// Synced are the subtitle rows this plugin's syncs created, oldest
 	// first, at most maxSynced: HolyArrs records a plugin's sync like a
 	// person's, so only this list tells them apart.
 	Synced []SyncedRow `json:"synced,omitempty"`
+	// SyncedBefore is when an older version last saved this file (Unix ms):
+	// the Synced rows it left without CreatedAt were made before then.
+	SyncedBefore int64 `json:"synced_before,omitempty"`
 	// RecheckQueued is set when recheck_synced was switched on and its
 	// re-checks started, and cleared when it is off again. They are queued
 	// in batches (recheckBatch): Synced[RecheckNext:RecheckEnd] are still to
@@ -92,8 +100,8 @@ type State struct {
 	RefreshActs []int64 `json:"refresh_acts,omitempty"`
 }
 
-// recheckBatch is how full the queue may get with re-checks: half of it, so
-// events still have room.
+// recheckBatch is how full the queue may get with re-checks and what is left
+// of a long title: half of it, so events still have room.
 const recheckBatch = maxPending / 2
 
 // maxSynced is how many synced subtitles are remembered.
@@ -105,6 +113,9 @@ type SyncedRow struct {
 	TitleID    int64  `json:"title_id"`
 	FileID     int64  `json:"file_id"`
 	Path       string `json:"path"`
+	// CreatedAt is when HolyArrs made the row; zero when an older version
+	// synced it.
+	CreatedAt time.Time `json:"created_at,omitzero"`
 }
 
 // recordSync remembers r, dropping the oldest past maxSynced.
@@ -116,11 +127,24 @@ func (s *State) recordSync(r SyncedRow) {
 	}
 }
 
-// ours is the set of subtitle ids this plugin synced.
-func (s State) ours() map[int64]bool {
-	m := make(map[int64]bool, len(s.Synced))
+// ours is the set of subtitle ids in files that this plugin synced. HolyArrs
+// gives the ids of deleted rows out again, so a row counts only when it is on
+// the same file and was made at the same time as the one remembered, or
+// before SyncedBefore when that isn't known.
+func (s State) ours(files []FileView) map[int64]bool {
+	synced := make(map[int64]SyncedRow, len(s.Synced))
 	for _, r := range s.Synced {
-		m[r.SubtitleID] = true
+		synced[r.SubtitleID] = r
+	}
+	m := map[int64]bool{}
+	for _, f := range files {
+		for _, r := range f.Subtitles {
+			o, ok := synced[r.ID]
+			same := o.CreatedAt.Equal(r.CreatedAt) || o.CreatedAt.IsZero() && r.CreatedAt.UnixMilli() <= s.SyncedBefore
+			if ok && o.FileID == f.FileID && same {
+				m[r.ID] = true
+			}
+		}
 	}
 	return m
 }
@@ -142,6 +166,11 @@ func loadState(dir string) (State, error) {
 	}
 	if err := json.Unmarshal(b, &s); err != nil {
 		return State{}, fmt.Errorf("%w: %v", errBadState, err)
+	}
+	if s.SyncedBefore == 0 {
+		if fi, err := os.Stat(filepath.Join(dir, stateFile)); err == nil {
+			s.SyncedBefore = fi.ModTime().UnixMilli()
+		}
 	}
 	return s, nil
 }

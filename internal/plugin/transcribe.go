@@ -60,7 +60,7 @@ func atEdge(relMs int64) bool {
 // video's size and time, so an upgraded video never gets an old subtitle.
 type offerKey struct {
 	Track uint64
-	Lang  string // two-letter base, as sent to Whisper
+	Lang  string // two-letter code (keyLang); BaseLanguage of it goes to Whisper
 	Size  int64
 	MTime int64 // Unix seconds
 	// Gen counts the times the subtitle was written again from the
@@ -74,6 +74,20 @@ func (k offerKey) String() string {
 		return fmt.Sprintf("v2:t%d:%s:%d:%d:g%d", k.Track, k.Lang, k.Size, k.MTime, k.Gen)
 	}
 	return fmt.Sprintf("v1:t%d:%s:%d:%d", k.Track, k.Lang, k.Size, k.MTime)
+}
+
+var bokmal = regexp.MustCompile(`(?i)^(nb|nob)([-_]|$)`)
+
+// keyLang is the language an offer's key names for track t, base otherwise.
+// A Bokmål track stays nb there, as it was when nb was sent to Whisper: HolyArrs
+// knows a subtitle by its key, and under a new one it would write again what
+// it has, or what was turned down. A wish for both nb and no gets one key,
+// so the track is transcribed once.
+func keyLang(t media.Track, base string) string {
+	if bokmal.MatchString(strings.TrimSpace(t.Language)) {
+		return "nb"
+	}
+	return base
 }
 
 // base is the key without its generation: what generations are kept by.
@@ -200,7 +214,10 @@ func (m *maker) current(r makeReq) (string, offerKey, error) {
 	if err != nil {
 		return "", k, rule("%v", err)
 	}
-	if media.BaseLanguage(r.Language) != k.Lang {
+	if media.BaseLanguage(k.Lang) == "" { // Irish, offered by an older version
+		return "", k, rule("Whisper doesn't have the language %q", k.Lang)
+	}
+	if media.BaseLanguage(r.Language) != media.BaseLanguage(k.Lang) {
 		return "", k, rule("asked for %q, but the offer was for %s", r.Language, k.Lang)
 	}
 	full, fi, err := resolveVideo(m.folders, r.Folder, r.Path)
@@ -257,6 +274,7 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 		return nil, rule("%v", err)
 	}
 	defer closer.Close()
+	stopWith(ctx, v)
 	var t media.Track
 	found := false
 	for _, tr := range v.AllTracks() {
@@ -264,6 +282,7 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 			t, found = tr, true
 		}
 	}
+	lang := media.BaseLanguage(k.Lang)
 	switch {
 	case !found:
 		return nil, rule("the video has no track %d any more", k.Track)
@@ -275,13 +294,13 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 			return nil, rule("track %d has no language tag", k.Track)
 		}
 		dk := detectKey{Folder: r.Folder, Path: r.Path, Size: k.Size, MTime: k.MTime, Track: k.Track}
-		if got, _, why := m.detect.untaggedLanguage(dk, v.AllTracks()); got != k.Lang {
+		if got, _, why := m.detect.untaggedLanguage(dk, v.AllTracks()); got != lang {
 			if why == "" {
 				why = fmt.Sprintf("its check found %s", got)
 			}
 			return nil, rule("untagged track %d is not %s by the plugin's check: %s", k.Track, k.Lang, why)
 		}
-	case media.BaseLanguage(t.Language) != k.Lang:
+	case media.BaseLanguage(t.Language) != lang:
 		return nil, rule("track %d is %q, not %s", k.Track, t.Language, k.Lang)
 	}
 	dur := v.Duration()
@@ -320,7 +339,7 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 					name, k.Lang, i+1, (dur+m.piece()-1)/m.piece(), srtStamp(start), reused)
 			}
 			cctx := withUploadName(ctx, fmt.Sprintf("%s, %s, chunk %d at %s", name, k.Lang, i+1, srtStamp(start)))
-			ch, err = m.chunk(cctx, v, t, k.Lang, start, dur, segs, settled)
+			ch, err = m.chunk(cctx, v, t, lang, start, dur, segs, settled)
 			if err != nil {
 				return nil, fmt.Errorf("%s, %s, chunk %d at %s: %w", name, k.Lang, i+1, srtStamp(start), err)
 			}
@@ -512,6 +531,9 @@ func ownSegments(tr Transcript, baseMs, start, ownEnd, lastEnd int64) (kept []tS
 		}
 		seg := tSeg{StartMs: st, EndMs: en, Text: text}
 		for _, w := range s.Words {
+			if w.End == 0 {
+				continue // sent without times, in a line that starts with the upload
+			}
 			seg.Words = append(seg.Words, tWord{StartMs: at(w.Start), EndMs: at(w.End), Text: w.Word})
 		}
 		kept = append(kept, seg)

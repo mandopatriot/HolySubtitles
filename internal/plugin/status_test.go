@@ -3,10 +3,13 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -43,6 +46,44 @@ func TestScrub(t *testing.T) {
 	}
 	if got := scrubPaths("can't read Show (2020)/Season 01/E01.en.srt here", "Show (2020)/Season 01/E01.en.srt"); got != "can't read E01.en.srt here" {
 		t.Errorf("scrubPaths = %q", got)
+	}
+}
+
+// Go's lookup and certificate errors print a server's name without its
+// address, and a certificate's other names. None is kept. A server called
+// whisper doesn't take the word out of the plugin's own notes.
+func TestScrubHosts(t *testing.T) {
+	s := newScrubber(nil, []string{"https://whisper.lan:9000/asr", "http://127.0.0.1:6262"}, nil)
+	one := newScrubber(nil, []string{"http://whisper:9000"}, nil)
+	six := newScrubber(nil, []string{"http://[fd00::5]:9000"}, nil)
+	noHost := &net.DNSError{Err: "no such host", Name: "whisper.lan", IsNotFound: true}
+	noHost1 := &net.DNSError{Err: "no such host", Name: "whisper", Server: "127.0.0.11:53", IsNotFound: true}
+	// A name in Subject Alternative Name (2.5.29.17) is what Go goes by.
+	san := []pkix.Extension{{Id: []int{2, 5, 29, 17}}}
+	cert := func(host string, names ...string) string {
+		return x509.HostnameError{Certificate: &x509.Certificate{DNSNames: names, Extensions: san}, Host: host}.Error()
+	}
+	for _, c := range []struct {
+		scrub    func(string) string
+		in, want string
+	}{
+		{s, "whisper: " + noHost.Error(), "whisper: lookup [server]: no such host"},
+		{s, cert("whisper.lan", "nas.home", "proxy.home"), "x509: certificate is valid for other names, not [server]"},
+		{s, cert("whisper.lan"), "x509: certificate is not valid for any names, but wanted to match [server]"},
+		{s, "dial tcp: Whisper.lan:9000: refused", "dial tcp: [server]: refused"},
+		{s, "read tcp 127.0.0.1:40022->127.0.0.1:6262: reset", "read tcp [server]->[server]: reset"},
+		{s, "http://whisper.lan:9001/x answered 404", "[server] answered 404"},
+		{one, "whisper: " + noHost1.Error(), "whisper: lookup [server] on 127.0.0.11:53: no such host"},
+		{one, cert("whisper", "nas"), "x509: certificate is valid for other names, not [server]"},
+		{one, cert("whisper"), "x509: certificate is not valid for any names, but wanted to match [server]"},
+		{one, "no route to whisper:9000", "no route to [server]"},
+		{six, "dial tcp [fd00::5]:9000: connect: no route to host", "dial tcp [server]: connect: no route to host"},
+		{six, "certificate for fd00::5 because", "certificate for [server] because"},
+		{one, "whisper: the server failed on the upload twice", "whisper: the server failed on the upload twice"},
+	} {
+		if got := c.scrub(c.in); got != c.want {
+			t.Errorf("scrub(%q)\n = %q\nwant %q", c.in, got, c.want)
+		}
 	}
 }
 

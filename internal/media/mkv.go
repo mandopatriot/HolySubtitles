@@ -2,6 +2,8 @@ package media
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -309,6 +311,7 @@ func (m *MKV) readTracks(e elem) error {
 		}
 		t := Track{Language: "eng", Default: true, Enabled: true} // Matroska defaults
 		lang, ietf := "", ""
+		var priv *elem
 		err := m.f.children(te, nil, func(c elem) (int64, error) {
 			var err error
 			var v uint64
@@ -341,7 +344,7 @@ func (m *MKV) readTracks(e elem) error {
 			case idCodecID:
 				t.CodecID, err = m.f.string(c)
 			case idCodecPriv:
-				t.CodecPrivate, err = m.f.payload(c, maxCodecPrivate)
+				priv = &c
 			case idCodecDelay:
 				t.CodecDelay, err = m.f.uint(c)
 			case idSeekPreRoll:
@@ -366,6 +369,11 @@ func (m *MKV) readTracks(e elem) error {
 			}
 			return 0, err
 		})
+		// An .ass track's codec data can hold its fonts, many MiB, and only an
+		// audio track's is copied.
+		if err == nil && t.Audio && priv != nil {
+			t.CodecPrivate, err = m.f.payload(*priv, maxCodecPrivate)
+		}
 		if err != nil {
 			return 0, err
 		}
@@ -381,6 +389,23 @@ func (m *MKV) readTracks(e elem) error {
 		m.Tracks = append(m.Tracks, t)
 		return 0, nil
 	})
+}
+
+// StopWith makes every read of the video fail once ctx is done. Without cues
+// a window is found by walking the clusters before it, which takes minutes
+// in a large video on a NAS.
+func (m *MKV) StopWith(ctx context.Context) { m.f.r = ctxReader{ctx, m.f.r} }
+
+type ctxReader struct {
+	ctx context.Context
+	r   io.ReaderAt
+}
+
+func (c ctxReader) ReadAt(b []byte, off int64) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.ReadAt(b, off)
 }
 
 // inMemory reads a whole element of at most max bytes and returns a file
@@ -564,6 +589,13 @@ func (m *MKV) Extract(t Track, startMs, durMs, maxBytes int64, w io.Writer) (Win
 	var lastStep int64
 	var buf []byte
 	pos := m.clusterStart(startMs)
+	if !m.ownIndex && m.firstCluster >= 0 {
+		// Cues left from before the file was edited point beside its clusters.
+		// They cost time, not the window, as unreadable ones do in OpenMKV.
+		if c, err := m.f.header(pos, m.segEnd); errors.Is(err, ErrCorrupt) || err == nil && c.ID != idCluster {
+			m.cues, m.ownIndex, pos = nil, true, m.firstCluster
+		}
+	}
 	done := false
 	for pos < m.segEnd && !done {
 		c, err := m.f.header(pos, m.segEnd)

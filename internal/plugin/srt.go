@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -217,29 +218,115 @@ func segCues(s tSeg) []Cue {
 	if fits(ts) && s.EndMs-s.StartMs <= cueMaxMs {
 		return []Cue{{StartMs: s.StartMs, EndMs: s.EndMs, Text: strings.Join(wrap(ts), "\n")}}
 	}
-	if c := cuesByWords(s.Words); len(c) > 0 {
+	if c := cuesByWords(timedText(s)); len(c) > 0 {
 		return c
 	}
 	return cuesByChars(s, ts)
 }
 
-func cuesByWords(words []tWord) []Cue {
-	ws := make([]tWord, 0, len(words))
-	for _, w := range words {
-		if strings.TrimSpace(w.Text) != "" && w.EndMs >= w.StartMs {
-			ws = append(ws, w)
+// timedText is s's text in pieces that each say when they are said: one for
+// each stretch between two spaces and, in a script written without spaces,
+// one for each word. The text is the segment's own and the words only give
+// the times, since servers change them on the way: WhisperX and
+// whisper-asr-webservice (2.0 and newer) strip their spaces, and a word
+// WhisperX couldn't time, such as "1984", is dropped (parseTranscript). A piece
+// no word is found for shares the time between its neighbours. Nil when no
+// word is found, or too few to split a long line by.
+func timedText(s tSeg) []tWord {
+	text := []rune(cleanText(s.Text))
+	letters, at := lettersOf(text)
+	found := map[int]tWord{} // by where the word begins in text
+	next, last := 0, int64(math.MinInt64)
+	for _, w := range s.Words {
+		key, _ := lettersOf([]rune(w.Text))
+		i := findWord(text, letters, at, next, key)
+		if i < 0 || w.EndMs < w.StartMs || w.StartMs < last {
+			continue
+		}
+		found[at[i]] = w
+		next, last = i+len(key), w.StartMs
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	var out []tWord
+	from := 0
+	for i, r := range text {
+		w, ok := found[i]
+		if i == 0 || text[i-1] == ' ' || ok && unspacedRune(r) {
+			out, from = append(out, tWord{StartMs: -1}), i
+		}
+		p := &out[len(out)-1]
+		if ok {
+			if p.StartMs < 0 {
+				p.StartMs = w.StartMs
+			}
+			p.EndMs = max(p.EndMs, w.EndMs)
+		}
+		if i+1-from > cueLineRunes*cueLines {
+			return nil
+		}
+		p.Text = string(text[from : i+1])
+	}
+	for i := 0; i < len(out); i++ {
+		j := i
+		for j < len(out) && out[j].StartMs < 0 {
+			j++
+		}
+		lo, hi := s.StartMs, s.EndMs
+		if i > 0 {
+			lo = out[i-1].EndMs
+		}
+		if j < len(out) {
+			hi = out[j].StartMs
+			lo = min(lo, hi)
+		}
+		hi = max(lo, hi)
+		for k := i; k < j; k++ {
+			out[k].StartMs = lo + (hi-lo)*int64(k-i)/int64(j-i)
+			out[k].EndMs = lo + (hi-lo)*int64(k-i+1)/int64(j-i)
+		}
+		i = j
+	}
+	return out
+}
+
+// lettersOf is text's letters and digits in lower case, and where each is.
+func lettersOf(text []rune) (letters []rune, at []int) {
+	for i, r := range text {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			letters, at = append(letters, unicode.ToLower(r)), append(at, i)
 		}
 	}
+	return letters, at
+}
+
+// findWord is where key begins in letters: at next, where the word before it
+// ended, or, past words that came without times, where a later word begins, at
+// most a line further on. -1 when it isn't there.
+func findWord(text, letters []rune, at []int, next int, key []rune) int {
+	for i := next; len(key) > 0 && i <= next+cueLineRunes && i+len(key) <= len(letters); i++ {
+		if i > next && !unspacedRune(letters[i]) && !slices.Contains(text[at[i-1]:at[i]], ' ') {
+			continue
+		}
+		if slices.Equal(letters[i:i+len(key)], key) {
+			return i
+		}
+	}
+	return -1
+}
+
+// cuesByWords splits timedText's pieces into cues.
+func cuesByWords(ws []tWord) []Cue {
 	if len(ws) == 0 {
 		return nil
 	}
-	sort.SliceStable(ws, func(i, j int) bool { return ws[i].StartMs < ws[j].StartMs })
 	var out []Cue
 	var cur []tWord
 	cueOf := func(c []tWord) Cue {
 		var b strings.Builder
 		for _, w := range c {
-			b.WriteString(w.Text) // words carry their own leading space
+			b.WriteString(w.Text) // with the space after it
 		}
 		return Cue{StartMs: c[0].StartMs, EndMs: c[len(c)-1].EndMs, Text: strings.Join(wrap(toks(cleanText(b.String()))), "\n")}
 	}
@@ -357,9 +444,9 @@ type madeLine struct {
 	words []tWord
 }
 
-// wordsOf is s's words from..to, in ms of the video: only words that
-// cuesByWords would use (some text, not ending before they start), so an
-// empty or badly timed word can't fake a pause or a held word.
+// wordsOf is s's words from..to, in ms of the video: only words with some
+// text that don't end before they start, so an empty or badly timed word
+// can't fake a pause or a held word.
 func wordsOf(s tSeg, from, to int64) []tWord {
 	var out []tWord
 	for _, w := range s.Words {

@@ -3,6 +3,7 @@ package plugin
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -117,6 +118,73 @@ func TestBuildSRTBasic(t *testing.T) {
 		t.Errorf("got %d cues:\n%q\nwant\n%q", n, b, want)
 	}
 	checkCueLimits(t, parseSRTBack(t, b))
+}
+
+// A line too long for one cue keeps its text, whatever the server did to the
+// words: they only say when. Whisper's own carry their spaces;
+// whisper-asr-webservice strips them; WhisperX can't time a number; others
+// leave out marks or capitals. Japanese has no spaces to put back.
+func TestSegCuesKeepsItsText(t *testing.T) {
+	const english = "We should have left in 1984, before they closed the well-known bridge, and put soldiers' camps on every road out of here."
+	const french = "C'est pas vrai, il n'a jamais voulu quitter la ville avant la fin de l'année, et c'est l'histoire qu'il raconte depuis 1984."
+	japanese := strings.Repeat("昨日のうちに街を出るべきだった。", 6)
+	fields := strings.Fields(english)
+	spaced := make([]string, len(fields))
+	for i, f := range fields {
+		spaced[i] = " " + f
+	}
+	for _, c := range []struct {
+		name, text string
+		words      []string // "-" takes its time and isn't sent
+	}{
+		{"with their spaces", english, spaced},
+		{"stripped", english, fields},
+		{"a number without a time", english, strings.Fields(strings.Replace(english, "1984,", "-", 1))},
+		{"no marks or capitals", english, strings.Fields(strings.ToLower(strings.NewReplacer(",", "", ".", "", "'", "’").Replace(english)))},
+		{"cut at apostrophes", french, strings.Fields(strings.ReplaceAll(french, "'", " '"))},
+		{"one that isn't in it", english, append([]string{"uh"}, fields...)},
+		{"Japanese", japanese, strings.Split(japanese, "")},
+	} {
+		s := tSeg{StartMs: 10_000, EndMs: 10_000, Text: c.text}
+		starts := map[int64]bool{}
+		for _, w := range c.words {
+			if hasWords(w) {
+				s.Words = append(s.Words, tWord{StartMs: s.EndMs, EndMs: s.EndMs + 250, Text: w})
+				starts[s.EndMs] = true
+			}
+			s.EndMs += 300
+		}
+		cues := segCues(s)
+		var got []string
+		for i, x := range cues {
+			got = append(got, strings.Fields(x.Text)...)
+			if !starts[x.StartMs] || i > 0 && x.StartMs < cues[i-1].EndMs {
+				t.Errorf("%s: cue %d starts at %d, where no word does", c.name, i+1, x.StartMs)
+			}
+		}
+		sep := " "
+		if c.text == japanese {
+			sep = ""
+		}
+		if len(cues) < 2 || strings.Join(got, sep) != c.text {
+			t.Errorf("%s: %d cues, written as %q", c.name, len(cues), got)
+		}
+		checkCueLimits(t, cues)
+	}
+}
+
+// A word without a time shares the time between its neighbours.
+func TestTimedText(t *testing.T) {
+	s := tSeg{EndMs: 5000, Text: "In May 1984 he left us", Words: []tWord{
+		{1000, 1200, "In"}, {1300, 1500, "May"}, {2500, 2700, "he"}, {2800, 3000, "left"}}}
+	want := []tWord{{1000, 1200, "In "}, {1300, 1500, "May "}, {1500, 2500, "1984 "}, {2500, 2700, "he "}, {2800, 3000, "left "}, {3000, 5000, "us"}}
+	if got := timedText(s); !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	s.Words = []tWord{{1000, 1200, "bonjour"}} // of another line
+	if got := timedText(s); got != nil {
+		t.Errorf("no word of it: got %v", got)
+	}
 }
 
 // A long segment with word timings is split at the words.

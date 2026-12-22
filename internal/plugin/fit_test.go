@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -192,7 +193,7 @@ func TestTokensKeepMarks(t *testing.T) {
 	for in, want := range map[string][]string{
 		"मुझे प्यार हुआ, क्या?": {"मुझे", "प्यार", "हुआ", "क्या"}, // with conjuncts
 		"كَتَبَ الرسالة":        {"كَتَبَ", "الرسالة"},
-		"cafe\u0301 noir":       {"cafe\u0301", "noir"},
+		"cafe\u0301 noir":       {"café", "noir"}, // the accent in its letter
 		"❤\ufe0f love you":      {"love", "you"},
 		"rock 'n' roll":         {"rock", "n", "roll"},
 	} {
@@ -202,6 +203,15 @@ func TestTokensKeepMarks(t *testing.T) {
 	}
 	if sh, j := overlap(tokens("तुम कहाँ जा रहे हो"), tokens("मैं तुमसे प्यार करता हूँ")); sh != 0 || j != 0 {
 		t.Errorf("two unlike Hindi lines share %d words (%.2f)", sh, j)
+	}
+}
+
+// Many subtitles write don’t with a typographic apostrophe; Whisper writes
+// don't.
+func TestAnchorTypographicApostrophe(t *testing.T) {
+	c := []Cue{{StartMs: 5000, EndMs: 7000, Text: "I don’t know what you’re talking about"}}
+	if !matches(c, 0, "I don't know what you're talking about") {
+		t.Errorf("no match: %q against %q", tokenList(c[0].Text), tokenList("I don't know what you're talking about"))
 	}
 }
 
@@ -389,6 +399,50 @@ func TestFitRepeatedLineIsNoAnchor(t *testing.T) {
 	}
 }
 
+// One frame rate change, with one window heard 700 ms off (real windows
+// have been, see breakEndHeardShare): the odd one joins a neighbour, so two
+// parts hold all twelve windows, one more than the right rate does. A real
+// break holds one window more than a frame rate that half-fits it too, and
+// stays a break.
+func TestFitFPSWithOneOddWindow(t *testing.T) {
+	const dur = 45 * 60_000
+	k := 24000.0 / 1001 / 24
+	cues := film(5, dur)
+	wins := hearWords(cues, dur, k, 0, "en", 5)
+	if r := fitSubtitle(cues, "en", wins); r.FromFPS != 23.976 || r.ToFPS != 24 || len(r.Segments) > 1 {
+		t.Fatalf("no odd window: %s", r)
+	}
+	wins[5] = hearWords(cues, dur, k, -700, "en", 5)[5]
+	if r := fitSubtitle(cues, "en", wins); r.FromFPS != 23.976 || r.ToFPS != 24 || len(r.Segments) > 1 {
+		t.Errorf("window 6 heard 700 ms off: %s", r)
+	}
+
+	// changed is the film with its lines said stepMs later from minute on.
+	changed := func(k float64, minute int64, stepMs float64) FitResult {
+		cut := cues[slices.IndexFunc(cues, func(c Cue) bool { return c.StartMs > minute*60_000 })].StartMs
+		place := func(ms int64) (float64, bool) {
+			if ms >= cut {
+				return k*float64(ms) + stepMs, true
+			}
+			return k * float64(ms), true
+		}
+		rnd := lcg(5)
+		var wins []WindowText
+		for _, st := range media.WindowStarts(dur) {
+			wins = append(wins, hearWindow(cues, st, place, "en", &rnd, true))
+		}
+		return fitSubtitle(cues, "en", wins)
+	}
+	if r := changed(1, 24, -1200); r.FromFPS != 0 || len(r.Segments) != 2 {
+		t.Errorf("a break in the middle: %s", r)
+	}
+	// Only the last window hears this one: the frame rate alone would leave
+	// the lines there 900 ms off.
+	if r := changed(k, 36, 900); r.Sync && len(r.Segments) < 2 {
+		t.Errorf("a break only the last window hears: %s", r)
+	}
+}
+
 func TestFitFPSNeedsAdvantage(t *testing.T) {
 	// With only 5 usable windows a frame-rate change can't reach the 6
 	// agreeing windows it needs, so it is refused.
@@ -550,5 +604,81 @@ func TestLeadWord(t *testing.T) {
 		if ok != c.ok || (ok && w.Start != c.at) {
 			t.Errorf("%q in %q: %+v %t; want at %v %t", c.cue, c.words, w, ok, c.at, c.ok)
 		}
+	}
+}
+
+// Faster-Whisper's words split at an apostrophe in French ("C", "'est"),
+// and a hyphenated word is one of its words but two of a line's.
+func TestLeadWordElided(t *testing.T) {
+	words := []Word{{Start: 1, End: 1.1, Word: " C"}, {Start: 1.1, End: 1.3, Word: "'est"}, {Start: 1.3, End: 1.5, Word: " pas"}, {Start: 1.5, End: 1.8, Word: " vrai"}}
+	if w, ok := leadWord(words, tokenList("C'est pas vrai")); !ok || w.Start != 1 {
+		t.Errorf("got %+v, %v", w, ok)
+	}
+	words = []Word{{Start: 1, Word: " My"}, {Start: 2, Word: " co-worker"}, {Start: 3, Word: " says"}}
+	if w, ok := leadWord(words, tokenList("Co-worker says")); !ok || w.Start != 2 {
+		t.Errorf("hyphenated: got %+v, %v", w, ok)
+	}
+}
+
+// plainWindows hears each line as one segment of its own, word for word, at
+// at(its start), so only the rule under test decides.
+func plainWindows(cues []Cue, lengthMs int64, at func(ms int64) float64) []WindowText {
+	var wins []WindowText
+	for _, base := range media.WindowStarts(lengthMs) {
+		w := WindowText{BaseMs: base, Tr: Transcript{Language: "en", Probability: 0.98, Duration: 90, Words: true, WordTiming: ptr("asr")}}
+		for _, c := range cues {
+			if from := (at(c.StartMs) - float64(base)) / 1000; from >= 0 && from <= 87 {
+				w.Tr.Segments = append(w.Tr.Segments, saidSegment(c.Text, from))
+			}
+		}
+		wins = append(wins, w)
+	}
+	return wins
+}
+
+// saidSegment is text said from second from on, a word every 0.3 s.
+func saidSegment(text string, from float64) Segment {
+	s := Segment{Start: from, End: from, Text: text}
+	for _, f := range strings.Fields(text) {
+		s.Words = append(s.Words, Word{Start: s.End, End: s.End + 0.25, Word: " " + f})
+		s.End += 0.3
+	}
+	return s
+}
+
+// matches says whether one segment, said where line i of cues is, gives an
+// anchor to it.
+func matches(cues []Cue, i int, said string) bool {
+	w := WindowText{Tr: Transcript{Language: "en", Probability: 1, Words: true, Segments: []Segment{saidSegment(said, float64(cues[i].StartMs)/1000)}}}
+	as := anchorsFor(candidates(cues), []WindowText{w}, []bool{true}, 1, true)
+	return len(as) == 1 && as[0].first == i
+}
+
+func asSaid(ms int64) float64 { return float64(ms) }
+
+// Every line twice, as in an .ass with an outline under the text: at one
+// time, or a few ms apart. It is one place to match, so a sync is found and
+// the text isn't another video's. The same words said again seconds later
+// are two places, and tell nothing.
+func TestFitLinesShownTwice(t *testing.T) {
+	cues := film(5, filmMs)
+	late := plainWindows(cues, filmMs, func(ms int64) float64 { return float64(ms) - 2000 })
+	right := plainWindows(cues, filmMs, asSaid)
+	for _, apart := range []int64{0, 40} {
+		var twice []Cue
+		for _, c := range cues {
+			twice = append(twice, c, Cue{StartMs: c.StartMs + apart, EndMs: c.EndMs + apart, Text: c.Text})
+		}
+		if r := fitSubtitle(twice, "en", late); !r.Sync || abs64(r.OffsetMs+2000) > apart {
+			t.Errorf("%d ms apart, 2 s late: %s", apart, r)
+		}
+		if ig := checkIntegrity(twice, "en", right); len(ig.Flags) > 0 {
+			t.Errorf("%d ms apart, in sync: %s", apart, ig)
+		}
+	}
+	again := append(slices.Clone(cues), moved(cues, func(_ int, ms int64) int64 { return ms + 1500 })...)
+	sort.SliceStable(again, func(i, j int) bool { return again[i].StartMs < again[j].StartMs })
+	if r := fitSubtitle(again, "en", late); r.Sync || r.Usable > 0 {
+		t.Errorf("each line again 1.5 s later: %s", r)
 	}
 }

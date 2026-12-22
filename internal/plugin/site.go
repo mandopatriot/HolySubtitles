@@ -170,7 +170,7 @@ func (s *searcher) search(ctx context.Context, ask searchAsk) []offer {
 			s.logf("%s: no %s offer: the %s track runs at %d kb/s, too large to send", what, lang, ch.Track.CodecID, ch.Track.BPS/1000)
 			continue
 		}
-		k := offerKey{Track: ch.Track.Number, Lang: base, Size: fi.Size(), MTime: fi.ModTime().Unix()}
+		k := offerKey{Track: ch.Track.Number, Lang: keyLang(ch.Track, base), Size: fi.Size(), MTime: fi.ModTime().Unix()}
 		if s.gen != nil {
 			k.Gen = s.gen(k.base())
 		}

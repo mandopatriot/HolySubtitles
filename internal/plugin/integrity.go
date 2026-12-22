@@ -35,8 +35,9 @@ const (
 	integSparse = 0.25
 	// Doesn't match the speech: with at least integMinCovered covered
 	// windows, under this share of their segments anchor to a line (fit's
-	// own matching), and fit found no shift. Good subtitles matched 0.40 to
-	// 0.82; another film's or language's text 0.00 to 0.01.
+	// own matching), and too few windows agree on any shift, none at all
+	// included: another video's text is not heard in sync. Good subtitles
+	// matched 0.40 to 0.82; another film's or language's text 0.00 to 0.01.
 	integMinCovered = 3
 	integMatch      = 0.10
 )
@@ -56,6 +57,9 @@ type integrity struct {
 	Speech, Uncovered, Tail, Heard int
 	Density, Match                 float64
 	LastLineMs                     int64
+	// OtherVersion is why a subtitle that doesn't match the speech isn't
+	// judged for it (otherVersion).
+	OtherVersion string
 	// fit is the fit it read the subtitle with, for the report.
 	fit FitResult
 }
@@ -157,17 +161,18 @@ func integMatches(cues []Cue, wins []WindowText, counts []bool) []int {
 			}
 			sort.Ints(idx) // in start order, as anchorsFor goes through them
 			best, second := -1.0, -1.0
-			var bestFirst, bestShared int
+			var bestC cueCand
+			var bestShared int
 			for _, i := range idx {
 				sh := shared[i]
 				j := float64(sh) / float64(len(st)+len(cands[i].toks)-sh)
 				switch {
 				case j > best:
-					if best >= 0 && cands[i].first != bestFirst {
+					if best >= 0 && startApart(cands[i], bestC) {
 						second = max(second, best)
 					}
-					best, bestFirst, bestShared = j, cands[i].first, sh
-				case cands[i].first != bestFirst && j > second:
+					best, bestC, bestShared = j, cands[i], sh
+				case startApart(cands[i], bestC) && j > second:
 					second = j
 				}
 			}
@@ -276,7 +281,7 @@ func checkIntegrity(cues []Cue, subLang string, wins []WindowText) integrity {
 	if ig.Density < integSparse {
 		ig.Flags = append(ig.Flags, integSparseTxt)
 	}
-	if ig.Speech-ig.Uncovered >= integMinCovered && ig.Match < integMatch && !fit.Sync {
+	if ig.Speech-ig.Uncovered >= integMinCovered && ig.Match < integMatch && !backed {
 		ig.Flags = append(ig.Flags, integNoMatch)
 	}
 	return ig

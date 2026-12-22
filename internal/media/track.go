@@ -44,12 +44,25 @@ var baseOfCode = func() map[string]string {
 	} {
 		m[code] = base
 	}
+	// A track is sent, and an answer read, under Whisper's own codes. Its
+	// Norwegian is no, which is Bokmål too (nn it has apart). Irish, Kurdish and
+	// Esperanto it doesn't have: a server refuses those codes or guesses
+	// another language, so they are read as unknown.
+	for code, base := range m {
+		switch base {
+		case "nb":
+			m[code] = "no"
+		case "ga", "ku", "eo":
+			delete(m, code)
+		}
+	}
 	return m
 }()
 
-// BaseLanguage reads a language code (en, eng, pt-BR, es-419, zh-Hant) as
-// its two-letter base: en, en, pt, es, zh. It returns "" for unknown codes
-// and for und, zxx, mul and mis, which name no language.
+// BaseLanguage reads a language code (en, eng, pt-BR, es-419, zh-Hant, nob)
+// as the two-letter one Whisper has for it: en, en, pt, es, zh, no. It returns
+// "" for codes that are unknown or in no language Whisper has, and for und,
+// zxx, mul and mis, which name no language.
 func BaseLanguage(code string) string {
 	code = strings.ToLower(strings.TrimSpace(code))
 	if b, ok := baseOfCode[code]; ok {
@@ -102,6 +115,20 @@ func untaggedTag(lang string) bool {
 		return true
 	}
 	return false
+}
+
+// DialogueLanguages are the base languages of the tracks that carry
+// dialogue, in file order, each once; a track without a known language is
+// left out.
+func DialogueLanguages(tracks []Track) []string {
+	var out []string
+	for _, t := range tracks {
+		b := BaseLanguage(t.Language)
+		if t.Dialogue() && b != "" && !slices.Contains(out, b) {
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 // TaggedDialogueLanguage says whether a dialogue track tagged with lang's
@@ -199,7 +226,7 @@ func withoutExtras(tracks []Track) []Track {
 func PickAudio(tracks []Track, subLang string) (Choice, error) {
 	want := BaseLanguage(subLang)
 	if want == "" {
-		return Choice{}, fmt.Errorf("%w: the subtitle's language %q is unknown", ErrNoTrack, subLang)
+		return Choice{}, fmt.Errorf("%w: Whisper doesn't have the subtitle's language, %q", ErrNoTrack, subLang)
 	}
 	var match, untagged []Track
 	var have []string

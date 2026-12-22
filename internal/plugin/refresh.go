@@ -167,7 +167,7 @@ func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
 			lines = append(lines, text)
 		}
 	}
-	ans.Text = strings.Join(lines, " ")
+	ans.Text = a.scrub(strings.Join(lines, " ")) // an error can hold HolyArrs's address
 	switch {
 	case a.set.CheckOnly && done > 0:
 		ans.State = "would"
