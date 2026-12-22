@@ -210,7 +210,7 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	if lost, first := lostWindows(wins); lost > 0 && !c.Machine && r.lostPart(wins) {
 		return fmt.Errorf("%w: %d of %d windows were lost (%v), so part of the film wasn't heard; no fix is sent for lines nobody heard", errCutOff, lost, len(wins), first)
 	}
-	if r.lostPart(wins) { // damaged or refused: another try hears no more
+	if !c.Machine && r.lostPart(wins) { // damaged or refused: another try hears no more
 		n, first := unheardWindows(wins)
 		r.Sync, r.Reason = false, fmt.Sprintf("%d of %d windows couldn't be heard (%v), so part of the film wasn't heard; no fix is sent for lines nobody heard", n, len(wins), first)
 		return fmt.Errorf("%w: %s", errRule, r)

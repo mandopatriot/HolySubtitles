@@ -328,6 +328,14 @@ func TestMachineMadeNotSynced(t *testing.T) {
 		{"frame rate", fps, func(*checkRig) {}, "it needs a frame-rate change from 25 to 23.976 fps and a shift of "},
 		{"check only", newFakeAV(cues, 1, 2500), func(r *checkRig) { r.k.checkOnly = true }, "it needs a shift of +2.5 s"},
 		{"re-check", newFakeAV(cues, 1, 2500), func(r *checkRig) { r.c.Again, r.ft.row.Sync = true, map[string]any{"offset_ms": 1000.0} }, "it needs a shift of +2.5 s"},
+		{"refused end", newFakeAV(cues, 1, 2500), func(r *checkRig) {
+			r.av.onCall = func(k int) error {
+				if k > 10 {
+					return statusError{413, "whisper: answered 413"}
+				}
+				return nil
+			}
+		}, "it needs a shift of +2.5 s"},
 	} {
 		r := newRig(t, c.av, cues)
 		r.c.Machine = true
