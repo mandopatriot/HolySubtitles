@@ -25,6 +25,16 @@ func TestReadCues(t *testing.T) {
 	if c, err := readCues([]byte(ass), "ass"); err != nil || len(c) != 1 || c[0].StartMs != 5100 || c[0].Text != "Hi, you there" {
 		t.Errorf("ass: %+v, %v", c, err)
 	}
+	for _, bad := range []string{
+		"[Events]\nFormat: Layer, Text\nDialogue: 0,hello\n", // no Start or End
+		"[Events]\nFormat: Layer, Style, Name, Text\nDialogue: 0,0:00:01.00,0:00:02.00,hello\n",
+		"[Events]\nFormat: Layer, Start, End, Text\nDialogue: 0,0:00:01.00,999999999999:00:00.00,hello\n",
+		"[Events]\nFormat: Layer, Start, End, Text\nDialogue: 0,0:00:01.00,0:00:nan,hello\n",
+	} {
+		if c, err := readCues([]byte(bad), "ass"); err == nil {
+			t.Errorf("%q read as %+v", bad, c)
+		}
+	}
 	if _, err := readCues([]byte("nothing timed"), "srt"); err == nil {
 		t.Error("a file without cues must be refused")
 	}

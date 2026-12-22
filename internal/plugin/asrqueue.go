@@ -88,8 +88,10 @@ func (q *asrQueue) send(ctx context.Context, p asrPrio, waiting func(asrPrio, in
 		if err != nil {
 			return err
 		}
-		err = do()
-		release()
+		err = func() error {
+			defer release() // also when do crashes: a guard above goes on
+			return do()
+		}()
 		if err == nil || q.probe == nil || ctx.Err() != nil {
 			return err
 		}
