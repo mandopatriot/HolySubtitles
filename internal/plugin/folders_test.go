@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,6 +140,38 @@ func TestLocateRefusesEscapes(t *testing.T) {
 	os.Symlink(lib, filepath.Join(root, "liblink"))
 	if _, err := locate([]Folder{{"movies", filepath.Join(root, "liblink")}}, "A/A.mkv", "A/A.srt"); err != nil {
 		t.Errorf("folder reached through a link: %v", err)
+	}
+}
+
+// An approved folder that stays empty, such as a new one for 4K, holds nothing
+// up: a subtitle found in another folder is checked at once, by its event and
+// in a whole title. Only one that is found nowhere is tried again.
+func TestEmptyFolderHoldsNothingUp(t *testing.T) {
+	a, log := testApp(t, readySettings(), t.TempDir())
+	lib := a.folders[0].Path
+	a.folders = append([]Folder{{"more_movies", t.TempDir()}}, a.folders...)
+	var checked []int64
+	a.check = func(_ context.Context, c Candidate, loc Located) error {
+		if loc.Folder != "movies" {
+			t.Errorf("found in %s", loc.Folder)
+		}
+		checked = append(checked, c.SubtitleID)
+		return nil
+	}
+	const en = "Arrival (2016)/Arrival (2016).en.srt"
+	if again := a.runJob(context.Background(), Job{EventID: 5120, TitleID: 42, Kind: "movie", FileID: 311, Path: en}); len(again) != 0 {
+		t.Errorf("an event: tried again %+v", again)
+	}
+	// The title's first subtitle, 9001, is in neither folder.
+	if err := os.Remove(filepath.Join(lib, en)); err != nil {
+		t.Fatal(err)
+	}
+	again := a.runJob(context.Background(), Job{TitleID: 42, Manual: true})
+	if len(again) != 1 || again[0].SubtitleID != 9001 || again[0].Path != en {
+		t.Errorf("a title: tried again %+v, want only %s", again, en)
+	}
+	if fmt.Sprint(checked) != "[9001 9007]" {
+		t.Errorf("checked %v, want 9001 by its event and 9007 with its title; log:\n%s", checked, log)
 	}
 }
 
