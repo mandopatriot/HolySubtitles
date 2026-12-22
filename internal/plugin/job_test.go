@@ -123,8 +123,10 @@ type fakeTitle struct {
 	row   SubRow
 	gets  atomic.Int32
 	syncs []string
-	// syncErr, when set, is a sync's 400 answer.
+	// syncErr, when set, is a sync's 400 answer; onSync, when set, writes
+	// the synced file.
 	syncErr string
+	onSync  func()
 	// turnDowns are the turn-down bodies; turnDownErr, when set, is
 	// answered instead.
 	turnDowns   []string
@@ -177,6 +179,9 @@ func (ft *fakeTitle) server(t *testing.T) *HolyArrs {
 				return
 			}
 			ft.syncs = append(ft.syncs, string(b))
+			if ft.onSync != nil {
+				ft.onSync()
+			}
 			nr := ft.row
 			nr.ID = 701
 			json.NewEncoder(w).Encode(nr)

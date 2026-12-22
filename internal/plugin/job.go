@@ -163,7 +163,11 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		repFix *SyncFix
 		repIG  *integrity
 	)
-	defer func() { outcomeOf(ctx).Report = buildReport(c, cues, wins, v.Duration(), repFit, repFix, repIG) }()
+	defer func() {
+		rep := buildReport(c, cues, wins, v.Duration(), repFit, repFix, repIG)
+		rep.SHA256 = fmt.Sprintf("%x", sum)
+		outcomeOf(ctx).Report = rep
+	}()
 	// A subtitle that plainly doesn't fit the speech is not synced: it is
 	// reported, and turned down when the owner asked for that.
 	if !c.Forced {
@@ -243,6 +247,7 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		return fmt.Errorf("sync %s: %w", fix, err)
 	}
 	out.Synced, out.NowID = true, nr.ID
+	_, sum, _ = readSub(loc.Sub) // the file the report is about from now on
 	k.logf("%s: synced %s, now subtitle %d: %s", c, fix, nr.ID, r)
 	if k.synced != nil {
 		k.synced(SyncedRow{SubtitleID: nr.ID, TitleID: c.TitleID, FileID: c.FileID, Path: c.SubRel})

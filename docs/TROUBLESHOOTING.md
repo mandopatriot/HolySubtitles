@@ -69,6 +69,8 @@ fit.
 | `doesn't fit the speech: it doesn't match the speech: N% of the segments heard in M windows match one of its lines (wrong language, film or episode)` | The text isn't what is said. Turn it down in HolyArrs, or turn on **Turn down subtitles that don't fit the speech**. |
 | `...; turned down, so HolyArrs looks for another` | **Turn down subtitles that don't fit the speech** is on and HolyArrs turned it down; History shows it. |
 | `left as it is: the Whisper server can't be reached, so no new one can be written` (after **Write again**) | Nothing was changed. Start the server, then press **Write again** once more. |
+| `left as it is: its file changed since its check` (after a refresh button) | You or another program changed the file, so the plugin leaves it. Check the subtitle again to give it a new score. |
+| `left as it is: it was checked by an earlier version, ...` (after a refresh button) | That version didn't note what the file held. Check the title again from its **More** menu, then use the button. |
 | `... (only reported: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down)` / `(only reported: a subtitle that is only too sparse is never turned down)` / `(check only: would turn it down)` | It wasn't turned down, for the reason given. |
 | `... (turning it down failed: ...)` | HolyArrs refused or couldn't be reached. Turn it down in HolyArrs by hand. |
 

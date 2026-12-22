@@ -684,7 +684,11 @@ button, if it is one of these two kinds (others stay without one):
 Each asks first, in place. **Refresh the lowest** does the 3 lowest that
 have a button. Before acting the plugin asks HolyArrs for the title's
 subtitles. It goes ahead only if the subtitle is still there, is the one
-it checked (or that check's sync), and is the kind the button is for.
+it checked (or that check's sync), and is the kind the button is for. The
+file must also still hold what it held then, so a subtitle you repaired or
+replaced by hand stays. A subtitle checked by an older version, which
+didn't note that, has to be checked again first; one the plugin wrote goes
+by the file's time instead, as those are never checked.
 Otherwise it says why and leaves the subtitle as it is. **Write again**
 also leaves it while the Whisper server can't be reached, since no new one
 could be written.

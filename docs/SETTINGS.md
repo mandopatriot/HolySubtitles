@@ -139,7 +139,8 @@ sure scores under 40, and **Refresh the lowest** for the 3 lowest at once:
   the audio afresh with the server's current settings.
 
 Each button asks first. Before acting, the plugin checks with HolyArrs that
-the subtitle is still the one it checked. History names the plugin, the
+the subtitle is still the one it checked, and that you didn't change its
+file since. History names the plugin, the
 score and the reason. At most 3 a press and 10 in any 24 hours. Subtitles
 chosen by hand, machine translations and forced subtitles are never
 changed. With **Check only** on, the buttons say what they would do and

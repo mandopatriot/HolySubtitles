@@ -763,7 +763,12 @@ func (a *app) referenceWritten(files []FileView, j Job) {
 		// The ids the refresh list needs to write it again, saved now
 		// whatever the reference checks do.
 		if rep.SubtitleID != written.ID || rep.TitleID != j.TitleID {
-			rep.SubtitleID, rep.TitleID = written.ID, j.TitleID
+			rep.SubtitleID, rep.TitleID, rep.SHA256 = written.ID, j.TitleID, ""
+			if loc, err := locateIn(a.folders, files, f.RelativePath, *written.RelativePath); err == nil {
+				if _, sum, err := readSub(loc.Sub); err == nil {
+					rep.SHA256 = fmt.Sprintf("%x", sum)
+				}
+			}
 			a.reports.putWrite(rep)
 		}
 		if ref == nil || rep.Ref != nil {
