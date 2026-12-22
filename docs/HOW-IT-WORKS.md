@@ -355,15 +355,16 @@ sites (3 of them hearing-impaired) was flagged.
 ## When the Whisper server is away
 
 If the server can't be reached, nothing fails. That is a refused
-connection or a name that doesn't resolve, or a lost connection, a 403 or
-a 502, 503 or 504 while `GET /asr` fails too. (Through HolyArrs's proxy a
+connection or a name that doesn't resolve, or a lost connection, a 401 (the
+server wants an API key), a 403 or
+a 429, 502, 503 or 504 while `GET /asr` fails too. (Through HolyArrs's proxy a
 stopped server shows up as an empty 403 or a reset connection, never as
-refused.) Then uploads stop, the plugin tries `GET /asr` every 30 seconds,
-and both writing and syncing carry on as soon as it answers. The log says
+refused.) Then uploads stop, the plugin tries `GET /asr` every 30 seconds
+while an upload waits, and both writing and syncing carry on as soon as it answers. The log says
 once when it went away and once when it is back. A subtitle being written
 keeps its finished pieces, and fails only if the server is still away when
 HolyArrs stops waiting for it (an hour after it asked). A server that took
-an upload and never answered is different, and so is a 502, 503 or 504
+an upload and never answered is different, and so is a 429, 502, 503 or 504
 while `GET /asr` answers at once (the server is up but busy): uploads then
 pause for 5 minutes, doubling up to an hour. A subtitle being written
 waits out the pause and goes on, keeping its pieces; it fails only if the
@@ -409,8 +410,10 @@ page shows how each one went, and the log says
 - Only the button queues anything; opening or reloading the page doesn't.
 - A title already waiting or being checked isn't queued again, and one
   queued in the last 10 minutes answers that it already was.
-- At most 10 asks an hour reach HolyArrs, across all titles, so a page
-  left looping can't fill the queue or keep the Whisper server busy.
+- At most 10 presses of **Check now** or **Check** an hour are taken,
+  across all titles, so a page left looping can't fill the queue or keep
+  the Whisper server busy. Opening the page isn't counted: it only reads
+  the title, its subtitles and, for a show, its episodes from HolyArrs.
 - Only a plain title id that HolyArrs names as a movie or show is queued.
 - Like the status page, only the owner sees it, unless the owner lets
   admins or everyone open it. People with an age limit see it only when
@@ -439,7 +442,7 @@ checked has no **Check** button and a tag saying why: HolyArrs didn't
 save it, its timing was already changed, or it was written from the
 audio. One that is already queued, or was queued from the page in the
 last 10 minutes, says so instead. Reading the list queues nothing. A **Check** press counts toward
-the same 10 asks an hour, and the same subtitle asked for again within 10
+the same 10 an hour, and the same subtitle asked for again within 10
 minutes answers that it already was. The log says
 `title 7, file 70, Film/Film.en.srt (checked by hand): queued for a check from its title's page`.
 
@@ -450,15 +453,17 @@ says so once in the log; use **Check these titles** instead.
 
 Open the plugin's card under **Add-ons** (the **Plugins** page before HolyArrs 1.4.0) to see its status page.
 Only the owner can open it, unless the owner lets admins or everyone in
-(HolyArrs 1.4.0 and newer), and it is read only. On HolyArrs 1.4.1 and
+(HolyArrs 1.4.0 and newer). It is read only, unless **Refresh subtitles
+that fit badly** is on (see [Refreshing from the
+list](#refreshing-from-the-list)). On HolyArrs 1.4.1 and
 newer the owner can also put it in the sidebar, with its **In the
 sidebar** switch in the plugin's details. It goes in **Activity**, after
 Downloads and History, and can be moved from there. It shows:
 
 - **The Whisper server:** up, busy (it didn't answer an upload in time, and
   uploads pause for a while) or away (it can't be reached or wants an API
-  key, and the plugin checks again every 30 seconds), and what it is doing
-  now: writing a subtitle, syncing one or checking a language. The address
+  key, and the plugin checks again every 30 seconds while an upload
+  waits), and what it is doing now: writing a subtitle, syncing one or checking a language. The address
   is not shown.
 - **The queue:** syncs waiting and running, subtitles waiting to be written
   and the one being written, and language checks waiting.
@@ -492,9 +497,12 @@ Downloads and History, and can be moved from there. It shows:
   the whole folder, with over 5,000 files and folders shows as "at least",
   since the page stops counting there.
 
-It names files only: no folder, server address or token, and messages
-pass through a filter that takes those out first. The page loads its data
-again every 15 seconds while it is open, for 10 minutes; after that,
+It names titles, episodes and files, never a folder's path, the server's
+address or a token: messages pass through a filter that takes those out
+first. A message can still hold an approved folder's name, such as
+`movies`, or the server's bare host name, as in a certificate or name
+lookup error. The page loads its data
+again every 15 seconds while you look at it, for 9½ minutes; after that,
 open it again.
 
 On HolyArrs 1.4.0 and newer the page wears the theme you picked in
