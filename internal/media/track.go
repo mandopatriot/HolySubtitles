@@ -3,6 +3,7 @@ package media
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -60,9 +61,11 @@ func BaseLanguage(code string) string {
 	return ""
 }
 
-// notDialogue are words in a track name that mark speech other than the
-// film's dialogue: commentaries and audio description.
-var notDialogue = []string{"comment", "comentario", "commento", "kommentar", "description", "descriptive", "described", "audiodeskription"}
+// notDialogue are words in a track name that mark something other than the
+// film's dialogue: commentaries (coment and commet are misspellings seen in
+// real files, coment also covers comentario), audio description and an
+// isolated score.
+var notDialogue = []string{"comment", "coment", "commet", "kommentar", "description", "descriptive", "described", "audiodeskription", "isolated score"}
 
 // Dialogue reports whether t is an audio track carrying the film's own
 // dialogue: enabled, and no commentary or audio description.
@@ -163,9 +166,31 @@ type Choice struct {
 	Untagged bool
 }
 
+// withoutExtras leaves out the mono and stereo tracks (0 channels is none
+// stated, which means mono) when the only default track is surround. A small
+// track beside it is often a commentary that neither its flag nor its name
+// gives away. Surround ones stay, such as a small copy of a lossless track.
+func withoutExtras(tracks []Track) []Track {
+	def := -1
+	for i, t := range tracks {
+		if t.Default && def >= 0 {
+			return tracks
+		}
+		if t.Default {
+			def = i
+		}
+	}
+	if def < 0 || tracks[def].Channels <= 2 {
+		return tracks
+	}
+	return slices.DeleteFunc(slices.Clone(tracks), func(t Track) bool { return t.Channels <= 2 })
+}
+
 // PickAudio picks the audio track to compare a subtitle in subLang with:
 //   - enabled audio tracks carrying dialogue (no commentary or audio
-//     description) whose language has subLang's base (pt-BR matches por);
+//     description) whose language has subLang's base (pt-BR matches por),
+//     without the mono and stereo ones beside a surround one that is the
+//     only default (withoutExtras);
 //     of those, the smallest: by stated bitrate when every one states it,
 //     else by codec, then fewer channels; default first, then file order;
 //   - else such an untagged track (empty, und, zxx, mul or mis; a tag that
@@ -197,7 +222,7 @@ func PickAudio(tracks []Track, subLang string) (Choice, error) {
 			untagged = append(untagged, t)
 		}
 	}
-	if len(match) > 0 {
+	if match = withoutExtras(match); len(match) > 0 {
 		allBPS := true
 		for _, t := range match {
 			allBPS = allBPS && t.BPS > 0

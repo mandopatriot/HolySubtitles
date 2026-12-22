@@ -57,13 +57,50 @@ func TestPickAudio(t *testing.T) {
 			audio(2, "eng", "A_EAC3", 6, 0, false, ""),
 			audio(3, "eng", "A_AC3", 6, 0, false, "")}, "en", 3, false, ""},
 		{"one bitrate missing: codec order, not a mixed compare", []Track{
-			audio(1, "eng", "A_AC3", 6, 0, true, ""),
+			audio(1, "eng", "A_AC3", 6, 0, false, ""),
 			audio(2, "eng", "A_AAC", 2, 128_000, false, "")}, "en", 2, false, ""},
 		{"same codec: fewer channels, then default", []Track{
 			audio(1, "eng", "A_AAC", 6, 0, false, ""),
 			audio(2, "eng", "A_AAC", 2, 0, false, ""),
 			audio(3, "eng", "A_AAC", 2, 0, true, "")}, "en", 3, false, ""},
 		{"pt-BR subtitle matches por", []Track{audio(1, "por", "A_AC3", 6, 0, true, "")}, "pt-BR", 1, false, ""},
+		// A small track beside the only default, a surround one.
+		{"Blood Diamond: an unmarked AC-3 2.0 is not taken for the film", []Track{video,
+			audio(1, "eng", "A_DTS", 6, 0, true, ""),
+			audio(2, "eng", "A_AC3", 2, 0, false, "")}, "en", 1, false, ""},
+		{"nor by its stated bitrate, nor a mono one with no channels stated", []Track{
+			audio(1, "eng", "A_EAC3", 8, 1_536_000, true, ""),
+			audio(2, "eng", "A_AC3", 2, 192_000, false, ""),
+			audio(3, "eng", "A_AAC", 0, 96_000, false, "")}, "en", 1, false, ""},
+		{"X-Men Origins: the small surround copy, not the stereo track", []Track{
+			audio(1, "eng", "A_DTS/LOSSLESS", 6, 4_000_000, true, ""),
+			audio(2, "eng", "A_AC3", 6, 448_000, false, ""),
+			audio(3, "eng", "A_AC3", 2, 224_000, false, "Stereo")}, "en", 2, false, ""},
+		{"two defaults say nothing: the smallest", []Track{
+			audio(1, "eng", "A_DTS", 6, 0, true, ""),
+			audio(2, "eng", "A_AC3", 2, 0, true, "")}, "en", 2, false, ""},
+		{"no default says nothing: the smallest", []Track{
+			audio(1, "eng", "A_DTS", 6, 0, false, ""),
+			audio(2, "eng", "A_AC3", 2, 0, false, "")}, "en", 2, false, ""},
+		{"a stereo default says nothing: the smallest", []Track{
+			audio(1, "eng", "A_FLAC", 2, 0, true, ""),
+			audio(2, "eng", "A_AAC", 2, 0, false, "")}, "en", 2, false, ""},
+		{"untagged ones: the default, as before", []Track{
+			audio(1, "und", "A_DTS", 6, 0, false, ""),
+			audio(2, "und", "A_AC3", 2, 0, true, "")}, "en", 2, true, ""},
+		{"untagged ones with no default: the first, as before", []Track{
+			audio(1, "und", "A_AC3", 2, 0, false, ""),
+			audio(2, "und", "A_DTS", 6, 0, false, "")}, "en", 1, true, ""},
+		{"a default in another language doesn't count", []Track{
+			audio(1, "ita", "A_AC3", 6, 0, true, ""),
+			audio(2, "eng", "A_DTS", 6, 0, false, ""),
+			audio(3, "eng", "A_AAC", 2, 0, false, "")}, "en", 3, false, ""},
+		// Misspelled, or a score, in real files.
+		{"Comentary, Commetary and an isolated score", []Track{
+			audio(1, "eng", "A_AC3", 2, 0, false, "Comentary by  Director: Roxann Dawson"),
+			audio(2, "eng", "A_AC3", 2, 0, false, "Commetary By Michael Gracey"),
+			audio(3, "eng", "A_AC3", 6, 0, false, "Isolated Score (Compatibility Track)"),
+			audio(4, "eng", "A_DTS", 6, 0, false, "")}, "en", 4, false, ""},
 		// Commentary and description by flag, and by name in other languages.
 		{"commentary flag", []Track{
 			func() Track { t := audio(1, "eng", "A_AAC", 2, 0, true, "Director"); t.Commentary = true; return t }(),
