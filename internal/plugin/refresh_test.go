@@ -66,6 +66,7 @@ func refreshRig(t *testing.T, set Settings, row SubRow, written bool) (*app, *fa
 		t.Fatal(err)
 	}
 	a.clock = func() time.Time { return time.Unix(1_800_000_000, 0) }
+	a.queue.probe = func(context.Context) error { return nil } // the server answers
 	if written {
 		a.reports.putWrite(&writeReport{FileID: 70, TitleID: 7, SubtitleID: 700, File: "Film.mkv", Language: "en", DurationMs: 3_600_000,
 			Chunks: make([]writeChunk, 40), Counts: map[string]int{"run-on": 50, "lowercase": 50, "stretched": 50},
@@ -223,6 +224,30 @@ func TestWriteAgainGuards(t *testing.T) {
 				t.Errorf("%s, %s: %+v after %d turn-downs", name, k, ans, len(ft.turnDowns))
 			}
 		}
+	}
+}
+
+// With the Whisper server away nothing could take the place of the subtitle,
+// so Write again leaves it. The page asks the server itself: with no upload
+// waiting, nothing else notices that it went away or came back.
+func TestWriteAgainServerAway(t *testing.T) {
+	made, key := madeTranscribed, "v1:t2:en:1000:1700000000"
+	row := siteRow()
+	row.Made, row.SiteKey = &made, &key
+	a, ft := refreshRig(t, Settings{RefreshList: true}, row, true)
+	answer := errASRDown
+	a.queue.probe = func(context.Context) error { return answer }
+	for _, known := range []bool{false, true} {
+		if known {
+			a.queue.wentDown(errASRDown)
+		}
+		if ans := a.refresh(context.Background(), "w70-en"); ans.State != "refused" || !strings.Contains(ans.Text, "the Whisper server can't be reached") || len(ft.turnDowns) != 0 || a.gen(key) != 0 {
+			t.Errorf("away, known %v: %+v, %d turned down, gen %d", known, ans, len(ft.turnDowns), a.gen(key))
+		}
+	}
+	answer = nil
+	if ans := a.refresh(context.Background(), "w70-en"); ans.State != "done" || len(ft.turnDowns) != 1 {
+		t.Errorf("back: %+v, %d turned down", ans, len(ft.turnDowns))
 	}
 }
 

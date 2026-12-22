@@ -685,7 +685,9 @@ Each asks first, in place. **Refresh the lowest** does the 3 lowest that
 have a button. Before acting the plugin asks HolyArrs for the title's
 subtitles. It goes ahead only if the subtitle is still there, is the one
 it checked (or that check's sync), and is the kind the button is for.
-Otherwise it says why and leaves the subtitle as it is.
+Otherwise it says why and leaves the subtitle as it is. **Write again**
+also leaves it while the Whisper server can't be reached, since no new one
+could be written.
 
 Limits: at most 3 a press and 10 in any 24 hours, kept across restarts.
 Subtitles chosen by hand, machine translations and forced ones are never

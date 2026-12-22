@@ -68,6 +68,7 @@ fit.
 | `doesn't fit the speech: it is too sparse: its lines hold N% as many words as were heard in M windows with speech` | Far too few lines for the speech: often a forced subtitle HolyArrs didn't mark as forced. Turn it down in HolyArrs if it isn't what you want. |
 | `doesn't fit the speech: it doesn't match the speech: N% of the segments heard in M windows match one of its lines (wrong language, film or episode)` | The text isn't what is said. Turn it down in HolyArrs, or turn on **Turn down subtitles that don't fit the speech**. |
 | `...; turned down, so HolyArrs looks for another` | **Turn down subtitles that don't fit the speech** is on and HolyArrs turned it down; History shows it. |
+| `left as it is: the Whisper server can't be reached, so no new one can be written` (after **Write again**) | Nothing was changed. Start the server, then press **Write again** once more. |
 | `... (only reported: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down)` / `(only reported: a subtitle that is only too sparse is never turned down)` / `(check only: would turn it down)` | It wasn't turned down, for the reason given. |
 | `... (turning it down failed: ...)` | HolyArrs refused or couldn't be reached. Turn it down in HolyArrs by hand. |
 

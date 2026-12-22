@@ -203,6 +203,11 @@ func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("%w: %v", errRefreshRefused, err)
 		}
+		// Turned down now, the video would be without a subtitle until the
+		// server is back.
+		if !a.queue.answers(ctx) {
+			return "", fmt.Errorf("%w: the Whisper server can't be reached, so no new one can be written. Try again when it is back", errRefreshRefused)
+		}
 		if a.set.CheckOnly {
 			return fmt.Sprintf("Check only: would write %s (%s) again from the audio.", e.File, e.Language), nil
 		}
