@@ -49,6 +49,7 @@ fit.
 | `already in sync (with word timings, lines up to 650 ms before the speech are left alone, …)` | The subtitle's lines come a little before the speech, as people's subtitles often do. Nothing to do. |
 | `only N of M usable windows agree on the offset (need ...)` | The pieces disagree. Often a noisy or music-heavy video, or a subtitle with many unmatched lines. |
 | `only N windows have K or more matched lines (need ...)` | Too few lines matched: quiet audio, a lot of music, or the wrong subtitle. |
+| `window N, at an end of the subtitle, heard its lines at ... ms, not at ... ms; ...` | The rest of the subtitle needs a shift, but its first or last piece hears another one, as when a late scene was cut and the lines after it are right already. One piece is too few to fix that end by, so nothing is sent. |
 | `only N of M windows are in the subtitle's language ...` | The subtitle's language differs from the audio; it isn't checked. |
 | `... is written without spaces between words, so its lines can't be matched to the speech yet` | Japanese, Chinese, Thai, Lao, Khmer and Burmese subtitles aren't checked, synced or turned down. Writing one from the audio works. |
 | `only N% of matched lines fit the fix (need ...)` | One shift doesn't explain enough of the lines. |
@@ -75,9 +76,9 @@ Other sync lines:
 - `break N from ...: ... ms to ... ms (...; K lines between them
   unconfirmed)`: one break sent. With 5 or more unconfirmed lines a second
   line names the stretch, `... worth checking by eye`.
-- `N of M windows were lost (...)`: the connection or the server lost
-  windows and too few were left; the sync is tried again later, not left
-  alone.
+- `N of M windows were lost (...)`: the connection, the server or the disk
+  lost windows, and too few were left, or part of the film wasn't heard. The
+  sync is tried again later, up to two times, and never sent without them.
 - `stopped at the time limit of ...`: see **Time limit per job** in
   [Settings](SETTINGS.md#time-limit-per-job).
 - `waiting for the Whisper slot, held by ...`: another job is uploading;
