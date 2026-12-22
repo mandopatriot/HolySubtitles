@@ -9,7 +9,7 @@ func TestWindowStarts(t *testing.T) {
 		creditsMs  int64 // the end no window may reach into
 		windows    int
 	}{
-		// Secret Invasion S01E04: 35:46; its old last window began at 32:47,
+		// A real episode, 35:46; its old last window began at 32:47,
 		// in the credits, and hung Whisper.
 		{"episode", 2_146_000, CreditsMinMs, Windows},
 		{"2 h 38 min film", 9_480_000, int64(9_480_000 * CreditsShare), Windows},

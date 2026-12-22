@@ -91,7 +91,7 @@ func TestRecheckOfReplacedSubtitle(t *testing.T) {
 	files[0].Subtitles[0].Score = &score
 	set := defaults()
 	set.RecheckSynced = true
-	j := Job{TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt", Manual: true, Again: true}
+	j := Job{TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).en.srt", Manual: true, Again: true}
 	for _, id := range []int64{0, 8000} {
 		j.SubtitleID = id
 		if c, err := pickForEvent(files, j, set, map[int64]bool{8000: true}); !errors.Is(err, errRule) {
@@ -150,8 +150,8 @@ func TestQueueRechecks(t *testing.T) {
 	dir := t.TempDir()
 	set := readySettings()
 	a, log := testApp(t, set, dir)
-	a.st.recordSync(SyncedRow{SubtitleID: 701, TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt"})
-	a.st.recordSync(SyncedRow{SubtitleID: 702, TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).nl.vtt"})
+	a.st.recordSync(SyncedRow{SubtitleID: 701, TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).en.srt"})
+	a.st.recordSync(SyncedRow{SubtitleID: 702, TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).nl.vtt"})
 	a.queueRechecks()
 	if len(a.st.Pending) != 0 || a.st.RecheckQueued {
 		t.Fatal("queued with the setting off")
@@ -159,7 +159,7 @@ func TestQueueRechecks(t *testing.T) {
 	a.set.RecheckSynced = true
 	a.queueRechecks()
 	a.queueRechecks()
-	if len(a.st.Pending) != 2 || !a.st.Pending[0].Again || !a.st.Pending[0].Manual || a.st.Pending[1].Path != "Arrival (2016)/Arrival (2016).nl.vtt" {
+	if len(a.st.Pending) != 2 || !a.st.Pending[0].Again || !a.st.Pending[0].Manual || a.st.Pending[1].Path != "Tin Harbor (2016)/Tin Harbor (2016).nl.vtt" {
 		t.Fatalf("pending %+v", a.st.Pending)
 	}
 	if !strings.Contains(log.String(), "recheck_synced: queued 2 subtitles") || !strings.Contains(a.st.Pending[0].String(), "(re-check)") {

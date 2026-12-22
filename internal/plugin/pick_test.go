@@ -11,16 +11,16 @@ import (
 // titleJSON is a GET /api/v1/titles/{id}/subtitles answer as HolyArrs writes
 // it: the subtitle id comes as "ID" (an embedded struct without a JSON tag).
 const titleJSON = `{"wishes":[],"files":[
- {"file_id":311,"item_id":5,"version_id":3,"version_label":"","relative_path":"Arrival (2016)/Arrival (2016).mkv","wish":{},
+ {"file_id":311,"item_id":5,"version_id":3,"version_label":"","relative_path":"Tin Harbor (2016)/Tin Harbor (2016).mkv","wish":{},
   "subtitles":[
-   {"ID":9001,"CreatedAt":"2026-11-25T08:00:00Z","file_id":311,"language":"en","forced":false,"hearing_impaired":false,"place":"beside","relative_path":"Arrival (2016)/Arrival (2016).en.srt","site":"OpenSubtitles.com","score":85,"score_parts":[],"origin":"fetched","state":"present","sync":{},"tries":0},
-   {"ID":9000,"file_id":311,"language":"en","place":"beside","relative_path":"Arrival (2016)/Arrival (2016).en.srt","score":70,"score_parts":[],"origin":"fetched","state":"replaced","sync":{},"tries":0},
-   {"ID":9002,"file_id":311,"language":"es","place":"beside","relative_path":"Arrival (2016)/Arrival (2016).es.srt","score_parts":[],"origin":"found","state":"present","sync":{},"tries":0},
+   {"ID":9001,"CreatedAt":"2026-11-25T08:00:00Z","file_id":311,"language":"en","forced":false,"hearing_impaired":false,"place":"beside","relative_path":"Tin Harbor (2016)/Tin Harbor (2016).en.srt","site":"OpenSubtitles.com","score":85,"score_parts":[],"origin":"fetched","state":"present","sync":{},"tries":0},
+   {"ID":9000,"file_id":311,"language":"en","place":"beside","relative_path":"Tin Harbor (2016)/Tin Harbor (2016).en.srt","score":70,"score_parts":[],"origin":"fetched","state":"replaced","sync":{},"tries":0},
+   {"ID":9002,"file_id":311,"language":"es","place":"beside","relative_path":"Tin Harbor (2016)/Tin Harbor (2016).es.srt","score_parts":[],"origin":"found","state":"present","sync":{},"tries":0},
    {"ID":9003,"file_id":311,"language":"fr","place":"built_in","track_index":3,"codec":"subrip","score_parts":[],"origin":"found","state":"present","sync":{},"tries":0},
    {"ID":9004,"file_id":311,"language":"de","place":"wish","score_parts":[],"origin":"fetched","state":"wanted","sync":null,"tries":2},
-   {"ID":9005,"file_id":311,"language":"pt-BR","place":"beside","relative_path":"Arrival (2016)/Arrival (2016).pt-BR.ass","score":60,"score_parts":[],"origin":"by_hand","state":"present","sync":{"offset_ms":1500,"from_subtitle_id":8000},"tries":0},
-   {"ID":9006,"file_id":311,"language":"it","place":"beside","relative_path":"Arrival (2016)/Arrival (2016).it.sub","score":50,"score_parts":[],"origin":"fetched","state":"present","sync":{},"tries":0},
-   {"ID":9007,"file_id":311,"language":"nl","place":"beside","relative_path":"Arrival (2016)/Arrival (2016).nl.vtt","score_parts":[],"origin":"by_hand","state":"present","sync":{},"tries":0}
+   {"ID":9005,"file_id":311,"language":"pt-BR","place":"beside","relative_path":"Tin Harbor (2016)/Tin Harbor (2016).pt-BR.ass","score":60,"score_parts":[],"origin":"by_hand","state":"present","sync":{"offset_ms":1500,"from_subtitle_id":8000},"tries":0},
+   {"ID":9006,"file_id":311,"language":"it","place":"beside","relative_path":"Tin Harbor (2016)/Tin Harbor (2016).it.sub","score":50,"score_parts":[],"origin":"fetched","state":"present","sync":{},"tries":0},
+   {"ID":9007,"file_id":311,"language":"nl","place":"beside","relative_path":"Tin Harbor (2016)/Tin Harbor (2016).nl.vtt","score_parts":[],"origin":"by_hand","state":"present","sync":{},"tries":0}
   ]}]}`
 
 func titleFiles(t *testing.T) []FileView {
@@ -38,7 +38,7 @@ func defaults() Settings {
 
 func TestDecodeTitleSubtitles(t *testing.T) {
 	f := titleFiles(t)
-	if len(f) != 1 || f[0].FileID != 311 || f[0].RelativePath != "Arrival (2016)/Arrival (2016).mkv" || len(f[0].Subtitles) != 8 {
+	if len(f) != 1 || f[0].FileID != 311 || f[0].RelativePath != "Tin Harbor (2016)/Tin Harbor (2016).mkv" || len(f[0].Subtitles) != 8 {
 		t.Fatalf("decoded %+v", f)
 	}
 	r := f[0].Subtitles[0]
@@ -49,14 +49,14 @@ func TestDecodeTitleSubtitles(t *testing.T) {
 
 func TestPickForEvent(t *testing.T) {
 	files := titleFiles(t)
-	j := Job{EventID: 1, TitleID: 42, Kind: "movie", FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt"}
+	j := Job{EventID: 1, TitleID: 42, Kind: "movie", FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).en.srt"}
 	c, err := pickForEvent(files, j, defaults(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The present row is picked, not the replaced one at the same path.
-	want := Candidate{SubtitleID: 9001, FileID: 311, VideoRel: "Arrival (2016)/Arrival (2016).mkv",
-		SubRel: "Arrival (2016)/Arrival (2016).en.srt", Language: "en", Format: "srt"}
+	want := Candidate{SubtitleID: 9001, FileID: 311, VideoRel: "Tin Harbor (2016)/Tin Harbor (2016).mkv",
+		SubRel: "Tin Harbor (2016)/Tin Harbor (2016).en.srt", Language: "en", Format: "srt"}
 	if c.Score == nil || *c.Score != 85 {
 		t.Errorf("score = %v", c.Score)
 	}
@@ -65,11 +65,11 @@ func TestPickForEvent(t *testing.T) {
 		t.Errorf("got %+v, want %+v", c, want)
 	}
 	for _, bad := range []Job{
-		{TitleID: 42, Kind: "movie", FileID: 999, Path: j.Path},                                // file gone
-		{TitleID: 42, Kind: "movie", FileID: 311, Path: "Arrival (2016)/Arrival (2016).x.srt"}, // subtitle gone
-		{TitleID: 42, Kind: "movie", FileID: 311, Path: "Arrival (2016)/Arrival (2016).es.srt"},
-		{TitleID: 42, Kind: "movie", FileID: 311, Path: "Arrival (2016)/Arrival (2016).pt-BR.ass"},
-		{TitleID: 42, Kind: "movie", FileID: 311, Path: "Arrival (2016)/Arrival (2016).it.sub"},
+		{TitleID: 42, Kind: "movie", FileID: 999, Path: j.Path},                                      // file gone
+		{TitleID: 42, Kind: "movie", FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).x.srt"}, // subtitle gone
+		{TitleID: 42, Kind: "movie", FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).es.srt"},
+		{TitleID: 42, Kind: "movie", FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).pt-BR.ass"},
+		{TitleID: 42, Kind: "movie", FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).it.sub"},
 	} {
 		if _, err := pickForEvent(files, bad, defaults(), nil); !errors.Is(err, errRule) {
 			t.Errorf("%+v: err = %v, want a rule", bad, err)
@@ -165,7 +165,7 @@ func TestPickForRetry(t *testing.T) {
 	files := titleFiles(t)
 	set := defaults()
 	set.ThresholdMovies = 80 // the en.srt scores 85
-	j := Job{TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt", Tries: 1}
+	j := Job{TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).en.srt", Tries: 1}
 	if _, err := pickForEvent(files, j, set, nil); !errors.Is(err, errRule) {
 		t.Errorf("event retry over the threshold: %v", err)
 	}
@@ -184,16 +184,16 @@ func TestPickForRetry(t *testing.T) {
 func TestRenamedWhileWaiting(t *testing.T) {
 	files := titleFiles(t)
 	f := &files[0]
-	f.RelativePath = "Arrival (2016) {tmdb-329865}/Arrival (2016) Bluray.mkv"
+	f.RelativePath = "Tin Harbor (2016) {tmdb-900042}/Tin Harbor (2016) Bluray.mkv"
 	for i, r := range f.Subtitles {
 		if r.RelativePath != nil {
-			p := strings.Replace(*r.RelativePath, "Arrival (2016)/Arrival (2016)", "Arrival (2016) {tmdb-329865}/Arrival (2016) Bluray", 1)
+			p := strings.Replace(*r.RelativePath, "Tin Harbor (2016)/Tin Harbor (2016)", "Tin Harbor (2016) {tmdb-900042}/Tin Harbor (2016) Bluray", 1)
 			f.Subtitles[i].RelativePath = &p
 		}
 	}
-	hindi := "Arrival (2016) {tmdb-329865}/Arrival (2016) Bluray.hi.srt"
+	hindi := "Tin Harbor (2016) {tmdb-900042}/Tin Harbor (2016) Bluray.hi.srt"
 	f.Subtitles = append(f.Subtitles, SubRow{ID: 9008, Place: "beside", State: "present", RelativePath: &hindi, Origin: "fetched", Language: "hi"})
-	const old = "Arrival (2016)/Arrival (2016)"
+	const old = "Tin Harbor (2016)/Tin Harbor (2016)"
 	for _, c := range []struct {
 		j    Job
 		want int64 // 0: none
@@ -266,9 +266,8 @@ func scored(kind string, new14 bool, total int, parts string) func(*SubRow) {
 }
 
 // The same 18 subtitles scored by HolyArrs 1.3.32 and by 1.4.0 (their own
-// ScoreCandidate, on the testlib's Secret Invasion S01E02 WEBRip-1080p x265
-// RMTEAM and 300 Rise of an Empire WEBRip-2160p x265 MgB). With the default
-// thresholds the plugin checks the same subtitles on both, except hash
+// ScoreCandidate, on an episode, WEBRip-1080p x265, and a film, WEBRip-2160p
+// x265). With the default thresholds the plugin checks the same subtitles on both, except hash
 // matches, which 1.4.0 marks as made for this very file.
 func TestThresholdByScoring(t *testing.T) {
 	set := defaults()

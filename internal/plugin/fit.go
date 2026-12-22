@@ -568,7 +568,7 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 	}
 	// subgen's phrases lower only the minimum for one shift. Parts of the
 	// video keep the phrase minimum: a window or two that read a few
-	// hundred ms apart (Cars, at +800 ms) are not a part of their own.
+	// hundred ms apart (one film, at +800 ms) are not a part of their own.
 	oneShiftMin := minShift
 	if !words && subgenOnly(wins, counts) {
 		oneShiftMin = fitMinShiftSubgenMs

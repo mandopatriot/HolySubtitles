@@ -306,17 +306,17 @@ func score(ref []tSeg, cues []Cue) evalScore {
 func TestScorePieces(t *testing.T) {
 	w := func(ms int64, s string) tWord { return tWord{StartMs: ms, EndMs: ms + 300, Text: " " + s} }
 	ref := []tSeg{
-		{StartMs: 10_000, EndMs: 12_000, Text: "Okay, here we go.", Words: []tWord{w(10_000, "Okay,"), w(10_500, "here"), w(11_000, "we"), w(11_500, "go.")}},
-		{StartMs: 40_000, EndMs: 41_000, Text: "Speed.", Words: []tWord{w(40_000, "Speed.")}},
-		{StartMs: 80_000, EndMs: 82_000, Text: "I am lightning.", Words: []tWord{w(80_000, "I"), w(80_300, "am"), w(80_600, "lightning.")}},
+		{StartMs: 10_000, EndMs: 12_000, Text: "Well, that was quick.", Words: []tWord{w(10_000, "Well,"), w(10_500, "that"), w(11_000, "was"), w(11_500, "quick.")}},
+		{StartMs: 40_000, EndMs: 41_000, Text: "Careful.", Words: []tWord{w(40_000, "Careful.")}},
+		{StartMs: 80_000, EndMs: 82_000, Text: "I am waiting.", Words: []tWord{w(80_000, "I"), w(80_300, "am"), w(80_600, "waiting.")}},
 	}
 	cues := []Cue{
-		{StartMs: 9_000, EndMs: 12_000, Text: "Okay, here we go."}, // 1 s early
-		{StartMs: 30_000, EndMs: 31_000, Text: "you"},              // false
-		{StartMs: 40_200, EndMs: 41_000, Text: "Speed."},           // 0.2 s late
+		{StartMs: 9_000, EndMs: 12_000, Text: "Well, that was quick."}, // 1 s early
+		{StartMs: 30_000, EndMs: 31_000, Text: "you"},                  // false
+		{StartMs: 40_200, EndMs: 41_000, Text: "Careful."},             // 0.2 s late
 	}
 	s := score(ref, cues)
-	if s.lines != 3 || len(s.missed) != 1 || !strings.Contains(s.missed[0], "lightning") {
+	if s.lines != 3 || len(s.missed) != 1 || !strings.Contains(s.missed[0], "waiting") {
 		t.Errorf("lines %d, missed %v", s.lines, s.missed)
 	}
 	if len(s.falses) != 1 || !strings.Contains(s.falses[0], "you") {

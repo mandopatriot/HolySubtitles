@@ -486,7 +486,7 @@ func TestBuildSRTSplitsAtSentences(t *testing.T) {
 // A segment a little too long for one cue splits into two balanced cues,
 // not a full one and a word left alone.
 func TestBuildSRTBalancedSplit(t *testing.T) {
-	text := "What other choice was there when you kept disappearing as if you were never really here"
+	text := "That small harbor was empty till the last thunderstorm as it had gone south before noon"
 	var ws []tWord
 	at := int64(5_000)
 	for _, w := range strings.Fields(text) {
@@ -514,7 +514,7 @@ func TestJoinText(t *testing.T) {
 		{"你好", "世界", "你好世界"},
 		{"こんにちは。", "元気？", "こんにちは。 元気？"}, // the 。 is not Han: a space
 		{"それは", "カメラ", "それはカメラ"},
-		{"And silly me,", "I thought", "And silly me, I thought"},
+		{"And lucky us,", "we agreed", "And lucky us, we agreed"},
 		{"Hello", "世界", "Hello 世界"},
 	} {
 		if got := joinText(c[0], c[1]); got != c[2] {

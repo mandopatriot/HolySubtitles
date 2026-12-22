@@ -39,7 +39,7 @@ type searchRig struct {
 func newSearchRig(t *testing.T, tracks ...media.Track) *searchRig {
 	t.Helper()
 	lib, shows := t.TempDir(), t.TempDir()
-	p := filepath.Join(lib, "Arrival (2016)/Arrival (2016).mkv")
+	p := filepath.Join(lib, "Tin Harbor (2016)/Tin Harbor (2016).mkv")
 	touch(t, p)
 	touch(t, filepath.Join(shows, "S/S01E01.mkv"))
 	fi, _ := os.Stat(p)
@@ -52,7 +52,7 @@ func newSearchRig(t *testing.T, tracks ...media.Track) *searchRig {
 	}
 	r.s = &searcher{set: set, folders: []Folder{{"movies", lib}, {"shows", shows}}, tracks: newTrackCache(open), wait: searchWait,
 		logf: func(f string, a ...any) { fmt.Fprintf(r.log, f+"\n", a...) }}
-	r.ask = searchAsk{Kind: "movie", Title: "Arrival", Languages: []string{"en"}, FileID: 4182, Folder: "movies", Path: "Arrival (2016)/Arrival (2016).mkv"}
+	r.ask = searchAsk{Kind: "movie", Title: "Tin Harbor", Languages: []string{"en"}, FileID: 4182, Folder: "movies", Path: "Tin Harbor (2016)/Tin Harbor (2016).mkv"}
 	return r
 }
 

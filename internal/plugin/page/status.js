@@ -161,7 +161,7 @@
   });
   // fileName is a row's file name: a button opening its title where
   // HolyArrs can do that (1.4.0 and newer), else plain text.
-  // fileName names a row: by label ("Secret Invasion · S01E04 · Beloved")
+  // fileName names a row: by label ("Night Ferry · S01E04 · Undertow")
   // when the plugin has one, else by file; the file name shows on hover.
   function fileName(file, titleID, label) {
     var name, text = label || compact(file);

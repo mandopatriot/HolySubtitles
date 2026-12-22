@@ -27,8 +27,8 @@ func menuApp(t *testing.T, set Settings) (*app, *syncBuf, *atomic.Int32, *time.T
 			return
 		}
 		titles := map[string]string{
-			"/api/v1/titles/42": `{"id":42,"kind":"movie","name":"Arrival","ids":{}}`,
-			"/api/v1/titles/43": `{"id":43,"kind":"show","name":"Severance"}`,
+			"/api/v1/titles/42": `{"id":42,"kind":"movie","name":"Tin Harbor","ids":{}}`,
+			"/api/v1/titles/43": `{"id":43,"kind":"show","name":"Night Ferry"}`,
 			"/api/v1/titles/7":  `{"id":7,"kind":"artist","name":"Someone"}`,
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/v1/titles/") && !strings.HasSuffix(r.URL.Path, "/subtitles") {
@@ -65,7 +65,7 @@ func TestMenuCheck(t *testing.T) {
 	if len(a.st.Pending) != 1 || a.st.Pending[0] != (Job{TitleID: 42, Manual: true}) {
 		t.Errorf("queued %+v, want one whole-title check of 42", a.st.Pending)
 	}
-	if !strings.Contains(log.String(), "title 42 (Arrival): its subtitles are queued for a check from its menu") {
+	if !strings.Contains(log.String(), "title 42 (Tin Harbor): its subtitles are queued for a check from its menu") {
 		t.Errorf("log:\n%s", log)
 	}
 	// Queued: asked again, it is not queued twice, and HolyArrs isn't asked.

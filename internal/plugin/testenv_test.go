@@ -89,7 +89,7 @@ func TestProtectedBy(t *testing.T) {
 	for out, want := range map[string]string{
 		"/lib/Movies/x":        "/lib",
 		"/srv/media":           "/srv/media",
-		"/mnt/films/Cars/out":  "/mnt/films",
+		"/mnt/films/Film/out":  "/mnt/films",
 		"/mnt/filmsx/out":      "",
 		"/tmp/whisper-results": "",
 	} {
@@ -141,7 +141,7 @@ func TestProtectedBySymlinks(t *testing.T) {
 	for out, want := range map[string]string{
 		filepath.Join(root, "to-lib"):             rlib,
 		filepath.Join(root, "to-lib", "new", "x"): rlib,
-		filepath.Join(root, "to-prot", "Cars"):    rprot,
+		filepath.Join(root, "to-prot", "Film"):    rprot,
 		prot:                                      rprot,
 		free:                                      "",
 		filepath.Join(free, "new"):                "",

@@ -25,8 +25,8 @@ func TestReadEventFixtures(t *testing.T) {
 		skip string // part of the skip reason; "" for a job
 	}
 	wants := []want{
-		{job: &Job{EventID: 5120, TitleID: 42, Kind: "movie", FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt"}},
-		{job: &Job{EventID: 5121, TitleID: 77, Kind: "episode", FileID: 902, Path: "Secret Invasion (2023)/Season 01/Secret Invasion (2023) - S01E01.en.srt"}},
+		{job: &Job{EventID: 5120, TitleID: 42, Kind: "movie", FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).en.srt"}},
+		{job: &Job{EventID: 5121, TitleID: 77, Kind: "episode", FileID: 902, Path: "Night Ferry (2023)/Season 01/Night Ferry (2023) - S01E01.en.srt"}},
 		{skip: "subtitle_failed"},
 		{skip: "subtitle_site_paused"},
 		{skip: "test event"},

@@ -422,8 +422,8 @@ func TestRefreshPageAsk(t *testing.T) {
 // site's subtitle: the ones the refresh actions would touch at the default
 // thresholds are all far off. "Far off" is the evaluation's own measure,
 // most lines over a second from where the released subtitle sits; for
-// the titles whose release it couldn't place (ER, Kim's Convenience,
-// Spirited Away), the audio's: the windows' median over a second off.
+// the titles whose release it couldn't place (unknown in the data), the
+// audio's: the windows' median over a second off.
 // And no subtitle left within 0.3 s, or a released one left alone a
 // little early, is on the list at all.
 func TestRefreshOnEvaluation(t *testing.T) {
@@ -489,7 +489,7 @@ func TestRefreshOnEvaluation(t *testing.T) {
 			t.Logf("would refresh: %s, score %d (%s); %.0f%% of lines within 1 s, median %.0f ms off, windows' median %.0f ms",
 				what, s.Score, s.Why, r.In1000, r.Med, median(errs))
 		}
-		odd := r.Unknown || strings.HasPrefix(r.Title, "ER (1994)") || strings.HasPrefix(r.Title, "My Hero Academia")
+		odd := r.Unknown || r.Title == "title 10" || r.Title == "title 21" // placed, but not for sure
 		good := r.Med <= 300 || r.Variant == "as is" && r.Result != "sync" && r.In1000 >= 90
 		if !odd && good && s.Sure != "none" && s.Score < refreshBelow {
 			listedGood++

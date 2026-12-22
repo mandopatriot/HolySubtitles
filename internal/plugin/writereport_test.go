@@ -248,42 +248,42 @@ func TestRunJobReferencesWritten(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	copyTo("ref_written.srt", "Arrival (2016)/Arrival (2016).fr.srt")
-	copyTo("ref_reference.srt", "Arrival (2016)/Arrival (2016).nl.srt")
+	copyTo("ref_written.srt", "Tin Harbor (2016)/Tin Harbor (2016).fr.srt")
+	copyTo("ref_reference.srt", "Tin Harbor (2016)/Tin Harbor (2016).nl.srt")
 	a.reports.putWrite(&writeReport{FileID: 311, Language: "fr", Lines: 8})
 	str := func(s string) *string { return &s }
 	made := madeTranscribed
-	files := []FileView{{FileID: 311, RelativePath: "Arrival (2016)/Arrival (2016).mkv", Subtitles: []SubRow{
-		{ID: 1, Language: "de", Place: "beside", State: "present", RelativePath: str("Arrival (2016)/Arrival (2016).de.srt"), Made: &made},
-		{ID: 2, Language: "es", Place: "beside", State: "present", RelativePath: str("Arrival (2016)/Arrival (2016).es.srt"), Forced: true},
-		{ID: 3, Language: "nl", Place: "beside", State: "present", RelativePath: str("Arrival (2016)/Arrival (2016).nl.srt")},
-		{ID: 4, Language: "fr", Place: "beside", State: "present", RelativePath: str("Arrival (2016)/Arrival (2016).fr.srt"), Made: &made},
+	files := []FileView{{FileID: 311, RelativePath: "Tin Harbor (2016)/Tin Harbor (2016).mkv", Subtitles: []SubRow{
+		{ID: 1, Language: "de", Place: "beside", State: "present", RelativePath: str("Tin Harbor (2016)/Tin Harbor (2016).de.srt"), Made: &made},
+		{ID: 2, Language: "es", Place: "beside", State: "present", RelativePath: str("Tin Harbor (2016)/Tin Harbor (2016).es.srt"), Forced: true},
+		{ID: 3, Language: "nl", Place: "beside", State: "present", RelativePath: str("Tin Harbor (2016)/Tin Harbor (2016).nl.srt")},
+		{ID: 4, Language: "fr", Place: "beside", State: "present", RelativePath: str("Tin Harbor (2016)/Tin Harbor (2016).fr.srt"), Made: &made},
 	}}}
-	j := Job{TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).fr.srt", Kind: "movie"}
+	j := Job{TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).fr.srt", Kind: "movie"}
 	a.referenceWritten(files, j)
 	rep, ok := a.reports.getWrite(311, "fr")
-	if !ok || rep.Ref == nil || rep.Ref.Language != "nl" || rep.Ref.File != "Arrival (2016).nl.srt" || rep.Ref.RunOns != 3 {
+	if !ok || rep.Ref == nil || rep.Ref.Language != "nl" || rep.Ref.File != "Tin Harbor (2016).nl.srt" || rep.Ref.RunOns != 3 {
 		t.Fatalf("report %+v %v", rep, ok)
 	}
-	if rep.SHA256 != fingerprint(t, filepath.Join(lib, "Arrival (2016)/Arrival (2016).fr.srt")) {
+	if rep.SHA256 != fingerprint(t, filepath.Join(lib, "Tin Harbor (2016)/Tin Harbor (2016).fr.srt")) {
 		t.Errorf("fingerprint %q", rep.SHA256)
 	}
 	// A second event changes nothing; a person's subtitle's event never
 	// adds one.
-	os.Remove(filepath.Join(lib, "Arrival (2016)/Arrival (2016).nl.srt"))
+	os.Remove(filepath.Join(lib, "Tin Harbor (2016)/Tin Harbor (2016).nl.srt"))
 	a.referenceWritten(files, j)
-	a.referenceWritten(files, Job{TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).nl.srt"})
+	a.referenceWritten(files, Job{TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).nl.srt"})
 	if again, _ := a.reports.getWrite(311, "fr"); again.Ref == nil || again.Ref.RunOns != 3 {
 		t.Errorf("after: %+v", again.Ref)
 	}
 	// A forced written subtitle holds only some lines on purpose: never
 	// compared, or every stretch would read as dialogue missing.
-	copyTo("ref_reference.srt", "Arrival (2016)/Arrival (2016).nl.srt")
+	copyTo("ref_reference.srt", "Tin Harbor (2016)/Tin Harbor (2016).nl.srt")
 	a.reports.putWrite(&writeReport{FileID: 311, Language: "it"})
-	copyTo("ref_written.srt", "Arrival (2016)/Arrival (2016).it.srt")
+	copyTo("ref_written.srt", "Tin Harbor (2016)/Tin Harbor (2016).it.srt")
 	forced := append(files[0].Subtitles[:0:0], files[0].Subtitles...)
-	forced = append(forced, SubRow{ID: 5, Language: "it", Place: "beside", State: "present", RelativePath: str("Arrival (2016)/Arrival (2016).it.srt"), Made: &made, Forced: true})
-	a.referenceWritten([]FileView{{FileID: 311, RelativePath: files[0].RelativePath, Subtitles: forced}}, Job{TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).it.srt"})
+	forced = append(forced, SubRow{ID: 5, Language: "it", Place: "beside", State: "present", RelativePath: str("Tin Harbor (2016)/Tin Harbor (2016).it.srt"), Made: &made, Forced: true})
+	a.referenceWritten([]FileView{{FileID: 311, RelativePath: files[0].RelativePath, Subtitles: forced}}, Job{TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).it.srt"})
 	if rep, _ := a.reports.getWrite(311, "it"); rep == nil || rep.Ref != nil {
 		t.Errorf("forced written subtitle compared: %+v", rep)
 	}

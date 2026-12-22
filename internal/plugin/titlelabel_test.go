@@ -16,13 +16,13 @@ import (
 func TestLabeler(t *testing.T) {
 	ctx := context.Background()
 	ft := &fakeTitle{row: siteRow(), kind: "show", version: "Main",
-		episodes: []EpisodeInfo{{ID: 77, Season: 1, Episode: 4, Name: "Beloved"}}}
+		episodes: []EpisodeInfo{{ID: 77, Season: 1, Episode: 4, Name: "Undertow"}}}
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	var logged []string
 	l := newLabeler(ft.server(t), func() time.Time { return now }, func(f string, a ...any) { logged = append(logged, f) })
 	// An episode's file: the show, the episode, and no "Main" for the only
 	// Version. A file the title doesn't have: the show alone.
-	if got := l.label(ctx, 7, 70, ""); got != "Film · S01E04 · Beloved" {
+	if got := l.label(ctx, 7, 70, ""); got != "Film · S01E04 · Undertow" {
 		t.Errorf("episode: %q", got)
 	}
 	if got := l.label(ctx, 7, 0, ""); got != "Film" {
@@ -30,10 +30,10 @@ func TestLabeler(t *testing.T) {
 	}
 	// A row from before 2.1, with no file id: its file name's SxxEyy finds
 	// the episode; one the show doesn't have keeps the show's name.
-	if got := l.label(ctx, 7, 0, "Film (2023) - S01E04 - Beloved [WEBRip-1080p]-GRP.en.hi.srt"); got != "Film · S01E04 · Beloved" {
+	if got := l.label(ctx, 7, 0, "Film (2023) - S01E04 - Undertow [WEBRip-1080p]-GRP.en.hi.srt"); got != "Film · S01E04 · Undertow" {
 		t.Errorf("by SxxEyy: %q", got)
 	}
-	if got := l.label(ctx, 7, 0, "Film.s1e4.mkv"); got != "Film · S01E04 · Beloved" {
+	if got := l.label(ctx, 7, 0, "Film.s1e4.mkv"); got != "Film · S01E04 · Undertow" {
 		t.Errorf("by s1e4: %q", got)
 	}
 	// Two Versions of the episode: an old row finds its own video by its
@@ -41,10 +41,10 @@ func TestLabeler(t *testing.T) {
 	ft.version, ft.extra = "Main", []FileView{{FileID: 71, ItemID: 77, VersionLabel: "4K", RelativePath: "Film/Film - S01E04 - 2160p.mkv"}}
 	now = now.Add(labelTTL)
 	for f, want := range map[string]string{
-		"Film.en.srt":                     "Film · S01E04 · Beloved · Main",
-		"Film - S01E04 - 2160p.en.hi.srt": "Film · S01E04 · Beloved · 4K",
-		"Film - S01E04 - 2160p.mkv":       "Film · S01E04 · Beloved · 4K",
-		"Other - S01E04 - x.srt":          "Film · S01E04 · Beloved",
+		"Film.en.srt":                     "Film · S01E04 · Undertow · Main",
+		"Film - S01E04 - 2160p.en.hi.srt": "Film · S01E04 · Undertow · 4K",
+		"Film - S01E04 - 2160p.mkv":       "Film · S01E04 · Undertow · 4K",
+		"Other - S01E04 - x.srt":          "Film · S01E04 · Undertow",
 		"Filmx.en.srt":                    "Film",
 	} {
 		if got := l.label(ctx, 7, 0, f); got != want {
@@ -64,14 +64,14 @@ func TestLabeler(t *testing.T) {
 	if got := l.label(ctx, 7, 0, "Film.x.en.srt"); got != "Film" {
 		t.Errorf("ambiguous longer name: %q", got)
 	}
-	if got := l.label(ctx, 7, 0, "Film.en.srt"); got != "Film · S01E04 · Beloved · Main" {
+	if got := l.label(ctx, 7, 0, "Film.en.srt"); got != "Film · S01E04 · Undertow · Main" {
 		t.Errorf("shorter name still: %q", got)
 	}
 	ft.version, ft.extra = "", nil
 	// Numbers two episodes share name neither.
-	ft.episodes = append(ft.episodes, EpisodeInfo{ID: 78, Season: 1, Episode: 5, Name: "Harvest"}, EpisodeInfo{ID: 79, Season: 1, Episode: 5, Name: "Extra"})
+	ft.episodes = append(ft.episodes, EpisodeInfo{ID: 78, Season: 1, Episode: 5, Name: "Leeway"}, EpisodeInfo{ID: 79, Season: 1, Episode: 5, Name: "Extra"})
 	now = now.Add(labelTTL)
-	if got := l.label(ctx, 7, 0, "Film - S01E05 - Harvest.srt"); got != "Film" {
+	if got := l.label(ctx, 7, 0, "Film - S01E05 - Leeway.srt"); got != "Film" {
 		t.Errorf("shared numbers: %q", got)
 	}
 	ft.episodes = ft.episodes[:1]
@@ -84,7 +84,7 @@ func TestLabeler(t *testing.T) {
 	// Kept a while: HolyArrs isn't asked again.
 	gets := ft.gets.Load()
 	ft.kind = "movie"
-	if got := l.label(ctx, 7, 70, ""); got != "Film · S01E04 · Beloved" || ft.gets.Load() != gets {
+	if got := l.label(ctx, 7, 70, ""); got != "Film · S01E04 · Undertow" || ft.gets.Load() != gets {
 		t.Errorf("kept: %q, %d reads", got, ft.gets.Load()-gets)
 	}
 	// Read again later: a movie is named by its title.
@@ -111,7 +111,7 @@ func TestLabeler(t *testing.T) {
 	}
 	ft.filesFail = false
 	now = now.Add(labelFailTTL)
-	if got := l.label(ctx, 7, 70, ""); got != "Film · S01E04 · Beloved" {
+	if got := l.label(ctx, 7, 70, ""); got != "Film · S01E04 · Undertow" {
 		t.Errorf("files again: %q", got)
 	}
 	if got := (*labeler)(nil).label(ctx, 7, 70, ""); got != "" {
@@ -132,15 +132,15 @@ func TestVersionCount(t *testing.T) {
 func TestStatusAndReportLabels(t *testing.T) {
 	ctx := context.Background()
 	a, ft, _ := oneRig(t, siteRow())
-	ft.kind, ft.episodes = "show", []EpisodeInfo{{ID: 77, Season: 1, Episode: 4, Name: "Beloved"}}
+	ft.kind, ft.episodes = "show", []EpisodeInfo{{ID: 77, Season: 1, Episode: 4, Name: "Undertow"}}
 	a.status.addSync(syncEntry{At: 1, TitleID: 7, FileID: 70, SubtitleID: 700, Language: "en", File: "Film.en.srt", Outcome: "left alone"})
 	d := a.statusData().(statusData)
-	if len(d.Syncs) != 1 || d.Syncs[0].Label != "Film · S01E04 · Beloved" {
+	if len(d.Syncs) != 1 || d.Syncs[0].Label != "Film · S01E04 · Undertow" {
 		t.Errorf("syncs: %+v", d.Syncs)
 	}
 	a.reports.put(&syncReport{SubtitleID: 700, TitleID: 7, FileID: 70, Language: "en", File: "Film.en.srt", Outcome: "left alone"})
 	f := a.pages.ask(ctx, "report-700.js")
-	if f.Status != 200 || !strings.Contains(string(f.Body), `"label":"Film · S01E04 · Beloved"`) {
+	if f.Status != 200 || !strings.Contains(string(f.Body), `"label":"Film · S01E04 · Undertow"`) {
 		t.Errorf("report: %d %s", f.Status, f.Body)
 	}
 	// A transcription is named once its written report knows the title.
@@ -149,10 +149,10 @@ func TestStatusAndReportLabels(t *testing.T) {
 		t.Errorf("unsaved make: %+v", d.Makes)
 	}
 	a.reports.putWrite(&writeReport{FileID: 70, TitleID: 7, Language: "en", File: "Film.mkv"})
-	if d := a.statusData().(statusData); len(d.Makes) != 1 || d.Makes[0].Label != "Film · S01E04 · Beloved" {
+	if d := a.statusData().(statusData); len(d.Makes) != 1 || d.Makes[0].Label != "Film · S01E04 · Undertow" {
 		t.Errorf("saved make: %+v", d.Makes)
 	}
-	if f := a.pages.ask(ctx, "report-write-70-en.js"); !strings.Contains(string(f.Body), `"label":"Film · S01E04 · Beloved"`) {
+	if f := a.pages.ask(ctx, "report-write-70-en.js"); !strings.Contains(string(f.Body), `"label":"Film · S01E04 · Undertow"`) {
 		t.Errorf("written report: %s", f.Body)
 	}
 	// Only served: the saved report has no label.
@@ -171,10 +171,10 @@ func TestWrittenNotedWithSyncOff(t *testing.T) {
 	if a.written == nil {
 		t.Fatal("no queue with sync off")
 	}
-	a.handleLine([]byte(arrivalLine))
+	a.handleLine([]byte(movieLine))
 	select {
 	case j := <-a.written:
-		if j.TitleID != 42 || j.FileID != 311 || j.Path != "Arrival (2016)/Arrival (2016).en.srt" {
+		if j.TitleID != 42 || j.FileID != 311 || j.Path != "Tin Harbor (2016)/Tin Harbor (2016).en.srt" {
 			t.Errorf("job %+v", j)
 		}
 	default:
@@ -201,9 +201,9 @@ func TestNoteWrittenNoServer(t *testing.T) {
 	t.Cleanup(whisper.Close)
 	str := func(s string) *string { return &s }
 	made := madeTranscribed
-	files := []FileView{{FileID: 311, RelativePath: "Arrival (2016)/Arrival (2016).mkv", Subtitles: []SubRow{
-		{ID: 3, Language: "nl", Place: "beside", State: "present", RelativePath: str("Arrival (2016)/Arrival (2016).nl.srt")},
-		{ID: 4, Language: "fr", Place: "beside", State: "present", RelativePath: str("Arrival (2016)/Arrival (2016).fr.srt"), Made: &made},
+	files := []FileView{{FileID: 311, RelativePath: "Tin Harbor (2016)/Tin Harbor (2016).mkv", Subtitles: []SubRow{
+		{ID: 3, Language: "nl", Place: "beside", State: "present", RelativePath: str("Tin Harbor (2016)/Tin Harbor (2016).nl.srt")},
+		{ID: 4, Language: "fr", Place: "beside", State: "present", RelativePath: str("Tin Harbor (2016)/Tin Harbor (2016).fr.srt"), Made: &made},
 	}}}
 	ha := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/42/subtitles" {
@@ -218,18 +218,18 @@ func TestNoteWrittenNoServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	lib := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(lib, "Arrival (2016)"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(lib, "Tin Harbor (2016)"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// An empty video: locating checks it is there, and anything that read
 	// its audio would fail on it.
-	touch(t, filepath.Join(lib, "Arrival (2016)/Arrival (2016).mkv"))
-	for src, rel := range map[string]string{"ref_written.srt": "Arrival (2016).fr.srt", "ref_reference.srt": "Arrival (2016).nl.srt"} {
+	touch(t, filepath.Join(lib, "Tin Harbor (2016)/Tin Harbor (2016).mkv"))
+	for src, rel := range map[string]string{"ref_written.srt": "Tin Harbor (2016).fr.srt", "ref_reference.srt": "Tin Harbor (2016).nl.srt"} {
 		b, err := os.ReadFile(filepath.Join("testdata", src))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(lib, "Arrival (2016)", rel), b, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(lib, "Tin Harbor (2016)", rel), b, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -245,7 +245,7 @@ func TestNoteWrittenNoServer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); a.noteWritten(ctx) }()
-	a.written <- Job{EventID: 1, TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).fr.srt", Kind: "movie"}
+	a.written <- Job{EventID: 1, TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).fr.srt", Kind: "movie"}
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("log:\n%s", log.String())
@@ -260,7 +260,7 @@ func TestNoteWrittenNoServer(t *testing.T) {
 	if n := whisperHits.Load() - before; n != 0 {
 		t.Errorf("the Whisper server was called %d times", n)
 	}
-	if !strings.Contains(log.String(), "written report compared with Arrival (2016).nl.srt") {
+	if !strings.Contains(log.String(), "written report compared with Tin Harbor (2016).nl.srt") {
 		t.Errorf("no reference check in the log:\n%s", log.String())
 	}
 }

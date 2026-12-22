@@ -255,7 +255,7 @@ func TestFitSubgenMinimum(t *testing.T) {
 		}
 	}
 	// Two windows heard 800 ms off the rest are not a part of their own:
-	// parts keep the 1000 ms phrase minimum (Cars, read by subgen).
+	// parts keep the 1000 ms phrase minimum (a film read by subgen).
 	w := marked(2500)
 	off := hear(cues, filmMs, 1, 3300, "en", 7)
 	for _, i := range []int{4, 5} {
@@ -519,8 +519,8 @@ func TestFitWordTimings(t *testing.T) {
 	}
 	// Nor does one that heard only lines too short to match, without words
 	// (a server answering "I'm sorry." with its segment alone): words, and
-	// the 900 ms offset is fixed. Angel Has Fallen, Saint Maud and Chernobyl
-	// fell back to phrases on such windows ("Roger.", "I'm sorry.").
+	// the 900 ms offset is fixed. Two films and an episode fell back to
+	// phrases on such windows ("Roger.", "I'm sorry.").
 	for _, short := range [][]string{{"Roger."}, {"I'm sorry."}, {"Scandinavia", "Oh no."}} {
 		w = hearWords(cues, filmMs, 1, 900, "en", 14)
 		w[5].Tr.Words = false

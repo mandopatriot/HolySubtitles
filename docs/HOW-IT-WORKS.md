@@ -301,8 +301,8 @@ renamed in HolyArrs while its sync waits is still checked, under its new name.
   Subtitles subgen writes start earlier than its phrases read for sync:
   its whisper.cpp segments run back to back with no gap, so a
   line that follows a pause starts in the silence before it. On one episode
-  (Secret Invasion S01E02) 30% of written lines started more than half a
-  second early, and the median line was 0.31 seconds off.
+  30% of written lines started more than half a second early, and the median
+  line was 0.31 seconds off.
   Subtitles written from other servers' phrase timings can be up to half a
   second off too.
 
@@ -462,7 +462,7 @@ this upload is listed as queued behind another client's task, or when
 another client's task of at least 10 minutes of audio is running (a whole
 film sent by Bazarr, say), beside this upload or ahead of it. `/status` is
 read again every 2 minutes. The log names the other task by file name and
-length only: `Whisper server busy with a long job (Sleepy Hollow
+length only: `Whisper server busy with a long job (Old Mill Road
 (1999).mkv, 1h44m10s of audio), waiting; this upload has waited 10m0s, at
 most 1h15m0s`.
 
@@ -484,7 +484,7 @@ the title's name and a **Check now** button, which queues every subtitle
 HolyArrs saved for that title for a check, as **Check these titles** does:
 the score threshold doesn't apply, and every other rule does. The status
 page shows how each one went, and the log says
-`title 42 (Arrival): its subtitles are queued for a check from its menu`.
+`title 42 (Tin Harbor): its subtitles are queued for a check from its menu`.
 
 - Only the button queues anything; opening or reloading the page doesn't.
 - A title already waiting or being checked isn't queued again, and one
@@ -504,7 +504,7 @@ page shows how each one went, and the log says
 
 Under **One at a time**, the page also lists the title's subtitles, each
 it can check with its own **Check** button. For a show that is every
-episode's, in episode order and named like `S01E04 · Beloved` (up to 500;
+episode's, in episode order and named like `S01E04 · Undertow` (up to 500;
 **Check now** covers any past that), so one episode can be checked
 without the whole show: HolyArrs offers plugin pages on a movie's or
 show's menu, not an episode's (asked for in HolyArrs/HolyArrs#2516). Each
@@ -515,7 +515,7 @@ without it, a row is named by its video's Version when the title has
 several, or else by the video's file name. A title with one Version never
 shows its name ("Main" tells nothing apart). Recent syncs on the status
 page and each report are named the same way, such as
-`Secret Invasion · S01E04 · Beloved`, from the same HolyArrs routes; each
+`Night Ferry · S01E04 · Undertow`, from the same HolyArrs routes; each
 title's names are kept 10 minutes. A subtitle that can't be
 checked has no **Check** button and a tag saying why: HolyArrs didn't
 save it, its timing was already changed, or it was written from the
@@ -715,8 +715,7 @@ checks of their subtitles and 11 shifted, frame-rate and break versions):
 subtitles left within 0.3 s of the speech scored 81 or more, released ones
 left a little early 72 or more, none of them listed, and ones left over a
 second off 53 or less. That leaves out four titles whose released subtitle
-couldn't be placed for sure (ER, Kim's Convenience, My Hero Academia and
-Spirited Away). Written ones, on 12 titles, scored 73 to 100.
+couldn't be placed for sure. Written ones, on 12 titles, scored 73 to 100.
 
 ### Refreshing from the list
 

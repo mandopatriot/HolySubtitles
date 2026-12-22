@@ -55,10 +55,10 @@ func (c *countReader) Read(p []byte) (int, error) {
 // The tasks are read from a real-shaped /status many times the size cap,
 // and reading stops right after them, before the history's text.
 func TestReadStatusTasks(t *testing.T) {
-	body := statusBody([]map[string]any{task("Sleepy Hollow (1999).mkv", "active", 6250), task("window-1.mka", "queued", 120)}, 3*statusMaxBytes)
+	body := statusBody([]map[string]any{task("Old Mill Road (1999).mkv", "active", 6250), task("window-1.mka", "queued", 120)}, 3*statusMaxBytes)
 	cr := &countReader{r: strings.NewReader(body)}
 	tasks, ok := readStatusTasks(io.LimitReader(cr, statusMaxBytes))
-	if !ok || len(tasks) != 2 || tasks[0].Filename != "Sleepy Hollow (1999).mkv" || tasks[0].VideoDuration != 6250 || tasks[1].Status != "queued" {
+	if !ok || len(tasks) != 2 || tasks[0].Filename != "Old Mill Road (1999).mkv" || tasks[0].VideoDuration != 6250 || tasks[1].Status != "queued" {
 		t.Fatalf("got %+v, %t", tasks, ok)
 	}
 	if cr.n > 64<<10 {
@@ -96,15 +96,15 @@ func TestBusyWith(t *testing.T) {
 		{"idle", nil, false, ""},
 		{"only ours, active", []statusTask{st(ours, "active", 120)}, false, ""},
 		{"only ours, queued", []statusTask{st(ours, "queued", 120)}, false, ""},
-		{"ours queued behind a film", []statusTask{st("Sleepy Hollow (1999).mkv", "active", 6250), st(ours, "queued", 120)}, true, "Sleepy Hollow (1999).mkv, 1h44m10s of audio"},
+		{"ours queued behind a film", []statusTask{st("Old Mill Road (1999).mkv", "active", 6250), st(ours, "queued", 120)}, true, "Old Mill Road (1999).mkv, 1h44m10s of audio"},
 		{"ours queued behind a short task", []statusTask{st("clip.mka", "active", 30), st(ours, "queued", 120)}, true, "clip.mka, 30s of audio"},
-		{"ours not listed yet, film active", []statusTask{st("Sleepy Hollow (1999).mkv", "active", 6250)}, true, "Sleepy Hollow (1999).mkv, 1h44m10s of audio"},
+		{"ours not listed yet, film active", []statusTask{st("Old Mill Road (1999).mkv", "active", 6250)}, true, "Old Mill Road (1999).mkv, 1h44m10s of audio"},
 		{"ours not listed yet, a short task active", []statusTask{st("clip.mka", "active", 30)}, false, ""},
 		{"exactly 10 minutes is long", []statusTask{st(ours, "active", 120), st("ten.mkv", "active", 600)}, true, "ten.mkv, 10m0s of audio"},
 		{"the active long job counts, not a longer queued one", []statusTask{st(ours, "active", 120), st("Episode.mkv", "active", 2700), st("Film.mkv", "queued", 7200)}, true, "Episode.mkv, 45m0s of audio"},
-		{"ours active beside a film", []statusTask{st(ours, "active", 120), st("Sleepy Hollow (1999).mkv", "active", 6250)}, true, "Sleepy Hollow (1999).mkv, 1h44m10s of audio"},
+		{"ours active beside a film", []statusTask{st(ours, "active", 120), st("Old Mill Road (1999).mkv", "active", 6250)}, true, "Old Mill Road (1999).mkv, 1h44m10s of audio"},
 		{"ours active, a short task beside it", []statusTask{st(ours, "active", 120), st("clip.mka", "active", 30)}, false, ""},
-		{"ours active, a film queued after it", []statusTask{st(ours, "active", 120), st("Sleepy Hollow (1999).mkv", "queued", 6250)}, false, ""},
+		{"ours active, a film queued after it", []statusTask{st(ours, "active", 120), st("Old Mill Road (1999).mkv", "queued", 6250)}, false, ""},
 		{"a name cleaned for the log", []statusTask{st("evil\nFAKE LOG LINE\x1b[31m.mkv", "active", 6000)}, true, "evilFAKE LOG LINE[31m.mkv, 1h40m0s of audio"},
 		{"finished tasks don't count", []statusTask{st(ours, "active", 120), st("old.mkv", "completed", 6250)}, false, ""},
 	}
@@ -183,7 +183,7 @@ func busyWhisper(t *testing.T, srv *busyServer, max time.Duration) (*Whisper, *[
 }
 
 func queuedBehindFilm(ours string) (string, bool) {
-	return statusBody([]map[string]any{task("Sleepy Hollow (1999).mkv", "active", 6250), task(ours, "queued", 120)}, 200<<10), true
+	return statusBody([]map[string]any{task("Old Mill Road (1999).mkv", "active", 6250), task(ours, "queued", 120)}, 200<<10), true
 }
 
 // Queued behind another client's film, the upload waits past its limit
@@ -197,7 +197,7 @@ func TestUploadWaitsWhileServerBusy(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(*logs) != 1 || !strings.Contains((*logs)[0], "window at 01:33:00: Whisper server busy with a long job (Sleepy Hollow (1999).mkv, 1h44m10s of audio), waiting") {
+	if len(*logs) != 1 || !strings.Contains((*logs)[0], "window at 01:33:00: Whisper server busy with a long job (Old Mill Road (1999).mkv, 1h44m10s of audio), waiting") {
 		t.Errorf("log %q", *logs)
 	}
 	for _, l := range *logs {

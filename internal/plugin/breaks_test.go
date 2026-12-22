@@ -806,7 +806,7 @@ func TestCutBetween(t *testing.T) {
 
 	// Sound notes just before the break go with the part after.
 	cues = []Cue{sec(0, 2), sec(3, 5), sec(12, 14), sec(15, 17), sec(18, 19), sec(26, 28)}
-	cues[2].Text, cues[3].Text, cues[4].Text = "(CHUCKLES)", "<i>[sighs]</i>", "So, how long have you known?"
+	cues[2].Text, cues[3].Text, cues[4].Text = "(CHUCKLES)", "<i>[sighs]</i>", "So, who put the lamp out?"
 	if from, ok := cutBetween(cues, 0, 4, 0, -9000, nil, nil); !ok || from != 12000 {
 		t.Errorf("shrinking over sound notes: %d %v", from, ok)
 	}
@@ -829,8 +829,8 @@ func TestCutBetween(t *testing.T) {
 func TestSoundOnly(t *testing.T) {
 	for text, want := range map[string]bool{
 		"(CHUCKLES)": true, "[door slams]": true, "♪": true, "♪ ♪": true, "- (GASPS)\n- [SIGHS]": true,
-		"<i>(sighs)</i>": true, "NICK: (sighs)": true, "♫": true, "♫ ♪": true,
-		"♪ la la la ♪": false, "Hello. (sighs)": false, "Spies for who?": false, "": false, "<i></i>": false,
+		"<i>(sighs)</i>": true, "TOM: (sighs)": true, "♫": true, "♫ ♪": true,
+		"♪ la la la ♪": false, "Hello. (sighs)": false, "Lamps for who?": false, "": false, "<i></i>": false,
 	} {
 		if got := soundOnly(text); got != want {
 			t.Errorf("%q: %v, want %v", text, got, want)

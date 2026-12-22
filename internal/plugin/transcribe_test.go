@@ -444,7 +444,7 @@ func TestOwnSegmentsEdgeFiller(t *testing.T) {
 		{"Thank you for watching!", 60.0, true},
 		{"Thanks for watching.", 60.0, true},
 		{"thank-you", 30.0, true},
-		{"Thank you, Darrell.", 30.0, false}, // more than the filler
+		{"Thank you, Marta.", 30.0, false}, // more than the filler
 		{"You're", 30.0, false},
 		{"Thanks.", 30.0, false}, // not in the list
 		{"Thank you.", 45.0, false},
