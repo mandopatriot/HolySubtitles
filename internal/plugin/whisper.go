@@ -225,8 +225,9 @@ var (
 )
 
 // errASRFailed is an upload the server failed on twice with a 5xx of its
-// own (not a proxy's 502, 503 or 504): the window is lost, as to a dropped
-// connection, so a check short of windows because of it is tried again.
+// own (not a proxy's 502, 503 or 504), or once after a dropped connection: the
+// window is lost, as to a connection that drops twice, so a check short of
+// windows because of it is tried again.
 var errASRFailed error = markErr("whisper: the server failed on the upload twice")
 
 // serverFailed says whether err is the server's own 5xx answer, or a 200
@@ -400,6 +401,10 @@ func (w *Whisper) transcribe(ctx context.Context, hc *http.Client, path, lang st
 	tr, _, err = w.sendVAD(ctx, hc, path, lang, sync)
 	if err != nil && ctx.Err() == nil {
 		w.logf("%s: sent again, it failed too: %v", uploadName(ctx), err)
+	}
+	if _, ok := serverFailed(err); ok {
+		// A server that fell over on the upload and is still starting.
+		return Transcript{}, fmt.Errorf("%w (%v)", errASRFailed, err)
 	}
 	return tr, err
 }
