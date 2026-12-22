@@ -5,8 +5,11 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -53,27 +56,43 @@ func TestRefreshAction(t *testing.T) {
 	}
 }
 
+// fingerprint is the SHA256 a report of the file p holds.
+func fingerprint(t *testing.T, p string) string {
+	t.Helper()
+	_, sum, err := readSub(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("%x", sum)
+}
+
 // refreshRig is an app with one title (7), video (70) and subtitle (700) in
-// a fake HolyArrs, and a report scoring 20 for it.
+// a fake HolyArrs, their files, and a report scoring 20 for the subtitle.
 func refreshRig(t *testing.T, set Settings, row SubRow, written bool) (*app, *fakeTitle) {
 	t.Helper()
 	ft := &fakeTitle{row: row}
 	if written && set.ASRURL == "" {
 		set.ASRURL, set.Transcribe = "http://whisper.test:9000", true
 	}
-	a, err := newApp(t.TempDir(), set, ft.server(t), nil, &syncBuf{})
+	lib := t.TempDir()
+	touch(t, filepath.Join(lib, "Film/Film.mkv"))
+	writeSRT(t, filepath.Join(lib, "Film/Film.en.srt"), film(3, filmMs))
+	a, err := newApp(t.TempDir(), set, ft.server(t), []Folder{{"movies", lib}}, &syncBuf{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	sum := fingerprint(t, filepath.Join(lib, "Film/Film.en.srt"))
 	a.clock = func() time.Time { return time.Unix(1_800_000_000, 0) }
+	a.queue.probe = func(context.Context) error { return nil } // the server answers
 	if written {
-		a.reports.putWrite(&writeReport{FileID: 70, TitleID: 7, SubtitleID: 700, File: "Film.mkv", Language: "en", DurationMs: 3_600_000,
+		a.reports.putWrite(&writeReport{FileID: 70, TitleID: 7, SubtitleID: 700, SHA256: sum, File: "Film.mkv", Language: "en", DurationMs: 3_600_000,
 			Chunks: make([]writeChunk, 40), Counts: map[string]int{"run-on": 50, "lowercase": 50, "stretched": 50},
 			Ref: &writeRef{Dropouts: make([]int64, 20)}})
 	} else {
 		rep := scoreRep("words", repeat(12, -2500)...)
 		rep.SubtitleID, rep.TitleID, rep.FileID, rep.File, rep.Language, rep.Kind, rep.Outcome = 700, 7, 70, "Film.en.srt", "en", "site", "left alone"
 		rep.LinesMeasured = 300 // none within a second: 20 off, score 20
+		rep.SHA256 = sum
 		a.reports.put(rep)
 	}
 	return a, ft
@@ -159,6 +178,86 @@ func TestRefreshRefusals(t *testing.T) {
 	}
 }
 
+// A subtitle whose file changed since its check stays: a person repaired it
+// or put another in its place, and its row in HolyArrs is the same. A report
+// an older version saved has no fingerprint: a site's subtitle is to be
+// checked again first, a written one, never checked again, goes by the
+// file's time.
+func TestRefreshAfterHandEdit(t *testing.T) {
+	made, key := madeTranscribed, "v1:t2:en:1000:1700000000"
+	for _, c := range []struct {
+		name    string
+		written bool
+		old     bool          // the report has no fingerprint
+		edit    bool          // the file holds something else now
+		ago     time.Duration // the file's time before the report's
+		want    string        // in the answer; "" when it is refreshed
+	}{
+		{"as checked", false, false, false, time.Second, ""},
+		{"repaired", false, false, true, -time.Hour, "its file changed since its check"},
+		{"another copied over it", false, false, true, 1000 * time.Hour, "its file changed since its check"},
+		{"old report", false, true, false, time.Second, "Check it again first"},
+		{"written, as saved", true, false, false, time.Second, ""},
+		{"written, repaired", true, false, true, time.Second, "its file changed since its check"},
+		{"written, old report", true, true, false, time.Hour, ""},
+		{"written, old report, repaired", true, true, true, -time.Hour, "its file changed since its check"},
+		{"written, old report, another copied over it", true, true, true, 1000 * time.Hour, "its file changed since its check"},
+	} {
+		row := siteRow()
+		if c.written {
+			row.Made, row.SiteKey = &made, &key
+		}
+		a, ft := refreshRig(t, Settings{RefreshList: true}, row, c.written)
+		if c.old && c.written {
+			rep, _ := a.reports.getWrite(70, "en")
+			rep.SHA256 = ""
+			a.reports.putWrite(rep)
+		} else if c.old {
+			rep, _ := a.reports.get(700)
+			rep.SHA256 = ""
+			a.reports.put(rep)
+		}
+		sub := filepath.Join(a.folders[0].Path, "Film/Film.en.srt")
+		if c.edit {
+			writeSRT(t, sub, film(4, filmMs))
+		}
+		at := time.Now().Add(-c.ago)
+		if err := os.Chtimes(sub, at, at); err != nil {
+			t.Fatal(err)
+		}
+		ans := a.refresh(context.Background(), "all")
+		if refused := ans.State == "refused" && len(ft.turnDowns) == 0; refused != (c.want != "") || !strings.Contains(ans.Text, c.want) {
+			t.Errorf("%s: %+v, %d turned down", c.name, ans, len(ft.turnDowns))
+		}
+	}
+	// Its folder is away: nobody can tell, so it stays.
+	a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+	a.folders = []Folder{{"movies", t.TempDir()}}
+	if ans := a.refresh(context.Background(), "700"); ans.State != "refused" || !strings.Contains(ans.Text, "can't be read") || len(ft.turnDowns) != 0 {
+		t.Errorf("folder away: %+v", ans)
+	}
+}
+
+// A check's report holds the fingerprint of the file it read, and after a
+// sync that of the file HolyArrs wrote.
+func TestReportFingerprint(t *testing.T) {
+	cues := film(21, filmMs)
+	r := newRig(t, newFakeAV(cues, 1, 2500), cues)
+	before := fingerprint(t, r.loc.Sub)
+	for _, only := range []bool{true, false} {
+		r.k.checkOnly = only
+		r.ft.onSync = func() { writeSRT(t, r.loc.Sub, film(4, filmMs)) }
+		out := &syncOutcome{}
+		if err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc); err != nil {
+			t.Fatal(err)
+		}
+		now := fingerprint(t, r.loc.Sub)
+		if out.Report.SHA256 != now || only != (now == before) {
+			t.Errorf("check only %v: fingerprint %q, the file's %q, before %q", only, out.Report.SHA256, now, before)
+		}
+	}
+}
+
 func TestRefreshWriteAgain(t *testing.T) {
 	ctx := context.Background()
 	row := siteRow()
@@ -222,6 +321,59 @@ func TestWriteAgainGuards(t *testing.T) {
 			if ans := a.refresh(context.Background(), k); ans.State != "refused" || len(ft.turnDowns) != 0 || a.gen(key) != 0 {
 				t.Errorf("%s, %s: %+v after %d turn-downs", name, k, ans, len(ft.turnDowns))
 			}
+		}
+	}
+}
+
+// With the Whisper server away nothing could take the place of the subtitle,
+// so Write again leaves it. The page asks the server itself: with no upload
+// waiting, nothing else notices that it went away or came back.
+func TestWriteAgainServerAway(t *testing.T) {
+	made, key := madeTranscribed, "v1:t2:en:1000:1700000000"
+	row := siteRow()
+	row.Made, row.SiteKey = &made, &key
+	a, ft := refreshRig(t, Settings{RefreshList: true}, row, true)
+	answer := errASRDown
+	a.queue.probe = func(context.Context) error { return answer }
+	for _, known := range []bool{false, true} {
+		if known {
+			a.queue.wentDown(errASRDown)
+		}
+		if ans := a.refresh(context.Background(), "w70-en"); ans.State != "refused" || !strings.Contains(ans.Text, "the Whisper server can't be reached") || len(ft.turnDowns) != 0 || a.gen(key) != 0 {
+			t.Errorf("away, known %v: %+v, %d turned down, gen %d", known, ans, len(ft.turnDowns), a.gen(key))
+		}
+	}
+	answer = nil
+	if ans := a.refresh(context.Background(), "w70-en"); ans.State != "done" || len(ft.turnDowns) != 1 {
+		t.Errorf("back: %+v, %d turned down", ans, len(ft.turnDowns))
+	}
+}
+
+// After a damaged state.json the plugin still offers the next name for a
+// subtitle written again: HolyArrs never takes the turned-down one.
+func TestGenAfterDamagedState(t *testing.T) {
+	made, key := madeTranscribed, "v1:t2:en:1000:1700000000"
+	row := siteRow()
+	row.Made, row.SiteKey = &made, &key
+	a, _ := refreshRig(t, Settings{RefreshList: true}, row, true)
+	rep, _ := a.reports.getWrite(70, "en")
+	rep.Key = key
+	a.reports.putWrite(rep)
+	a.reports.putWrite(&writeReport{FileID: 71, Language: "nl", Key: "v2:t1:nl:5:6:g3"}) // written again before
+	a.reports.putWrite(&writeReport{FileID: 72, Language: "nl", Key: "v1:t1:nl:7:8"})    // never
+	if ans := a.refresh(context.Background(), "w70-en"); ans.State != "done" {
+		t.Fatalf("write again: %+v", ans)
+	}
+	if err := os.WriteFile(filepath.Join(a.dataDir, stateFile), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, start := range []string{"damaged", "the start after"} {
+		b, err := newApp(a.dataDir, a.set, a.ha, nil, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprint(b.gen(key), b.gen("v1:t1:nl:5:6"), b.gen("v1:t1:nl:7:8")); got != "1 3 0" {
+			t.Errorf("%s: generations %s, want 1 3 0", start, got)
 		}
 	}
 }

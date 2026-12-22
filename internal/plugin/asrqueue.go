@@ -116,6 +116,23 @@ func (q *asrQueue) send(ctx context.Context, p asrPrio, waiting func(asrPrio, in
 	}
 }
 
+// answers says whether the server is there now. Only uploads notice that it
+// went away or came back, so while none runs GET /asr is asked once, for a
+// page that waits at most 10 seconds.
+func (q *asrQueue) answers(ctx context.Context) bool {
+	s := q.state()
+	if q.probe == nil || s.State != "away" && s.Uploading {
+		return s.State != "away" // a server at work may not answer GET /asr
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if q.probe(ctx) != nil {
+		return false
+	}
+	q.cameBack()
+	return true
+}
+
 func (q *asrQueue) wentDown(err error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()

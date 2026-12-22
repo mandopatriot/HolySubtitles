@@ -265,6 +265,9 @@ func TestRunJobReferencesWritten(t *testing.T) {
 	if !ok || rep.Ref == nil || rep.Ref.Language != "nl" || rep.Ref.File != "Arrival (2016).nl.srt" || rep.Ref.RunOns != 3 {
 		t.Fatalf("report %+v %v", rep, ok)
 	}
+	if rep.SHA256 != fingerprint(t, filepath.Join(lib, "Arrival (2016)/Arrival (2016).fr.srt")) {
+		t.Errorf("fingerprint %q", rep.SHA256)
+	}
 	// A second event changes nothing; a person's subtitle's event never
 	// adds one.
 	os.Remove(filepath.Join(lib, "Arrival (2016)/Arrival (2016).nl.srt"))

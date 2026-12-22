@@ -401,6 +401,24 @@ func TestCheckBreakExtendedCut(t *testing.T) {
 	}
 }
 
+// A machine translation is never synced, so no window beyond the usual ones is
+// sent to find or place its breaks.
+func TestMachineMadeBreakNoExtraWindows(t *testing.T) {
+	grownCues, grownPlace := grown(47, 700, 2000, 4500)
+	adCues, adPlace, _ := adCut(79, []int64{25, 38, 51}, []int64{150_000, 120_000, 180_000})
+	for i, r := range []*checkRig{breakRig(t, grownCues, grownPlace, true, 47), breakRig(t, adCues, adPlace, true, 79)} {
+		r.c.Machine = true
+		err := r.run()
+		if n := len(media.WindowStarts(filmMs)); !errors.Is(err, errRule) || r.av.calls != n {
+			t.Errorf("%d uploads, want %d; %v", r.av.calls, n, err)
+		}
+		if i == 0 && !strings.Contains(err.Error(), " in its parts, but a machine translation isn't synced") {
+			t.Errorf("note: %v", err)
+		}
+		r.noSync(t)
+	}
+}
+
 // A subtitle with a scene the video cut: the shift shrinks, and the break
 // goes after that scene, so HolyArrs leaves out its lines and no others.
 func TestCheckBreakCutScene(t *testing.T) {

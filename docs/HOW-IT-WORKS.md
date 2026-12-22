@@ -356,6 +356,12 @@ sites (3 of them hearing-impaired) was flagged.
   so a new download, an upgrade, or the same subtitle saved again over the
   synced one is checked as usual. Fixes from before HolyArrs 1.3.27 can't be
   undone and aren't affected.
+- A machine translation (HolyArrs's own, or a site's) is checked and
+  reported, but never synced. HolyArrs replaces one once it finds a subtitle
+  a person made, and it never replaces a subtitle with a Sync fix, so a sync
+  would keep the translation for good. The status page says how far off it
+  is. To keep it, re-time it yourself with HolyArrs's Sync fix. One that an
+  earlier version synced stays as it is.
 - Shows scoring at or above 96, and movies at or above 97 (86 for scores
   HolyArrs saved before 1.4.0), are trusted and skipped (all three can be
   changed; see [Score thresholds](SETTINGS.md#score-thresholds)).
@@ -673,13 +679,20 @@ button, if it is one of these two kinds (others stay without one):
   time (`v2:…:g1`, `g2`, …), since HolyArrs never takes a turned-down offer
   for the video again. HolyArrs turns the old one down and searches; the
   plugin offers the new name and writes it afresh, reusing nothing from
-  before.
+  before. If `state.json` is damaged, the plugin reads from its reports
+  which names are used up.
 
 Each asks first, in place. **Refresh the lowest** does the 3 lowest that
 have a button. Before acting the plugin asks HolyArrs for the title's
 subtitles. It goes ahead only if the subtitle is still there, is the one
-it checked (or that check's sync), and is the kind the button is for.
-Otherwise it says why and leaves the subtitle as it is.
+it checked (or that check's sync), and is the kind the button is for. The
+file must also still hold what it held then, so a subtitle you repaired or
+replaced by hand stays. A subtitle checked by an older version, which
+didn't note that, has to be checked again first; one the plugin wrote goes
+by the file's time instead, as those are never checked.
+Otherwise it says why and leaves the subtitle as it is. **Write again**
+also leaves it while the Whisper server can't be reached, since no new one
+could be written.
 
 Limits: at most 3 a press and 10 in any 24 hours, kept across restarts.
 Subtitles chosen by hand, machine translations and forced ones are never

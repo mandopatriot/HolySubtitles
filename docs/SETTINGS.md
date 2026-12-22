@@ -39,7 +39,8 @@ audio](HOW-IT-WORKS.md#subtitles-written-from-the-audio).
 ## Line up saved subtitles
 
 `sync`. Checks each subtitle HolyArrs saves or upgrades and syncs it when
-sure. Off, nothing is synced; writing subtitles carries on. See
+sure; a machine translation is only checked and reported, never synced. Off,
+nothing is synced; writing subtitles carries on. See
 [Sync](HOW-IT-WORKS.md#sync).
 
 ## Score thresholds
@@ -138,7 +139,8 @@ sure scores under 40, and **Refresh the lowest** for the 3 lowest at once:
   the audio afresh with the server's current settings.
 
 Each button asks first. Before acting, the plugin checks with HolyArrs that
-the subtitle is still the one it checked. History names the plugin, the
+the subtitle is still the one it checked, and that you didn't change its
+file since. History names the plugin, the
 score and the reason. At most 3 a press and 10 in any 24 hours. Subtitles
 chosen by hand, machine translations and forced subtitles are never
 changed. With **Check only** on, the buttons say what they would do and
@@ -152,7 +154,8 @@ from the list](HOW-IT-WORKS.md#refreshing-from-the-list).
 remembers) are checked once more, with the current rules: switching it on queues each one, and **Check these
 titles** includes them. Turn it on after updating the plugin to check what
 it synced before. Subtitles a person synced, or synced before 1.2.0, are
-never checked again. Details: [What it checks](HOW-IT-WORKS.md#what-it-checks).
+never checked again. Machine translations are checked but not synced again.
+Details: [What it checks](HOW-IT-WORKS.md#what-it-checks).
 
 ## Outside the settings sheet
 

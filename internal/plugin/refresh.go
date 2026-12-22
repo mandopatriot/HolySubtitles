@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -72,6 +73,35 @@ func (a *app) gen(base string) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.st.Gens[base]
+}
+
+// gens works the generations out again from the written reports, for a
+// damaged state.json: without them the plugin would offer the name HolyArrs
+// turned down, and HolyArrs never takes that again for the video.
+func (s *reportStore) gens() map[string]int {
+	gens := map[string]int{}
+	ents, _ := os.ReadDir(s.dir)
+	for _, e := range ents {
+		id, lang, ok := parseWriteName(e.Name())
+		if !ok {
+			continue
+		}
+		rep, ok := s.getWrite(id, lang)
+		if !ok {
+			continue
+		}
+		k, err := parseKey(rep.Key)
+		if err != nil {
+			continue
+		}
+		if rep.Outcome == "written again" {
+			k.Gen++ // turned down since, so the next one was offered
+		}
+		if k.Gen > gens[k.base()] {
+			gens[k.base()] = k.Gen
+		}
+	}
+	return gens
 }
 
 // refresh acts on the report named key ("all" for the lowest that
@@ -166,16 +196,20 @@ func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 		return "", fmt.Errorf("reading the title's subtitles: %w", err)
 	}
 	var row *SubRow
+	video := ""
 	for _, f := range files {
 		for i := range f.Subtitles {
 			r := &f.Subtitles[i]
 			if r.FileID == e.FileID && r.State == "present" && (r.ID == e.SubtitleID || e.NowID != 0 && r.ID == e.NowID) {
-				row = r
+				row, video = r, f.RelativePath
 			}
 		}
 	}
 	if row == nil {
 		return "", fmt.Errorf("%w: it was replaced or removed since its check", errRefreshRefused)
+	}
+	if err := a.asChecked(e, files, video, row); err != nil {
+		return "", err
 	}
 	why := fmt.Sprintf("fit score %d of 100 (%s), from the status page's refresh list", e.Score, e.Why)
 	switch e.action() {
@@ -202,6 +236,11 @@ func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 		k, err := parseKey(*row.SiteKey)
 		if err != nil {
 			return "", fmt.Errorf("%w: %v", errRefreshRefused, err)
+		}
+		// Turned down now, the video would be without a subtitle until the
+		// server is back.
+		if !a.queue.answers(ctx) {
+			return "", fmt.Errorf("%w: the Whisper server can't be reached, so no new one can be written. Try again when it is back", errRefreshRefused)
 		}
 		if a.set.CheckOnly {
 			return fmt.Sprintf("Check only: would write %s (%s) again from the audio.", e.File, e.Language), nil
@@ -235,6 +274,48 @@ func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 		return fmt.Sprintf("Writing %s (%s) again: HolyArrs searches again, and this plugin writes a new one when HolyArrs takes it.", e.File, e.Language), nil
 	}
 	return "", fmt.Errorf("%w: only subtitles from a site or written from the audio are refreshed", errRefreshRefused)
+}
+
+// asChecked refuses unless the file of row is still the one e's report is
+// about. A person may have repaired it or put another in its place, which
+// keeps its row, and HolyArrs gives an id out again after a restore.
+func (a *app) asChecked(e indexEntry, files []FileView, video string, row *SubRow) error {
+	want := ""
+	if e.Kind == "written" {
+		if rep, ok := a.reports.getWrite(e.FileID, e.Language); ok {
+			want = rep.SHA256
+		}
+	} else if rep, ok := a.reports.get(e.SubtitleID); ok {
+		want = rep.SHA256
+	}
+	if want == "" && e.Kind != "written" {
+		return fmt.Errorf("%w: it was checked by an earlier version, which didn't note what the file held, so it may have changed since. Check it again first", errRefreshRefused)
+	}
+	var loc Located
+	var sum [32]byte
+	err := errors.New("HolyArrs gives no path")
+	if row.RelativePath != nil {
+		loc, err = locateIn(a.folders, files, video, *row.RelativePath)
+	}
+	if err == nil {
+		_, sum, err = readSub(loc.Sub)
+	}
+	if err != nil {
+		a.logf("refresh list: %s: %v", e.File, err)
+		return fmt.Errorf("%w: its file can't be read, so it may have changed since its check", errRefreshRefused)
+	}
+	same := fmt.Sprintf("%x", sum) == want
+	if fi, err := os.Stat(loc.Sub); want == "" && err == nil {
+		// A written subtitle is never checked again, so for one from an
+		// earlier version the file's time decides: HolyArrs saved it at most
+		// a few hours before the report got its ids.
+		age := time.Unix(e.At, 0).Sub(fi.ModTime())
+		same = age > -time.Minute && age < 24*time.Hour
+	}
+	if !same {
+		return fmt.Errorf("%w: its file changed since its check", errRefreshRefused)
+	}
+	return nil
 }
 
 // refreshed records an action: in the day's count, on the status page and

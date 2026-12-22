@@ -72,6 +72,10 @@ type syncReport struct {
 	// NowID is the subtitle's id after the sync, which HolyArrs gives the
 	// synced file.
 	NowID int64 `json:"now_id,omitempty"`
+	// SHA256 is the file as checked, or as HolyArrs's sync left it, so the
+	// refresh list can tell whether it changed since (app.asChecked). Empty
+	// in reports older versions saved.
+	SHA256 string `json:"sha256,omitempty"`
 	// Score is how well the subtitle fits the audio, set when saved.
 	Score *fitScore `json:"score,omitempty"`
 }
