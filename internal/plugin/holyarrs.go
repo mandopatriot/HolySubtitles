@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -95,6 +96,8 @@ func (h *HolyArrs) TitleSubtitles(ctx context.Context, titleID int64) ([]FileVie
 type APIError struct {
 	Status int
 	Msg    string
+	// passing marks a 400 that is HolyArrs failing for now, not its refusal.
+	passing bool
 }
 
 func (e *APIError) Error() string { return fmt.Sprintf("HolyArrs answered %d: %s", e.Status, e.Msg) }
@@ -104,11 +107,11 @@ var errHolyArrsAway = errors.New("HolyArrs can't be reached")
 
 // holyArrsFailing says whether err is HolyArrs failing for now (no answer, a
 // 429 or a 5xx, as while it restarts), so the same call may work later. Any
-// other 4xx is its answer, and final.
+// other 4xx is its answer, and final, but for some 400s of Sync.
 func holyArrsFailing(err error) bool {
 	var ae *APIError
 	if errors.As(err, &ae) {
-		return ae.Status == http.StatusTooManyRequests || ae.Status >= 500
+		return ae.passing || ae.Status == http.StatusTooManyRequests || ae.Status >= 500
 	}
 	return errors.Is(err, errHolyArrsAway)
 }
@@ -177,9 +180,15 @@ func (f SyncFix) String() string {
 	return string(b)
 }
 
+// syncRefusals are parts of the 400s of the Sync route that are final: a fix
+// it can't read, a look-only Library folder, and a file it never changes.
+var syncRefusals = []string{"send any of", "look-only", "not a regular file", "too big", "timing fixes work on"}
+
 // Sync calls POST /api/v1/subtitles/{id}/sync (files.subtitles.change).
 // HolyArrs keeps the old file in its holding folder, writes History and
-// answers with the new subtitle row, which has a new id.
+// answers with the new subtitle row, which has a new id. It answers 400 not
+// only to refuse a fix but also when its own disk or database fails, such as
+// a full disk, so a 400 that is no known refusal is one to try again.
 func (h *HolyArrs) Sync(ctx context.Context, subtitleID int64, fix SyncFix) (SubRow, error) {
 	b, err := json.Marshal(fix)
 	if err != nil {
@@ -187,6 +196,10 @@ func (h *HolyArrs) Sync(ctx context.Context, subtitleID int64, fix SyncFix) (Sub
 	}
 	var out SubRow
 	err = h.do(ctx, http.MethodPost, "/api/v1/subtitles/"+strconv.FormatInt(subtitleID, 10)+"/sync", bytes.NewReader(b), &out)
+	var ae *APIError
+	if errors.As(err, &ae) && ae.Status == http.StatusBadRequest {
+		ae.passing = !slices.ContainsFunc(syncRefusals, func(s string) bool { return strings.Contains(ae.Msg, s) })
+	}
 	return out, err
 }
 

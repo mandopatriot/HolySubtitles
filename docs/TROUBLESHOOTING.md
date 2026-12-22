@@ -81,6 +81,9 @@ Other sync lines:
 - `N of M windows were lost (...)`: the connection, the server or the disk
   lost windows, and too few were left, or part of the film wasn't heard. The
   sync is tried again later, up to two times, and never sent without them.
+- `sync ...: HolyArrs answered 400: ... no space left on device` (or another
+  disk or database error): HolyArrs couldn't save the fix. The sync is tried
+  again later, up to two times. Free some space on HolyArrs's disk.
 - `stopped at the time limit of ...`: see **Time limit per job** in
   [Settings](SETTINGS.md#time-limit-per-job).
 - `waiting for the Whisper slot, held by ...`: another job is uploading;

@@ -205,12 +205,12 @@ Waiting syncs are kept in the plugin's data folder, so a restart picks
 them up again (the results of language checks are kept too, for at most
 180 days, but a check still waiting isn't: the next search asks for it
 again); one cut off by the restart runs again from its start. A sync
-stopped by the time limit, by the Whisper server or HolyArrs failing, by a
-video that stopped being readable partway, or by a Library folder that is
-away or empty as it starts (a NAS that is off, say) is tried again by itself,
-after 30 minutes and then after 2 hours, and then given up. A subtitle that
-was checked and left alone is not tried again. A video renamed in HolyArrs
-while its sync waits is still checked, under its new name.
+stopped by the time limit, by the Whisper server or HolyArrs failing (a full
+disk there, too), by a video that stopped being readable partway, or by a
+Library folder that is away or empty as it starts (a NAS that is off, say) is
+tried again by itself, after 30 minutes and then after 2 hours, and then given
+up. A subtitle that was checked and left alone is not tried again. A video
+renamed in HolyArrs while its sync waits is still checked, under its new name.
 
 ### Timing: words or phrases
 
