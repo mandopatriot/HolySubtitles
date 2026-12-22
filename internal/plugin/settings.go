@@ -95,6 +95,9 @@ func readSettings(getenv func(string) string) (Settings, []string) {
 	if u := strings.TrimRight(get("asr_url"), "/"); u != "" {
 		p, err := url.Parse(u)
 		if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" || p.User != nil || p.RawQuery != "" || p.Fragment != "" {
+			if strings.Contains(u, "@") {
+				u = "(not shown: it may hold a password, which the plugin can't send)"
+			}
 			warn = append(warn, fmt.Sprintf("setting asr_url=%q is not an http or https address such as http://whisper.example.lan:9000", u))
 		} else {
 			s.ASRURL = u

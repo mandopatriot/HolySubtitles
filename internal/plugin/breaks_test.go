@@ -759,6 +759,86 @@ func TestFitBreaksWithFPS(t *testing.T) {
 	}
 }
 
+// A long quiet stretch with one line heard on each side of the break: each
+// is alone at its shift, and hearing past both takes more probes than the
+// search for the break may use. The lines were heard right, so the subtitle
+// is still synced.
+func TestCheckBreakLoneLinesHeardRight(t *testing.T) {
+	st := media.WindowStarts(filmMs)
+	cues := film(48, filmMs)
+	from, to := st[4]+media.WindowMs, st[7]
+	b := 0
+	for i, c := range cues {
+		if b == 0 && c.StartMs > (from+to)/2 {
+			b = i
+		}
+	}
+	sceneGap(cues, b, 3000)
+	place := func(ms int64) (float64, bool) {
+		quiet := ms > from && ms < to && ms != cues[b-1].StartMs && ms != cues[b].StartMs
+		if ms >= cues[b].StartMs {
+			return float64(ms) + 4500, !quiet
+		}
+		return float64(ms), !quiet
+	}
+	r := breakRig(t, cues, place, true, 48)
+	if err := r.run(); err != nil {
+		t.Fatalf("%v\n%s", err, r.log)
+	}
+	if f := r.syncBody(t); len(f.Breaks) != 1 || f.Breaks[0].FromMS > cues[b].StartMs || f.Breaks[0].FromMS <= cues[b-1].StartMs {
+		t.Errorf("sent %s, want the break at %s\n%s", f, srtStamp(cues[b].StartMs), r.log)
+	}
+}
+
+// The last line a usual window matched before the break is misheard at the
+// second part's shift. It is the only one at that shift before a stretch no
+// window heard, so that stretch is heard too, and the lines there tell it
+// was misheard: the subtitle is left alone, not given a break minutes early
+// at that line. The same for the first line matched after the break, heard
+// at the first part's shift.
+func TestCheckBreakLoneLineAtChange(t *testing.T) {
+	st := media.WindowStarts(filmMs)
+	for before, seed := range map[bool]uint64{true: 47, false: 53} {
+		// The break comes well after window 6 ends and before window 7.
+		cues := film(seed, filmMs)
+		b, slip, shift := 0, -1, 4500.0
+		at := st[5] + media.WindowMs + 200_000
+		if !before {
+			// A line heard where it stands can be the first of its window
+			// only where the lines around it moved earlier (less than the
+			// gap between two lines, or the next one comes before it).
+			at, shift = st[6]-60_000, -3000
+		}
+		for i, c := range cues {
+			if b == 0 && c.StartMs > at {
+				b = i
+			}
+		}
+		sceneGap(cues, b, 8000)
+		for i, c := range cues {
+			switch {
+			case before && c.EndMs < st[5]+media.WindowMs-6000:
+				slip = i
+			case !before && slip < 0 && c.StartMs > st[6]:
+				slip = i
+			}
+		}
+		place := func(ms int64) (float64, bool) {
+			v := float64(ms)
+			if ms >= cues[b].StartMs != (ms == cues[slip].StartMs) {
+				v += shift
+			}
+			// Nothing after the misheard line is made out in its window.
+			return v, !before || ms <= cues[slip].StartMs || ms > st[5]+media.WindowMs
+		}
+		r := breakRig(t, cues, place, true, seed)
+		if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "mixed together") {
+			t.Errorf("before %v: %v (misheard line at %s)\n%s", before, err, srtStamp(cues[slip].StartMs), r.log)
+		}
+		r.noSync(t)
+	}
+}
+
 func TestCheckBreakWithFPS(t *testing.T) {
 	cues, place := scaledCut(73, 600, 25.0/24, 2000, 4500)
 	r := breakRig(t, cues, place, true, 73)

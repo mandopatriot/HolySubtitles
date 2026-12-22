@@ -3,6 +3,7 @@ package plugin
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -176,8 +177,41 @@ func applyFix(ms int64, r FitResult) int64 {
 	return max(ms+r.OffsetMs, 0)
 }
 
+// Combining marks stay in their word, and marks alone are none.
+func TestTokensKeepMarks(t *testing.T) {
+	for in, want := range map[string][]string{
+		"मुझे प्यार हुआ, क्या?": {"मुझे", "प्यार", "हुआ", "क्या"}, // with conjuncts
+		"كَتَبَ الرسالة":        {"كَتَبَ", "الرسالة"},
+		"cafe\u0301 noir":       {"cafe\u0301", "noir"},
+		"❤\ufe0f love you":      {"love", "you"},
+		"rock 'n' roll":         {"rock", "n", "roll"},
+	} {
+		if got := tokenList(in); !slices.Equal(got, want) {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	if sh, j := overlap(tokens("तुम कहाँ जा रहे हो"), tokens("मैं तुमसे प्यार करता हूँ")); sh != 0 || j != 0 {
+		t.Errorf("two unlike Hindi lines share %d words (%.2f)", sh, j)
+	}
+}
+
+func TestUnspaced(t *testing.T) {
+	for _, c := range []struct {
+		lang, text string
+		want       bool
+	}{
+		{"ja", "俺はもう家に帰るよ", true}, {"zh-TW", "我要回家了 OK", true}, {"th", "ฉันจะกลับบ้านแล้ว", true},
+		{"ko", "나는 이제 집에 갈게", false}, {"en", "俺はもう家に帰るよ", false}, {"ja", "I am going home now", false}, {"ja", "", false},
+	} {
+		if got := unspaced([]Cue{{Text: c.text}}, c.lang); got != c.want {
+			t.Errorf("%s %q: %t, want %t", c.lang, c.text, got, c.want)
+		}
+	}
+}
+
 // subgen's phrases (Transcript.Subgen in every window that counts) take
-// the 500 ms minimum; one window from elsewhere keeps the 1000 ms one.
+// the 500 ms minimum, and like word timings leave lines up to 650 ms early
+// alone; one window from elsewhere keeps the 1000 ms one.
 func TestFitSubgenMinimum(t *testing.T) {
 	cues := film(1, filmMs)
 	marked := func(b float64) []WindowText {
@@ -190,7 +224,7 @@ func TestFitSubgenMinimum(t *testing.T) {
 	for _, c := range []struct {
 		b    float64
 		sync bool
-	}{{0, false}, {300, false}, {450, false}, {600, true}, {-650, true}, {900, true}} {
+	}{{0, false}, {300, false}, {450, false}, {600, false}, {800, true}, {-600, true}, {-650, true}, {900, true}} {
 		r := fitSubtitle(cues, "en", marked(c.b))
 		if r.Timing != "phrases" || r.Sync != c.sync {
 			t.Errorf("subgen, %+.0f ms: %s; want sync %t", c.b, r, c.sync)

@@ -86,8 +86,8 @@ The status page, a sync report, and recent transcriptions with the data folder. 
 
 HolyWhisper is made by the same author as this plugin.
 
-With word timings, a subtitle that needs one shift (no frame-rate change)
-and whose lines come up to 0.65 s before the speech is left alone: people's
+With word timings, and with subgen, a subtitle that needs one shift (no
+frame-rate change) and whose lines come up to 0.65 s before the speech is left alone: people's
 subtitles often show a line a little before it is spoken. Lines late by
 0.3 s or more are fixed.
 
@@ -97,7 +97,7 @@ restarts (see [How it works](docs/HOW-IT-WORKS.md#subtitles-written-from-the-aud
 Subtitles it writes often start early: its lines run back to back, so a
 line after a pause starts in the silence before it. On one episode, 30% of
 the lines it wrote started more than half a second early. Its timing for
-sync is close enough to fix offsets from 0.5 s, when every piece of a check
+sync is close enough to fix lines from 0.5 s late, when every piece of a check
 came from subgen.
 Word timings sync more precisely and write better-timed subtitles. The
 plugin corrects each engine's known lean in its word times; see

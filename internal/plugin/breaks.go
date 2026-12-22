@@ -677,23 +677,64 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			_, _, open := unheard(lastA.at, firstB.at)
 			return covered(lastA.at, firstB.at) || !open
 		}
-		for probe := 1; !bracketHeard(); probe++ {
-			if probe > min(max(breakMaxProbes, int(math.Ceil((firstB.at-lastA.at)/float64(durMs)))+1), breakMaxProbesLong) {
-				return nil, rule("break %d: after %d probe windows, the shift still changes somewhere in %s to %s", s, probe-1, srtStamp(int64(lastA.at)), srtStamp(int64(firstB.at)))
+		// alone gives the stretch past a line at the change that is the only
+		// one at its shift there: the next line at that shift comes after a
+		// stretch no window has heard. Misheard, it would put the break
+		// there, minutes from the real one, so the stretch is heard first,
+		// from beside the line.
+		alone := func() (from, to float64, start int64, side int) {
+			nextB, prevA := math.Inf(1), math.Inf(-1)
+			for _, m := range pool {
+				switch {
+				case m.side == 1 && m.first != firstB.first && m.at > firstB.at:
+					nextB = min(nextB, m.at)
+				case m.side == 0 && m.first != lastA.first && m.at < lastA.at:
+					prevA = max(prevA, m.at)
+				}
 			}
-			start := max(int64((lastA.at+firstB.at)/2)-durMs/2, int64(lastA.at))
+			if !math.IsInf(nextB, 1) {
+				if _, _, open := unheard(firstB.at, nextB); open {
+					return firstB.at, nextB, int64(firstB.at), 1
+				}
+			}
+			if !math.IsInf(prevA, -1) {
+				if _, _, open := unheard(prevA, lastA.at); open {
+					return prevA, lastA.at, max(int64(lastA.at)-durMs, int64(prevA)), 0
+				}
+			}
+			return 0, 0, 0, -1
+		}
+		// The probes past a lone line, by its side, have an allowance of
+		// their own: they never use up the search for the change.
+		var lone [2]int
+		for probe := 1; ; probe++ {
+			from, to := lastA.at, firstB.at
+			start := max(int64((from+to)/2)-durMs/2, int64(from))
+			n := probe - lone[0] - lone[1]
+			most := min(max(breakMaxProbes, int(math.Ceil((to-from)/float64(durMs)))+1), breakMaxProbesLong)
+			if bracketHeard() {
+				var side int
+				if from, to, start, side = alone(); side < 0 {
+					break
+				}
+				lone[side]++
+				n, most = lone[side], breakMaxProbesLong
+			}
+			if n > most {
+				return nil, rule("break %d: after %d probe windows, the shift still changes somewhere in %s to %s", s, probe-1, srtStamp(int64(from)), srtStamp(int64(to)))
+			}
 			if probed[start] {
-				// The middle was heard and told nothing new: hear the
+				// This place was heard and told nothing new: hear the
 				// widest stretch not heard yet from its start, so it is
 				// heard whole when shorter than a window and filled
 				// without holes when longer.
-				glo, _, open := unheard(lastA.at, firstB.at)
+				glo, _, open := unheard(from, to)
 				if !open {
 					break
 				}
-				start = max(int64(glo), int64(lastA.at))
+				start = max(int64(glo), int64(from))
 				if probed[start] {
-					return nil, rule("break %d: no new place to listen in %s to %s", s, srtStamp(int64(lastA.at)), srtStamp(int64(firstB.at)))
+					return nil, rule("break %d: no new place to listen in %s to %s", s, srtStamp(int64(from)), srtStamp(int64(to)))
 				}
 			}
 			probed[start] = true

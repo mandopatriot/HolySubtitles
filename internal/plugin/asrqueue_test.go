@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -338,13 +340,44 @@ func TestASRQueueGatewayBusyOrAway(t *testing.T) {
 	}
 }
 
-// After a lost connection or a 403, GET /asr decides: answered, the error
+// A server that wants an API key is shown as such, also when it came back
+// with one set while uploads waited, and no longer once it answers.
+func TestASRQueueWantsKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
+	defer srv.Close()
+	key := newWhisper(srv.URL).Ready(context.Background())
+	if !errors.Is(key, errASRKey) || !errors.Is(key, ErrASR) {
+		t.Fatalf("GET /asr answering 401: %v", key)
+	}
+	log := &syncBuf{}
+	q := downQueue(&downServer{}, log)
+	answer := key
+	q.probe = func(context.Context) error { return answer }
+	q.wentDown(errASRDown)
+	if s := q.state(); s.State != "away" || s.WantsKey {
+		t.Errorf("unreachable: %+v", s)
+	}
+	try := func() { q.waitTurn(context.Background(), nil, nil, true, time.Now()) }
+	if try(); !q.state().WantsKey {
+		t.Errorf("back, wanting a key: %+v", q.state())
+	}
+	answer = nil
+	if try(); q.state().State != "up" || q.state().WantsKey {
+		t.Errorf("back: %+v", q.state())
+	}
+	if q.wentDown(key); !q.state().WantsKey || !strings.Contains(log.String(), "wants an API key ("+srv.URL+")), which this version can't send; uploads wait") {
+		t.Errorf("a 401 on an upload: %+v; log %s", q.state(), log)
+	}
+}
+
+// After a lost connection, a 401 or a 403, GET /asr decides: answered, the error
 // is returned as it is; failing too, the server is away and the upload waits
 // and goes out again.
 func TestASRQueueLostOrForbidden(t *testing.T) {
 	for _, e := range []error{
 		fmt.Errorf("%w: upload to http://whisper.test:9000 failed: read: connection reset by peer", errASRLost),
 		fmt.Errorf("%w from http://whisper.test:9000: %q", errASRForbidden, ""),
+		fmt.Errorf("%w (http://whisper.test:9000)", errASRKey),
 	} {
 		d, log := &downServer{}, &syncBuf{}
 		d.up.Store(true)

@@ -159,6 +159,8 @@ frame rate the plugin doesn't try, not breaks, and are left alone.
 To find where the shift changes, it listens to more pieces between the two,
 halving the stretch each time, until the pieces have heard the whole stretch
 between the last line heard at one shift and the first heard at the next.
+A line that is the only one heard at its shift there may be misheard, so the
+stretch past it is heard too.
 When a piece in the middle hears nothing new, the next one listens to the
 widest stretch not heard yet, from its start. A piece that hears no speech
 at all, or only sound such as music or a battle that Whisper can't place in
@@ -188,8 +190,8 @@ eye.
 
 Waiting syncs are kept in the plugin's data folder (language checks too,
 for at most 180 days), so a restart picks them up again; one cut off by the restart runs again from its start. A sync
-stopped by the time limit or by the Whisper server not answering in time is
-tried again by itself, after 30 minutes and then after 2 hours, and then
+stopped by the time limit, by the Whisper server or HolyArrs failing, or by a
+video that couldn't be read for a while is tried again by itself, after 30 minutes and then after 2 hours, and then
 given up. A subtitle that was checked and left alone is not tried again.
 
 ### Timing: words or phrases
@@ -240,8 +242,9 @@ given up. A subtitle that was checked and left alone is not tried again.
   Faster-Whisper's word timings, 0.07 seconds at the median, with no lean
   either way, and shifts of 1.2 and 2.5 seconds were all fixed to within
   0.02 seconds. So when every piece of a check came from subgen, a
-  subtitle off by one shift is moved from 0.5 seconds (pieces read before
-  this update, and kept, still count as other phrases). Parts of the
+  subtitle whose lines come 0.5 seconds late or more is moved, and one
+  whose lines come early from 0.65 seconds, as with word timings (pieces
+  read before this update, and kept, still count as other phrases). Parts of the
   video still count as one unless their shifts differ by 1 second, since
   one or two pieces of a film can read 0.8 seconds off the rest. The
   plugin knows subgen by its answer: a language code with no confidence,
@@ -444,9 +447,10 @@ sidebar** switch in the plugin's details. It goes in **Activity**, after
 Downloads and History, and can be moved from there. It shows:
 
 - **The Whisper server:** up, busy (it didn't answer an upload in time, and
-  uploads pause for a while) or away (it can't be reached, and the plugin
-  checks again every 30 seconds), and what it is doing now: writing a
-  subtitle, syncing one or checking a language. The address is not shown.
+  uploads pause for a while) or away (it can't be reached or wants an API
+  key, and the plugin checks again every 30 seconds), and what it is doing
+  now: writing a subtitle, syncing one or checking a language. The address
+  is not shown.
 - **The queue:** syncs waiting and running, subtitles waiting to be written
   and the one being written, and language checks waiting.
 - **Recent syncs:** the newest 50, each with its outcome (synced, would sync
@@ -615,7 +619,7 @@ button, if it is one of these two kinds (others stay without one):
 - **Turn down and search again,** for one HolyArrs fetched from a site on
   its own and a person made: HolyArrs turns it down (holding folder, never
   picked again for the video) and looks for another.
-- **Write again,** for one this plugin wrote. Its offer has a new name each
+- **Write again,** for one this plugin wrote, while writing is on. Its offer has a new name each
   time (`v2:…:g1`, `g2`, …), since HolyArrs never takes a turned-down offer
   for the video again. HolyArrs turns the old one down and searches; the
   plugin offers the new name and writes it afresh, reusing nothing from

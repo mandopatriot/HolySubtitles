@@ -124,6 +124,9 @@ func (s State) ours() map[int64]bool {
 
 const stateFile = "state.json"
 
+// errBadState is a state.json that isn't readable JSON.
+var errBadState = errors.New(stateFile + " is damaged")
+
 // loadState reads dir/state.json. A missing file is a fresh State.
 func loadState(dir string) (State, error) {
 	var s State
@@ -135,7 +138,7 @@ func loadState(dir string) (State, error) {
 		return s, err
 	}
 	if err := json.Unmarshal(b, &s); err != nil {
-		return State{}, fmt.Errorf("%s: %w", stateFile, err)
+		return State{}, fmt.Errorf("%w: %v", errBadState, err)
 	}
 	return s, nil
 }

@@ -5,6 +5,8 @@ import (
 	"math"
 	"slices"
 	"sort"
+
+	"whisper-subtitles/internal/media"
 )
 
 // A fit score says, out of 100, how well a subtitle sits on the speech the
@@ -20,7 +22,7 @@ import (
 // scoreVersion goes up whenever they change, so saved scores are worked
 // out again.
 const (
-	scoreVersion = 1
+	scoreVersion = 2 // 2: unspacedLangs left alone (rescore)
 	// Sureness: windows heard in the language, and windows where lines
 	// matched. Under scoreSomeWindows heard there is no score. Windows
 	// that disagree lower the score, not the sureness: a subtitle for
@@ -131,6 +133,17 @@ func (s *fitScore) total() *fitScore {
 		s.Why = top.Why
 	}
 	return s
+}
+
+// rescore scores a report saved under other weights. Version 1 (up to
+// 2.1.0) also judged good subtitles in unspacedLangs by whole phrases, and
+// scored them 0: those get no score until they are checked again.
+func rescore(rep *syncReport) *fitScore {
+	old := rep.Score == nil || rep.Score.Version < 2
+	if old && rep.Fit != nil && slices.Contains(rep.Fit.Flags, integNoMatch) && unspacedLangs[media.BaseLanguage(rep.Language)] {
+		return noScore("written without spaces between words, so its lines couldn't be matched to the speech")
+	}
+	return scoreSync(rep)
 }
 
 // scoreSync scores a sync report.

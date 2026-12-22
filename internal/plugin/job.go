@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,6 +110,9 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", errRule, err)
 	}
+	if unspaced(cues, c.Language) {
+		return fmt.Errorf("%w: %s is written without spaces between words, so its lines can't be matched to the speech yet", errRule, c.Language)
+	}
 	v, closer, err := k.open(loc.Video)
 	if err != nil {
 		return err
@@ -188,6 +192,11 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		if lost > 0 && (r.TooFew || langShort) {
 			return fmt.Errorf("%w: %d of %d windows were lost (%v); %s", errCutOff, lost, len(wins), first, r)
 		}
+		for _, w := range wins {
+			if w.Err != nil && (r.TooFew || r.LangWindows < fitMinLangWindows) {
+				return fmt.Errorf("%w: some windows couldn't be checked (%v); %s", errRule, w.Err, r)
+			}
+		}
 		return fmt.Errorf("%w: %s", errRule, r)
 	}
 	fix := SyncFix{OffsetMS: r.OffsetMs, FromFPS: r.FromFPS, ToFPS: r.ToFPS}
@@ -265,17 +274,24 @@ func (k *checker) misfit(ctx context.Context, c Candidate, loc Located, sum [32]
 	return fmt.Errorf("%w: %s", errRule, why) // runJob logs it
 }
 
+// diskError says whether err is the disk failing for now (a NAS that went
+// away, a full disk), not a file that is gone, forbidden or damaged.
+func diskError(err error) bool {
+	var pe *fs.PathError
+	return errors.As(err, &pe) && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrPermission)
+}
+
 // errCutOff is a check that could not finish because windows were lost to
 // the connection to Whisper: it is tried again later, not left alone.
 var errCutOff = errors.New("cut off")
 
 // lostWindows counts the windows lost to the connection to Whisper (dropped,
-// away, busy or refused by the proxy) or to the server failing on them
-// twice, with the first such error.
+// away, busy, wanting a key or refused by the proxy) or to the server failing on them
+// twice, and those the disk failed on, with the first such error.
 func lostWindows(wins []WindowText) (n int, first error) {
 	for _, w := range wins {
 		e := w.Err
-		if errors.Is(e, errASRLost) || errors.Is(e, errASRDown) || errors.Is(e, errASRTimeout) || errors.Is(e, errASRForbidden) || errors.Is(e, errASRFailed) {
+		if errors.Is(e, errASRLost) || errors.Is(e, errASRDown) || errors.Is(e, errASRTimeout) || errors.Is(e, errASRForbidden) || errors.Is(e, errASRKey) || errors.Is(e, errASRFailed) || diskError(e) {
 			if n == 0 {
 				first = e
 			}
@@ -318,6 +334,9 @@ func (k *checker) listen(ctx context.Context, who string, v video, t media.Track
 		}
 		if errors.Is(w.Err, errASRTimeout) {
 			return nil, w.Err
+		}
+		if errors.Is(w.Err, errASRKey) {
+			return nil, fmt.Errorf("%w: %w", errCutOff, w.Err) // every other window would get it too
 		}
 		wins = append(wins, w)
 	}

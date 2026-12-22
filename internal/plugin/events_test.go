@@ -127,6 +127,11 @@ func TestStateBadFile(t *testing.T) {
 	if _, err := loadState(dir); err == nil {
 		t.Error("a broken state.json must be reported, not silently reset")
 	}
+	// The plugin says so, keeps the file and starts.
+	a, log := testApp(t, readySettings(), dir)
+	if b, err := os.ReadFile(dir + "/state.json.bad"); err != nil || string(b) != "{broken" || a.st.Highest != 0 || !strings.Contains(log.String(), "state.json is damaged") {
+		t.Errorf("kept %q (%v), state %+v, log %s", b, err, a.st, log)
+	}
 }
 
 func TestStateQueue(t *testing.T) {

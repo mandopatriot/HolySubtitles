@@ -55,6 +55,7 @@ type asrQueue struct {
 	logf       func(string, ...any)
 	down       bool
 	downSince  time.Time
+	wantsKey   bool // down, as it answers 401
 	probing    bool
 	changed    chan struct{}
 }
@@ -73,7 +74,7 @@ func (q *asrQueue) watchDown(probe func(context.Context) error, logf func(string
 
 // send runs do, one upload, with the slot held. While the server can't be
 // reached it waits until it answers and sends again. After a lost
-// connection, a 403 or a 502, 503 or 504, GET /asr is tried once: if it
+// connection, a 401, a 403 or a 502, 503 or 504, GET /asr is tried once: if it
 // fails too the server is away, waited for the same way. If it answers, a
 // 502, 503 or 504 is a busy server, returned as errASRTimeout for the
 // backoff, and the others are returned as they are. giveUp, when not nil, is when to stop waiting and return
@@ -93,7 +94,7 @@ func (q *asrQueue) send(ctx context.Context, p asrPrio, waiting func(asrPrio, in
 			return err
 		}
 		switch {
-		case errors.Is(err, errASRGateway), errors.Is(err, errASRLost), errors.Is(err, errASRForbidden):
+		case errors.Is(err, errASRGateway), errors.Is(err, errASRLost), errors.Is(err, errASRForbidden), errors.Is(err, errASRKey):
 			// Away, or only this upload failed? GET /asr says.
 			if q.probe(ctx) == nil {
 				if errors.Is(err, errASRGateway) {
@@ -117,8 +118,11 @@ func (q *asrQueue) wentDown(err error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if !q.down {
-		q.down, q.downSince = true, time.Now()
+		q.down, q.downSince, q.wantsKey = true, time.Now(), errors.Is(err, errASRKey)
 		hint := ""
+		if q.wantsKey {
+			hint = ", which this version can't send"
+		}
 		if errors.Is(err, errASRForbidden) {
 			hint = " (through HolyArrs's proxy a 403 means it could not connect: the server is stopped, or is not one of your own hosts)"
 		}
@@ -195,9 +199,14 @@ func (q *asrQueue) waitTurn(ctx context.Context, giveUp func() time.Time, change
 	case <-changed:
 		return nil
 	case <-tick:
-		if q.probe(ctx) == nil {
+		err := q.probe(ctx)
+		if err == nil {
 			q.cameBack()
+			return nil
 		}
+		q.mu.Lock()
+		q.wantsKey = errors.Is(err, errASRKey)
+		q.mu.Unlock()
 		return nil
 	}
 }
@@ -344,6 +353,8 @@ type asrState struct {
 	State string
 	Since time.Time // when away or busy started; zero for up
 	Until time.Time // when a busy pause ends
+	// WantsKey is an away server that answers, but only with an API key.
+	WantsKey bool
 	// Uploading is true while Holder sends to the server.
 	Uploading bool
 	Holder    asrPrio
@@ -361,7 +372,7 @@ func (q *asrQueue) state() asrState {
 	s.Uploading, s.Holder = q.busy, q.holder
 	switch now := time.Now(); {
 	case q.down:
-		s.State, s.Since = "away", q.downSince
+		s.State, s.Since, s.WantsKey = "away", q.downSince, q.wantsKey
 	case q.until.After(now):
 		s.State, s.Since, s.Until = "busy", q.busySince, q.until
 	}

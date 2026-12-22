@@ -57,6 +57,16 @@ func (e indexEntry) action() string {
 	return ""
 }
 
+// refreshAction is e.action with this app's settings: with writing off
+// nothing would take the place of a subtitle turned down to be written again.
+func (a *app) refreshAction(e indexEntry) string {
+	act := e.action()
+	if act == "write again" && a.site == nil {
+		return ""
+	}
+	return act
+}
+
 // gen is a written subtitle's generation by its v1 key.
 func (a *app) gen(base string) int {
 	a.mu.Lock()
@@ -96,7 +106,7 @@ func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
 	list, _ := a.reports.refreshList(reportsKeep)
 	var todo []indexEntry
 	for _, e := range list {
-		if e.action() != "" && (key == "all" || strings.TrimSuffix(e.Key, ".json") == key) {
+		if a.refreshAction(e) != "" && (key == "all" || strings.TrimSuffix(e.Key, ".json") == key) {
 			todo = append(todo, e)
 		}
 	}
@@ -185,6 +195,10 @@ func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 		if row.Forced || row.Made == nil || *row.Made != madeTranscribed || row.SiteKey == nil {
 			return "", fmt.Errorf("%w: it isn't the subtitle this plugin wrote", errRefreshRefused)
 		}
+		// This plugin never syncs what it wrote: someone else did.
+		if row.Origin != "fetched" || len(row.Sync) > 0 {
+			return "", fmt.Errorf("%w: a person chose it or changed its timing", errRefreshRefused)
+		}
 		k, err := parseKey(*row.SiteKey)
 		if err != nil {
 			return "", fmt.Errorf("%w: %v", errRefreshRefused, err)
@@ -205,8 +219,12 @@ func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 		a.saveLocked()
 		a.mu.Unlock()
 		if err := a.ha.TurnDown(ctx, row.ID, "Whisper Subtitles: "+why+"; written again from the audio"); err != nil {
+			// Only on a definite no: when the answer was lost, HolyArrs may
+			// have turned it down, and it never picks the old key again.
+			var ae *APIError
+			no := errors.As(err, &ae) && ae.Status < 500
 			a.mu.Lock()
-			if a.st.Gens[base] == next { // only our own step goes back
+			if no && a.st.Gens[base] == next { // only our own step goes back
 				a.st.Gens[base] = prev
 				a.saveLocked()
 			}

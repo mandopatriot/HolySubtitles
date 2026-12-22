@@ -124,19 +124,47 @@ func tokens(s string) map[string]bool {
 	return out
 }
 
-// tokenList is tokens in order, repeats kept.
+// tokenList is tokens in order, repeats kept. Combining marks belong to
+// their word: Hindi's vowel signs are marks, and without them a word falls
+// apart into single letters that match any line.
 func tokenList(s string) []string {
 	s = hiNotes.ReplaceAllString(s, " ")
 	s = speakerLabel.ReplaceAllString(s, " ")
 	var out []string
 	for _, f := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '\''
+		return !unicode.IsLetter(r) && !unicode.IsMark(r) && !unicode.IsDigit(r) && r != '\''
 	}) {
-		if f = strings.Trim(f, "'"); f != "" {
+		// Marks alone, as after an emoji, are no word.
+		if f = strings.Trim(f, "'"); strings.IndexFunc(f, func(r rune) bool { return !unicode.IsMark(r) }) >= 0 {
 			out = append(out, f)
 		}
 	}
 	return out
+}
+
+// unspacedLangs are written without spaces between words.
+var unspacedLangs = map[string]bool{"ja": true, "zh": true, "yue": true, "th": true, "lo": true, "km": true, "my": true}
+
+// unspaced says whether a subtitle in lang is written without spaces between
+// words, so tokenList gives whole phrases, which never match what was heard.
+// Both the language and most of its letters must say so: a subtitle in the
+// wrong script for its language is still judged.
+func unspaced(cues []Cue, lang string) bool {
+	if !unspacedLangs[media.BaseLanguage(lang)] {
+		return false
+	}
+	in, letters := 0, 0
+	for _, c := range cues {
+		for _, r := range c.Text {
+			if unicode.IsLetter(r) {
+				letters++
+				if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar) {
+					in++
+				}
+			}
+		}
+	}
+	return 2*in > letters
 }
 
 func overlap(a, b map[string]bool) (shared int, jaccard float64) {
@@ -558,8 +586,9 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 	// moving them would make every line late. Lines really that early go
 	// unfixed instead; lines late by 300 ms or more are still fixed. It
 	// comes after the fit rules, so a subtitle that doesn't fit says so.
-	case best.k == 1 && words && r.OffsetMs > 0 && r.OffsetMs < fitPreRollMs:
-		return fail("already in sync (with word timings, lines up to %d ms before the speech are left alone, as people's subtitles often start early)", fitPreRollMs)
+	// Other phrases than subgen's stop at their 1000 ms minimum before this.
+	case best.k == 1 && r.OffsetMs > 0 && r.OffsetMs < fitPreRollMs:
+		return fail("already in sync (with %s timings, lines up to %d ms before the speech are left alone, as people's subtitles often start early)", timingWords(r.Timing), fitPreRollMs)
 	case abs64(r.OffsetMs) > fitMaxOffsetMs:
 		return fail("offset %d ms is over HolyArrs's %d ms limit", r.OffsetMs, fitMaxOffsetMs)
 	}

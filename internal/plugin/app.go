@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"path/filepath"
 	"runtime/debug"
 	"sync"
 	"syscall"
@@ -87,7 +88,13 @@ type app struct {
 
 func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io.Writer) (*app, error) {
 	st, err := loadState(dataDir)
-	if err != nil {
+	if errors.Is(err, errBadState) {
+		// Stopping here would stop every start until someone deletes it.
+		if rerr := os.Rename(filepath.Join(dataDir, stateFile), filepath.Join(dataDir, stateFile+".bad")); rerr != nil {
+			return nil, errors.Join(err, rerr)
+		}
+		fmt.Fprintf(out, "%v; kept as %s.bad, and the plugin starts with an empty queue\n", err, stateFile)
+	} else if err != nil {
 		return nil, err
 	}
 	a := &app{dataDir: dataDir, set: set, ha: ha, folders: folders, out: out,
@@ -281,7 +288,7 @@ func (a *app) handleLine(raw []byte) {
 	}
 }
 
-// A sync stopped by the job time limit or a Whisper timeout is tried again
+// A sync that was cut off (stoppedByLimit) is tried again
 // by itself, at most maxRetries times, after each wait in retryWaits.
 const maxRetries = 2
 
@@ -294,7 +301,7 @@ func (a *app) next() (j Job, ok bool, wait time.Duration) {
 	defer a.mu.Unlock()
 	now := time.Now().UnixMilli()
 	for _, j := range a.st.Pending {
-		if a.inFlight[j] {
+		if a.inFlight[j] || a.fileRunning(j) {
 			continue
 		}
 		if d := j.NotBefore - now; d > 0 {
@@ -307,6 +314,17 @@ func (a *app) next() (j Job, ok bool, wait time.Duration) {
 		return j, true, 0
 	}
 	return Job{}, false, wait
+}
+
+// fileRunning says whether another job for j's subtitle, or for its whole
+// title, is running: two at once could both sync it. a.mu must be held.
+func (a *app) fileRunning(j Job) bool {
+	for k := range a.inFlight {
+		if k.TitleID == j.TitleID && (k.wholeTitle() || j.wholeTitle() || k.FileID == j.FileID && k.Path == j.Path) {
+			return true
+		}
+	}
+	return false
 }
 
 // finish removes a job that ran to its end and queues its retries, in one
@@ -375,14 +393,14 @@ func (a *app) worker(ctx context.Context) {
 }
 
 // stoppedByLimit says whether err, or the job's ctx, means the job was cut
-// off by the time limit, a Whisper timeout or windows lost to the connection
-// (errCutOff), rather than checked: such a sync is tried again. A subtitle a
-// rule left alone never is.
+// off by the time limit, a Whisper timeout, windows lost to the connection
+// (errCutOff), HolyArrs failing or a disk error, rather than checked: such a
+// sync is tried again. A subtitle a rule left alone never is.
 func stoppedByLimit(ctx context.Context, err error) bool {
 	if errors.Is(err, errRule) {
 		return false
 	}
-	return errors.Is(err, errASRTimeout) || errors.Is(err, errCutOff) || errors.Is(ctx.Err(), context.DeadlineExceeded)
+	return errors.Is(err, errASRTimeout) || errors.Is(err, errCutOff) || holyArrsFailing(err) || diskError(err) || errors.Is(ctx.Err(), context.DeadlineExceeded)
 }
 
 // retryOf is the job that tries c again by itself.
@@ -428,6 +446,11 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 		loc, err := locate(a.folders, c.VideoRel, c.SubRel)
 		if err != nil {
 			a.logf("%s: %s: %v", j, c, err)
+			if errors.Is(err, ErrTwoCopies) { // it stops every check in both folders
+				e := syncEntryFor(c, &syncOutcome{}, err, time.Now())
+				e.Outcome, e.Note = "left alone", scrubPaths(e.Note, c.SubRel, c.VideoRel)
+				a.status.addSync(e)
+			}
 			continue
 		}
 		if c.Held != "" && !heldThere(a.folders, loc.Folder, c.Held) {
