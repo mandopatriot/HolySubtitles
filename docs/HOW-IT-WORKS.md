@@ -28,8 +28,9 @@ Add a subtitle site of kind **Plugin** with the address
 and the site's **Downloads per day** caps how many subtitles it writes.
 
 - **What is offered.** One subtitle for each wanted language spoken in one of
-  the video's audio tracks. Commentary and audio description are never
-  offered. Searching reads only the video's header and never calls Whisper.
+  the video's audio tracks. Commentary and audio description aren't
+  offered; the plugin knows them by the track's flag or a word in its name,
+  such as "Commentary", so one marked by neither can be. Searching reads only the video's header and never calls Whisper.
 - **Untagged tracks.** A dialogue track with no language tag is offered once
   Whisper has heard which language it is. The first search for it asks for
   a check and offers nothing for that track. The check waits until no
@@ -53,18 +54,19 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   track to Whisper in 90-second pieces (with 15 seconds more on each side, so
   speech across a cut is heard whole), always with the track's language. The
   smallest track in that language is used: by stated bitrate when every
-  such track states one, else a lossy codec before a lossless one, then
+  such track states one, else by codec, the usually smaller first (a lossy
+  one before a lossless one), then
   fewer channels. When the only one the file marks as default is surround,
   mono and stereo ones are left out first, since they are often commentaries
-  nothing else gives away. Pieces stop at 64 MiB, so a lossless track is sent in shorter
-  pieces. The SRT is built from Whisper's timed segments: each line at most
+  nothing else gives away. Pieces stop at 64 MiB, so a track over about 4.5 Mb/s, as
+  some lossless ones are, is sent in shorter pieces. The SRT is built from Whisper's timed segments: each line at most
   two rows of 42 characters and 7 seconds on screen, split at word timings when the
   server gives them. A line that must be split ends after the last sentence
   end that leaves it at least a third full, else after the last clause mark
   (comma, semicolon, colon or dash), else where the limits fall; its two
   lines wrap after such a mark when that is at most 8 characters less
   balanced, and a segment that needs more than one line is split into lines
-  of about equal length, so no word is left alone. A line the next one
+  of about equal length, so a word is seldom left alone. A line the next one
   follows within a second is joined to it when both fit one line of the
   subtitle (two rows of 42 characters, 7 seconds); otherwise
   lines show at least 1 second when there is room, and always keep 84 ms
@@ -91,7 +93,8 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   Library.
 - **Restarts.** Each finished piece and each finished subtitle is kept in the
   plugin's data folder (subtitles for 7 days, at most 200 and 100 MB
-  together), so a restart of the plugin or of HolyArrs picks up where it
+  together; the pieces of an unfinished one for 2 days after it was last
+  worked on), so a restart of the plugin or of HolyArrs picks up where it
   stopped.
 
 ## Sync
@@ -147,7 +150,8 @@ twelve pieces. Where two neighbouring runs of agreeing pieces disagree and
 either has fewer than three, the plugin listens to an extra piece in the
 widest stretch between them that no piece has heard, and again, until each
 run has three, no stretch is left that holds a piece without overlapping
-another, a round of extra pieces hears nothing, or 12 were added. A part
+another, a round of extra pieces hears nothing, or 12 were added, in 6
+rounds at most. A part
 needs about 4½ minutes for three separate pieces, so a shorter one (such as
 a short recap) still can't be one, and its subtitle is left alone. A
 subtitle with a recap the video doesn't have is left alone too, since its
@@ -173,7 +177,8 @@ at all, or only sound such as music or a battle that Whisper can't place in
 a language, counts as heard: nothing is said there at either shift. Speech
 Whisper is sure is another language doesn't. It uses up
 to 5 pieces for one break, or, for a longer quiet stretch, enough to hear
-all of it plus one, at most 12. Where the video has a scene the subtitle
+all of it plus one, at most 12. The stretch past a lone line has up to 12
+of its own, on each side of the break. Where the video has a scene the subtitle
 lacks, the break goes in the widest gap between the lines there. Where the
 subtitle has a scene the video lacks, HolyArrs leaves out its lines, so the
 break goes right after them, unless a gap between two lines there is long
@@ -194,8 +199,10 @@ The break goes among those by the gap rules alone, so they may carry the
 wrong shift; with 5 or more, a second line names the stretch to check by
 eye.
 
-Waiting syncs are kept in the plugin's data folder (language checks too,
-for at most 180 days), so a restart picks them up again; one cut off by the restart runs again from its start. A sync
+Waiting syncs are kept in the plugin's data folder, so a restart picks
+them up again (the results of language checks are kept too, for at most
+180 days, but a check still waiting isn't: the next search asks for it
+again); one cut off by the restart runs again from its start. A sync
 stopped by the time limit, by the Whisper server or HolyArrs failing, or by a
 video that couldn't be read for a while is tried again by itself, after 30 minutes and then after 2 hours, and then
 given up. A subtitle that was checked and left alone is not tried again.
@@ -249,8 +256,7 @@ given up. A subtitle that was checked and left alone is not tried again.
   either way, and shifts of 1.2 and 2.5 seconds were all fixed to within
   0.02 seconds. So when every piece of a check came from subgen, a
   subtitle whose lines come 0.5 seconds late or more is moved, and one
-  whose lines come early from 0.65 seconds, as with word timings (pieces
-  read before this update, and kept, still count as other phrases). Parts of the
+  whose lines come early from 0.65 seconds, as with word timings. Parts of the
   video still count as one unless their shifts differ by 1 second, since
   one or two pieces of a film can read 0.8 seconds off the rest. The
   plugin knows subgen by its answer: a language code with no confidence,
@@ -354,9 +360,12 @@ sites (3 of them hearing-impaired) was flagged.
   can't be matched to the speech yet. The log says so, and no audio is
   sent. It takes both the subtitle's language and its script: a subtitle
   marked as Japanese but mostly in Latin letters is checked as usual.
-- The audio track in the subtitle's language is used, a lossy one before a
-  lossless one, leaving out commentary and audio description tracks. Its
-  language is sent to the server.
+- The audio track in the subtitle's language is used, the smallest if
+  there are more (chosen as for [writing](#subtitles-written-from-the-audio)),
+  leaving out commentary and audio description tracks. Its language is sent
+  to the server. If no track is tagged with that language, an untagged one
+  is used, and the language Whisper hears decides whether the subtitle is
+  checked.
 
 ## When the Whisper server is away
 
@@ -381,7 +390,8 @@ tells the shift: at the start, at the end, or two in a row. It is not
 counted as left alone. After two more tries it stops, and nothing is sent;
 **Check now** starts it afresh.
 
-An upload gets 10 minutes to be answered. When that runs out, the plugin
+An upload gets 10 minutes to be answered (a language check's gets 3, and
+the pause follows without a look at `/status`). When that runs out, the plugin
 first reads the server's `GET /status` (Whisper Pro ASR has it) to see
 why. If the server is busy with another client's work, the upload keeps
 waiting instead of timing out, with no pause while it waits. That is when
@@ -498,8 +508,9 @@ Downloads and History, and can be moved from there. It shows:
   piece still was after the sync, the numbers it decided by, and, with
   word timings, the furthest 50 lines still more than 0.3 s early or late
   (with up to 70 characters of each one's text). With phrase timings only
-  pieces are measured. It keeps the newest 500, one per subtitle, and an
-  index of their scores (about 200 bytes each) for the list. A part, or
+  pieces are measured. It keeps the newest 500, one per subtitle and those
+  of written subtitles included, and an
+  index of their scores (about 300 bytes each) for the list. A part, or
   the whole folder, with over 5,000 files and folders shows as "at least",
   since the page stops counting there.
 
@@ -530,7 +541,8 @@ On HolyArrs 1.4.0 and newer, each check that hears its windows keeps a
 report, which shows what you would otherwise check by eye in a player.
 One report is kept per subtitle, its newest check's: **Report** on the
 newest row of a subtitle under recent syncs opens it, and a title's
-**Check this title's subtitles** page shows its subtitles' newest reports.
+**Check this title's subtitles** page shows the newest 10 of its
+subtitles' reports.
 A report shows:
 
 - **A timeline** of the video with each piece heard, coloured by how far
@@ -617,12 +629,14 @@ score counts what a reader trips over, per hour of video (a shorter one
 counts as half an hour): 2 for each lowercase stream, 1 for each line run
 together and 2 for each word held over a silence, each kind at most 15.
 With a subtitle a person made to compare with, it also loses 2 for each
-30 s of missing dialogue, at most 20.
+30 s of missing dialogue, per hour too, at most 20. One written from fewer
+than 4 pieces is too short for a score.
 
 Forced subtitles hold only some lines on purpose and get no score. How
 sure the score is shows beside it and is never folded in. It is
 **sure** with 8 or more windows heard in the language and lines matched in
-6 or more, and **check again** with fewer. Under 4 windows heard there is
+6 or more, and **check again** with fewer. (For one that doesn't match the
+speech, where few lines can match, the 8 windows are enough.) Under 4 windows heard there is
 no score: a film with little speech isn't a bad subtitle, only one that
 can't be judged. Windows that disagree lower the score, not the sureness:
 a subtitle made for another frame rate disagrees with itself for sure.
