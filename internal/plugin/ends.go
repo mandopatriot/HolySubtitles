@@ -7,10 +7,10 @@ import (
 	"slices"
 )
 
-// heardShifts is the median shift of each usable window.
-func (r FitResult) heardShifts() map[int]float64 {
+// windowShifts is the median shift of each usable window.
+func windowShifts(anchors []anchor) map[int]float64 {
 	per, out := map[int][]float64{}, map[int]float64{}
-	for _, a := range r.anchors {
+	for _, a := range anchors {
 		per[a.window] = append(per[a.window], a.d)
 	}
 	for w, ds := range per {
@@ -35,7 +35,7 @@ func (r FitResult) shiftAt(w int) float64 {
 // before the first or after the last that agrees with the fix, or two or
 // more between such windows. The subtitle may be right there.
 func (r FitResult) lostPart(wins []WindowText) bool {
-	heard := r.heardShifts()
+	heard := windowShifts(r.anchors)
 	lost, agreed := 0, false
 	for i := range wins {
 		if m, ok := heard[i]; ok && math.Abs(m-r.shiftAt(i)) <= fitInlierTolMs {
@@ -51,18 +51,21 @@ func (r FitResult) lostPart(wins []WindowText) bool {
 }
 
 // oddEnd says why the first or last usable window speaks against the fix:
-// it is fitTolMs or more off the shift its lines would get. A subtitle that
-// is right again after a late cut is heard by that window alone, and
-// segmentize takes a lone one for noise.
+// its lines would end up fitTolMs or more further off than they are now. A
+// subtitle that is right again after a late cut is heard by that window
+// alone, and segmentize takes a lone one for noise. An end that is off
+// already may get up to that much worse, for the lines the fix puts right.
 func (r FitResult) oddEnd() (why string, ok bool) {
-	heard := r.heardShifts()
+	heard, asIs := windowShifts(r.anchors), windowShifts(r.before)
 	ws := slices.Sorted(maps.Keys(heard))
 	if len(ws) == 0 {
 		return "", false
 	}
 	for _, w := range []int{ws[0], ws[len(ws)-1]} {
-		if m, at := heard[w], r.shiftAt(w); math.Abs(m-at) >= fitTolMs {
-			return fmt.Sprintf("window %d, at an end of the subtitle, heard its lines at %+.0f ms, not at %+.0f ms; that end is not given a shift it doesn't hear", w+1, m, at), true
+		// Too few lines matched as they are count as right now (0).
+		now, after := math.Abs(asIs[w]), math.Abs(heard[w]-r.shiftAt(w))
+		if after-now >= fitTolMs {
+			return fmt.Sprintf("window %d, at an end of the subtitle, heard its lines %.0f ms off, and the fix would leave them %.0f ms off; no fix is sent that moves an end away from its speech", w+1, now, after), true
 		}
 	}
 	return "", false

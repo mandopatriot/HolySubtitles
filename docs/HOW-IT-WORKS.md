@@ -127,9 +127,10 @@ log names the parts; it is never given one shift for all of them.
 When three or more pieces in a row agree on one shift and three or more on
 another, the plugin sends HolyArrs a break where the shift changes. One
 piece that disagrees with its neighbours never makes a break. When it is the
-first or the last piece with matched lines, and a second or more off, the
-subtitle is left alone: that end may have a shift of its own, such as being
-right already. Two
+first or the last piece with matched lines, and the fix would leave its lines
+a second or more further off than they are now, the subtitle is left alone:
+that end may be right already. An end that is off already can still get up to
+a second worse, for the rest that is put right. Two
 shifts closer than the minimum (0.3 seconds with word timings, 1 second with
 phrase timings) count as one. Where only two pieces in a row heard enough,
 because the pieces around them were quiet, the plugin listens to an extra

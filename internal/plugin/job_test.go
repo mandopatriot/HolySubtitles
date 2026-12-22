@@ -710,23 +710,30 @@ func TestCheckUnspacedLanguage(t *testing.T) {
 	}
 }
 
-// The first or last window alone hears its lines where the subtitle has
-// them: it is right there, and gets no shift that would move them. One in
-// the middle, or a little off, is noise as before.
+// The first or last window alone hears its lines at another shift. No fix
+// is sent that leaves them a second or more further off than they are, also
+// not one with a frame-rate change. An end that is off already doesn't stop
+// it, and one window in the middle is noise as before.
 func TestCheckOddEnd(t *testing.T) {
+	const ntsc = 25 / (24000.0 / 1001)
 	for _, c := range []struct {
 		name   string
-		window int // heard at off, the others at +2500 ms
-		off    float64
+		k, b   float64 // what the other windows hear
+		window int
+		off    float64 // what this one hears, with no frame-rate change
 		sync   bool
 	}{
-		{"the last at 0", 11, 0, false},
-		{"the first at 0", 0, 0, false},
-		{"the last 0.9 s off", 11, 1600, true},
-		{"one in the middle at 0", 6, 0, true},
+		{"the last is right now", 1, 2500, 11, 0, false},
+		{"the first is right now", 1, 2500, 0, 0, false},
+		{"the last 0.7 s off now, 1.8 s after", 1, 2500, 11, 700, false},
+		{"the last 0.8 s off now, 1.7 s after", 1, 2500, 11, 800, true},
+		{"the last 4.5 s off now, 2 s after", 1, 2500, 11, 4500, true},
+		{"one in the middle is right now", 1, 2500, 6, 0, true},
+		{"another frame rate, the last is right now", ntsc, -120, 11, 0, false},
+		{"another frame rate, the first is right now", ntsc, 1500, 0, 0, false},
 	} {
 		cues := film(39, filmMs)
-		r := newRig(t, newFakeAV(cues, 1, 2500), cues)
+		r := newRig(t, newFakeAV(cues, c.k, c.b), cues)
 		w := hearWords(cues, filmMs, 1, c.off, "en", 31)[c.window]
 		r.av.heard[w.BaseMs] = w.Tr
 		out := &syncOutcome{}
@@ -738,7 +745,7 @@ func TestCheckOddEnd(t *testing.T) {
 			continue
 		}
 		r.noSync(t)
-		if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "at an end of the subtitle, heard its lines at") || out.Misfit || out.TurnedDown {
+		if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "at an end of the subtitle, heard its lines") || out.Misfit || out.TurnedDown {
 			t.Errorf("%s: %v, %+v", c.name, err, out)
 		}
 	}

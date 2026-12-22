@@ -228,7 +228,7 @@ func fitWithBreaks(r FitResult, segs []fitSegment, anchors, before []anchor, can
 	r.Anchors = len(anchors)
 	r.OffsetMs = segs[0].OffsetMs
 	r.Segments = segs
-	r.cands, r.anchors, r.words = cands, anchors, words
+	r.cands, r.anchors, r.before, r.words = cands, anchors, before, words
 	fits := 0
 	for _, a := range anchors {
 		if i, ok := segOf[a.window]; ok && math.Abs(a.d-segs[i].raw) <= fitTolMs {
