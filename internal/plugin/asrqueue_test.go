@@ -406,6 +406,21 @@ func TestASRQueueLostOrForbidden(t *testing.T) {
 	}
 }
 
+// A crash while an upload holds the slot gives it back: the crash costs one
+// job (guarded), and the others still need it.
+func TestASRQueueCrashFreesSlot(t *testing.T) {
+	q := newASRQueue()
+	func() {
+		defer func() { recover() }()
+		q.send(context.Background(), prioSync, nil, nil, func() error { panic("reading the answer") })
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := q.send(ctx, prioSync, nil, nil, func() error { return nil }); err != nil {
+		t.Errorf("the next upload: %v", err)
+	}
+}
+
 // End to end through HolyArrs's proxy: Whisper stops mid-run, the upload
 // gets the proxy's empty 403 (or a reset), GET /asr gets it too, and the
 // upload waits and goes out when Whisper is back.
