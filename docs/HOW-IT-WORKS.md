@@ -348,6 +348,12 @@ sites (3 of them hearing-impaired) was flagged.
   HolyArrs saved before 1.4.0), are trusted and skipped (all three can be
   changed; see [Score thresholds](SETTINGS.md#score-thresholds)).
 - Subtitles in another language than the sound are skipped.
+- Japanese, Chinese (Cantonese too), Thai, Lao, Khmer and Burmese
+  subtitles can be written from the audio, but aren't checked, synced or
+  turned down: these languages put no spaces between words, so a line
+  can't be matched to the speech yet. The log says so, and no audio is
+  sent. It takes both the subtitle's language and its script: a subtitle
+  marked as Japanese but mostly in Latin letters is checked as usual.
 - The audio track in the subtitle's language is used, a lossy one before a
   lossless one, leaving out commentary and audio description tracks. Its
   language is sent to the server.
