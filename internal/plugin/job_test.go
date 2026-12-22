@@ -318,9 +318,12 @@ func TestSyncDiskErrorTriedAgain(t *testing.T) {
 	}
 	for msg, again := range map[string]bool{
 		"database is locked": true,
+		// The texts of HolyArrs 1.4.12.
 		"this Library folder is look-only: HolyArrs shows what is in it but never changes its files": false,
 		"the subtitle file is not a regular file under 5 MB":                                         false,
-		`send any of {"offset_ms": 1500, "from_fps": 25, "to_fps": 23.976}`:                          false,
+		"subtitle is too big": false,
+		"timing fixes work on srt, vtt, ass and ssa, not sub":                                                                   false,
+		`send any of {"offset_ms": 1500, "breaks": [{"from_ms": 600000, "offset_ms": 4500}], "from_fps": 25, "to_fps": 23.976}`: false,
 	} {
 		r.ft.syncErr = msg
 		if _, err := r.k.ha.Sync(context.Background(), 700, SyncFix{OffsetMS: 1500}); err == nil || stoppedByLimit(context.Background(), err) != again {

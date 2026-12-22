@@ -181,7 +181,9 @@ func (f SyncFix) String() string {
 }
 
 // syncRefusals are parts of the 400s of the Sync route that are final: a fix
-// it can't read, a look-only Library folder, and a file it never changes.
+// it can't read, a look-only Library folder, and a file it never changes. The
+// texts are HolyArrs 1.4.12's, the same since 1.3.23. A fix with nothing to
+// change or out of range is a 409, so it needs none.
 var syncRefusals = []string{"send any of", "look-only", "not a regular file", "too big", "timing fixes work on"}
 
 // Sync calls POST /api/v1/subtitles/{id}/sync (files.subtitles.change).
