@@ -50,8 +50,8 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   (or **Look for subtitles**) then offers it. A language a tagged dialogue
   track in the same file already has is never taken for an untagged one,
   since that is most likely another mix of the same dialogue. A check that
-  named no language is tried again after 7 days; checks are kept in the
-  plugin's data folder.
+  named no language is tried again after 7 days, and one the server was too
+  busy for at the next search; checks are kept in the plugin's data folder.
 - **How it is written.** When HolyArrs picks an offer, the plugin sends the
   track to Whisper in 90-second pieces (with 15 seconds more on each side, so
   speech across a cut is heard whole), always with the track's language. The
@@ -205,11 +205,12 @@ Waiting syncs are kept in the plugin's data folder, so a restart picks
 them up again (the results of language checks are kept too, for at most
 180 days, but a check still waiting isn't: the next search asks for it
 again); one cut off by the restart runs again from its start. A sync
-stopped by the time limit, by the Whisper server or HolyArrs failing, or by a
-video that stopped being readable partway is tried again by itself, after 30
-minutes and then after 2 hours, and then given up. When the video's folder is
-already away as a sync starts, that sync is dropped: check the title again by
-hand. A subtitle that was checked and left alone is not tried again.
+stopped by the time limit, by the Whisper server or HolyArrs failing (a full
+disk there, too), by a video that stopped being readable partway, or by a
+Library folder that is away or empty as it starts (a NAS that is off, say) is
+tried again by itself, after 30 minutes and then after 2 hours, and then given
+up. A subtitle that was checked and left alone is not tried again. A video
+renamed in HolyArrs while its sync waits is still checked, under its new name.
 
 ### Timing: words or phrases
 
@@ -346,13 +347,14 @@ sites (3 of them hearing-impaired) was flagged.
   like a person's, so the plugin keeps its own list (the newest 5,000) from
   version 1.2.0 on. Subtitles a person synced, or synced before 1.2.0, are
   never checked again. One found right (under the minimum shift) is left
-  as it is.
+  as it is, and so is another subtitle that has taken its place since.
 - A subtitle put back with HolyArrs's undo of a Sync fix is never synced
   again on the plugin's own, not by an event, a retry, a re-check or
   **Check these titles**: the log says a person undid its sync. Use
-  HolyArrs's Sync fix to sync it by hand. It is told apart by the held copy
-  an undo deletes, so a new download, an upgrade, or the same subtitle saved
-  again is checked as usual. Fixes from before HolyArrs 1.3.27 can't be
+  HolyArrs's Sync fix to sync it by hand. It stays so when HolyArrs cleans
+  the subtitle afterwards. It is told apart by the held copy an undo deletes,
+  so a new download, an upgrade, or the same subtitle saved again over the
+  synced one is checked as usual. Fixes from before HolyArrs 1.3.27 can't be
   undone and aren't affected.
 - Shows scoring at or above 96, and movies at or above 97 (86 for scores
   HolyArrs saved before 1.4.0), are trusted and skipped (all three can be
@@ -387,7 +389,8 @@ an upload and never answered is different, and so is a 429, 502, 503 or 504
 while `GET /asr` answers at once (the server is up but busy): uploads then
 pause for 5 minutes, doubling up to an hour. A subtitle being written
 waits out the pause and goes on, keeping its pieces; it fails only if the
-pause would run past HolyArrs's hour. A sync stops and is tried again
+pause would run past HolyArrs's hour. One whose Library folder is away as it
+starts waits for the folder just as long. A sync stops and is tried again
 later, and so is one that lost windows to the connection, a server error or
 the disk and then had too few to decide, or lost them where no other piece
 tells the shift: at the start, at the end, or two in a row. It is not

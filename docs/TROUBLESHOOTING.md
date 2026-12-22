@@ -32,6 +32,7 @@ Below, `...` stands for the parts that vary.
 | `no Library folder is approved yet; approve the folders that hold your movies and shows` | No folders approved. | Approve them, read only. |
 | HolyArrs stops the plugin with `a folder this plugin uses moved or changed` | A folder you approved looks like a new one to HolyArrs. On Unraid user shares and mergerfs, the mover or a restart can do this. | Check it is still the right folder and choose it again. On HolyArrs 1.4.1 and newer, mount each Library folder itself in the container and choose that path, so the mover keeps it chosen. HolyArrs keeps it only while no plugin may write to another folder; if one may, expect to choose the folder again after the mover. HolyArrs notes the mount on its own the next time the plugin starts, so nothing needs saving after the update. See HolyArrs's [Folders and updates](https://github.com/HolyArrs/HolyArrs/blob/main/docs/run/plugins.md#folders-and-updates). |
 | `... and ... are not both in ...; approve the Library folder that holds them` / `the video is in none of the plugin's folders` | The video or subtitle is in a folder the plugin can't read. | Approve that Library folder (`more_movies` or `more_shows` for a second one). |
+| `a Library folder is away: ... can't be read or is empty ...` | The folder that should hold the video is gone or empty, as when a NAS is off. A sync is tried again after 30 minutes and then after 2 hours; writing waits up to an hour. | Bring the folder back. If the line ends up on the status page with `not tried again`, check the title again. If the folder it names is meant to be empty, the video is in one that isn't approved. |
 | `two copies at the same path: ...` | Two Library folders have different files at the same path, such as an HD and a 4K copy, and HolyArrs doesn't say which one the subtitle belongs to. It also happens when only one of the two folders is approved, and when one real folder is in HolyArrs twice under two paths (a link, or the same folder mounted twice in the container): HolyArrs refuses the same path twice, but compares paths as text, so this gets through and it lists each file twice. Nothing is checked, so the wrong copy never decides. | Give the copies different names, such as with the quality in the file name. For one real folder added twice, remove one of the two Library folders in HolyArrs. |
 | `dropped after a crash in the plugin; the log has the cause, please report it` | A fault in the plugin stopped this check. The plugin and the rest of the queue carry on, and this check isn't tried again. | Open an issue with the lines from `crash:` on. |
 
@@ -80,6 +81,9 @@ Other sync lines:
 - `N of M windows were lost (...)`: the connection, the server or the disk
   lost windows, and too few were left, or part of the film wasn't heard. The
   sync is tried again later, up to two times, and never sent without them.
+- `sync ...: HolyArrs answered 400: ... no space left on device` (or another
+  disk or database error): HolyArrs couldn't save the fix. The sync is tried
+  again later, up to two times. Free some space on HolyArrs's disk.
 - `stopped at the time limit of ...`: see **Time limit per job** in
   [Settings](SETTINGS.md#time-limit-per-job).
 - `waiting for the Whisper slot, held by ...`: another job is uploading;

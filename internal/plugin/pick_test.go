@@ -178,6 +178,50 @@ func TestPickForRetry(t *testing.T) {
 	}
 }
 
+// A video renamed in HolyArrs while its subtitle waits keeps its ids, and its
+// subtitles keep what follows the video's name; only the job's path is old. A
+// retry knows the subtitle's id, which goes before any path.
+func TestRenamedWhileWaiting(t *testing.T) {
+	files := titleFiles(t)
+	f := &files[0]
+	f.RelativePath = "Arrival (2016) {tmdb-329865}/Arrival (2016) Bluray.mkv"
+	for i, r := range f.Subtitles {
+		if r.RelativePath != nil {
+			p := strings.Replace(*r.RelativePath, "Arrival (2016)/Arrival (2016)", "Arrival (2016) {tmdb-329865}/Arrival (2016) Bluray", 1)
+			f.Subtitles[i].RelativePath = &p
+		}
+	}
+	hindi := "Arrival (2016) {tmdb-329865}/Arrival (2016) Bluray.hi.srt"
+	f.Subtitles = append(f.Subtitles, SubRow{ID: 9008, Place: "beside", State: "present", RelativePath: &hindi, Origin: "fetched", Language: "hi"})
+	const old = "Arrival (2016)/Arrival (2016)"
+	for _, c := range []struct {
+		j    Job
+		want int64 // 0: none
+	}{
+		{Job{Path: old + ".en.srt"}, 9001},
+		{Job{Path: old + ".nl.vtt"}, 9007},
+		{Job{Path: old + ".nl.srt"}, 0},
+		{Job{Path: old + ".hi.srt"}, 9008},
+		{Job{Path: old + ".en.srt", SubtitleID: 9007}, 9007},
+		{Job{Path: old + ".en.srt", SubtitleID: 9000}, 9001}, // replaced since the first try
+	} {
+		c.j.TitleID, c.j.FileID, c.j.Kind = 42, 311, "movie"
+		got, err := pickForEvent(files, c.j, defaults(), nil)
+		if got.SubtitleID != c.want || (err == nil) != (c.want != 0) {
+			t.Errorf("%+v: %+v, %v; want %d", c.j, got, err, c.want)
+		}
+	}
+	// English for the hard of hearing ends like Hindi.
+	english := strings.Replace(hindi, ".hi.srt", ".en.hi.srt", 1)
+	f.Subtitles[0].RelativePath = &english
+	if c, err := pickForEvent(files, Job{TitleID: 42, FileID: 311, Kind: "movie", Path: old + ".en.hi.srt"}, defaults(), nil); err != nil || c.SubtitleID != 9001 {
+		t.Errorf(".en.hi.srt: %+v, %v", c, err)
+	}
+	if j := retryOf(Job{EventID: 5120, TitleID: 42, FileID: 311, Path: old + ".en.srt"}, Candidate{SubtitleID: 9001, FileID: 311, SubRel: english}); j.SubtitleID != 9001 || j.Path != english {
+		t.Errorf("retry %+v", j)
+	}
+}
+
 // scored builds a row the way HolyArrs scored it. parts is "name:points"
 // for each part that gave points; the rest of that scoring's parts gave
 // none. HolyArrs 1.4.0 gives every part a state.

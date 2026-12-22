@@ -76,7 +76,7 @@ func (q *asrQueue) watchDown(probe func(context.Context) error, logf func(string
 // reached it waits until it answers and sends again. After a lost
 // connection, a 401, a 403 or a 502, 503 or 504, GET /asr is tried once: if it
 // fails too the server is away, waited for the same way. If it answers, a
-// 502, 503 or 504 is a busy server, returned as errASRTimeout for the
+// 502, 503 or 504 is a busy server, returned as errASRBusy for the
 // backoff, and the others are returned as they are. giveUp, when not nil, is when to stop waiting and return
 // errASRDown.
 func (q *asrQueue) send(ctx context.Context, p asrPrio, waiting func(asrPrio, int), giveUp func() time.Time, do func() error) error {
@@ -101,7 +101,7 @@ func (q *asrQueue) send(ctx context.Context, p asrPrio, waiting func(asrPrio, in
 			if q.probe(ctx) == nil {
 				if errors.Is(err, errASRGateway) {
 					// Up but busy: a timeout, with its backoff.
-					return fmt.Errorf("%w (%v, but GET /asr answers: the server is busy)", errASRTimeout, err)
+					return fmt.Errorf("%w (%v, but GET /asr answers: the server is busy)", errASRBusy, err)
 				}
 				return err
 			}

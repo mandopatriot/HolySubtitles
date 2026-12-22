@@ -196,6 +196,10 @@ var ErrASR = errors.New("whisper")
 // is never retried: the server may still be working on it, or be stuck.
 var errASRTimeout = fmt.Errorf("%w: no answer within the upload time limit", ErrASR)
 
+// errASRBusy is errASRTimeout for a server that turned the upload away because
+// it is busy, so what was sent isn't what holds it up.
+var errASRBusy = fmt.Errorf("%w", errASRTimeout)
+
 // errASRDown is a server that can't be reached: a refused connection, a
 // name that does not resolve, or a 502, 503 or 504 from a proxy in front of
 // it. Uploads wait until GET /asr answers again (asrQueue.send) instead of
@@ -204,7 +208,7 @@ var errASRDown = fmt.Errorf("%w: the server can't be reached", ErrASR)
 
 // errASRGateway is a 429, 502, 503 or 504 from a proxy in front of the server.
 // It is errASRDown, unless GET /asr answers at once: then the server is up
-// but busy, and the upload counts as a timeout (asrQueue.send).
+// but busy, and the upload counts as errASRBusy (asrQueue.send).
 var errASRGateway error = gatewayError{}
 
 type gatewayError struct{}

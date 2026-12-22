@@ -40,6 +40,10 @@ func parseFolders(raw string) ([]Folder, error) {
 // ErrNotFound means no approved folder holds both files.
 var ErrNotFound = errors.New("not found in any approved folder")
 
+// errFolderAway means a file wasn't found while an approved folder can't be
+// read, so it may be there again later. Unlike ErrNotFound it is tried again.
+var errFolderAway = errors.New("a Library folder is away")
+
 // ErrTwoCopies means different files share one path in two Library folders.
 var ErrTwoCopies = errors.New("two copies at the same path")
 
@@ -66,11 +70,15 @@ func locate(folders []Folder, videoRel, subRel string) (Located, error) {
 		return Located{}, fmt.Errorf("%w: no Library folder is approved yet; approve the folders that hold your movies and shows", ErrNotFound)
 	}
 	var found Located
+	away := ""
 	for _, f := range folders {
-		v, okV := inside(f.Path, videoRel)
-		s, okS := inside(f.Path, subRel)
+		v, errV := inside(f.Path, videoRel)
+		s, errS := inside(f.Path, subRel)
 		switch {
-		case !okV || !okS:
+		case errV != nil || errS != nil:
+			if f.away(errV) || f.away(errS) {
+				away = f.Name
+			}
 		case found.Folder == "":
 			found = Located{Folder: f.Name, Video: v, Sub: s}
 		case !sameFile(found.Video, v) || !sameFile(found.Sub, s):
@@ -80,6 +88,9 @@ func locate(folders []Folder, videoRel, subRel string) (Located, error) {
 	}
 	if found.Folder != "" {
 		return found, nil
+	}
+	if away != "" {
+		return Located{}, fmt.Errorf("%w: %s can't be read or is empty, and no other approved folder holds %s and %s", errFolderAway, away, videoRel, subRel)
 	}
 	names := make([]string, len(folders))
 	for i, f := range folders {
@@ -106,6 +117,25 @@ func locateIn(folders []Folder, files []FileView, videoRel, subRel string) (Loca
 	return locate(folders, videoRel, subRel)
 }
 
+// away says whether err, from looking for a file in f, is because f can't be
+// read for now, such as a NAS that is away: the disk fails, or the folder is
+// gone, or empty as an unmounted mount point is.
+func (f Folder) away(err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case diskError(err):
+		return true
+	}
+	d, err := os.Open(f.Path)
+	if err != nil {
+		return true
+	}
+	defer d.Close()
+	_, err = d.Readdirnames(1)
+	return err != nil // io.EOF when it is empty
+}
+
 // sameFile says whether two paths are one file, such as in a folder approved
 // twice.
 func sameFile(a, b string) bool {
@@ -125,21 +155,24 @@ func safeRel(rel string) bool {
 
 // inside returns the real path of rel under base when it is a regular file
 // whose real location is still under base's real location.
-func inside(base, rel string) (string, bool) {
+func inside(base, rel string) (string, error) {
 	realBase, err := filepath.EvalSymlinks(base)
 	if err != nil {
-		return "", false
+		return "", err
 	}
 	full, err := filepath.EvalSymlinks(filepath.Join(base, filepath.FromSlash(path.Clean(rel))))
 	if err != nil {
-		return "", false
+		return "", err
 	}
 	if full != realBase && !strings.HasPrefix(full, strings.TrimRight(realBase, string(filepath.Separator))+string(filepath.Separator)) {
-		return "", false
+		return "", errors.New("it leads outside the folder")
 	}
 	fi, err := os.Stat(full)
-	if err != nil || !fi.Mode().IsRegular() {
-		return "", false
+	if err != nil {
+		return "", err
 	}
-	return full, true
+	if !fi.Mode().IsRegular() {
+		return "", errors.New("it is not a file")
+	}
+	return full, nil
 }

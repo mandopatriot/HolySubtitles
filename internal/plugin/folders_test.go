@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,5 +140,76 @@ func TestLocateRefusesEscapes(t *testing.T) {
 	os.Symlink(lib, filepath.Join(root, "liblink"))
 	if _, err := locate([]Folder{{"movies", filepath.Join(root, "liblink")}}, "A/A.mkv", "A/A.srt"); err != nil {
 		t.Errorf("folder reached through a link: %v", err)
+	}
+}
+
+// An approved folder that stays empty, such as a new one for 4K, holds nothing
+// up: a subtitle found in another folder is checked at once, by its event and
+// in a whole title. Only one that is found nowhere is tried again.
+func TestEmptyFolderHoldsNothingUp(t *testing.T) {
+	a, log := testApp(t, readySettings(), t.TempDir())
+	lib := a.folders[0].Path
+	a.folders = append([]Folder{{"more_movies", t.TempDir()}}, a.folders...)
+	var checked []int64
+	a.check = func(_ context.Context, c Candidate, loc Located) error {
+		if loc.Folder != "movies" {
+			t.Errorf("found in %s", loc.Folder)
+		}
+		checked = append(checked, c.SubtitleID)
+		return nil
+	}
+	const en = "Arrival (2016)/Arrival (2016).en.srt"
+	if again := a.runJob(context.Background(), Job{EventID: 5120, TitleID: 42, Kind: "movie", FileID: 311, Path: en}); len(again) != 0 {
+		t.Errorf("an event: tried again %+v", again)
+	}
+	// The title's first subtitle, 9001, is in neither folder.
+	if err := os.Remove(filepath.Join(lib, en)); err != nil {
+		t.Fatal(err)
+	}
+	again := a.runJob(context.Background(), Job{TitleID: 42, Manual: true})
+	if len(again) != 1 || again[0].SubtitleID != 9001 || again[0].Path != en {
+		t.Errorf("a title: tried again %+v, want only %s", again, en)
+	}
+	if fmt.Sprint(checked) != "[9001 9007]" {
+		t.Errorf("checked %v, want 9001 by its event and 9007 with its title; log:\n%s", checked, log)
+	}
+}
+
+// A Library folder that is gone, or empty as an unmounted mount point is, when
+// a job starts: the job is tried again, a title as one job, and says so once
+// it isn't any more.
+func TestFolderAwayTriedAgain(t *testing.T) {
+	a, _ := testApp(t, readySettings(), t.TempDir())
+	a.check = func(context.Context, Candidate, Located) error { t.Error("checked"); return nil }
+	lib := a.folders[0].Path
+	one := Job{EventID: 5120, TitleID: 42, Kind: "movie", FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt"}
+	title := Job{TitleID: 42, Manual: true}
+	if err := os.Rename(lib, lib+".away"); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"gone", "empty"} {
+		for _, j := range []Job{one, title} {
+			if again := a.runJob(context.Background(), j); len(again) != 1 || again[0] != j {
+				t.Errorf("%s: %s: tried again %+v", state, j, again)
+			}
+		}
+		if s, _ := a.status.recent(); len(s) != 0 {
+			t.Errorf("%s: on the status page before the last try: %+v", state, s)
+		}
+		if err := os.MkdirAll(lib, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	title.Tries = maxRetries
+	a.runJob(context.Background(), title)
+	if s, _ := a.status.recent(); len(s) != 1 || s[0].Outcome != "failed" || !strings.HasPrefix(s[0].Note, "not tried again, after 2 retries: a Library folder is away: movies") {
+		t.Errorf("after the last try: %+v", s)
+	}
+	// The folder is there and the files aren't in it: nothing to wait for.
+	touch(t, filepath.Join(lib, "Other/Other.mkv"))
+	for _, j := range []Job{one, title} {
+		if again := a.runJob(context.Background(), j); len(again) != 0 {
+			t.Errorf("in no approved folder: %s: tried again %+v", j, again)
+		}
 	}
 }

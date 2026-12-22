@@ -38,9 +38,10 @@ type searchRig struct {
 
 func newSearchRig(t *testing.T, tracks ...media.Track) *searchRig {
 	t.Helper()
-	lib := t.TempDir()
+	lib, shows := t.TempDir(), t.TempDir()
 	p := filepath.Join(lib, "Arrival (2016)/Arrival (2016).mkv")
 	touch(t, p)
+	touch(t, filepath.Join(shows, "S/S01E01.mkv"))
 	fi, _ := os.Stat(p)
 	r := &searchRig{log: &syncBuf{}, fi: fi}
 	set := defaults()
@@ -49,7 +50,7 @@ func newSearchRig(t *testing.T, tracks ...media.Track) *searchRig {
 		r.opens.Add(1)
 		return tracksOnly(tracks), io.NopCloser(nil), nil
 	}
-	r.s = &searcher{set: set, folders: []Folder{{"movies", lib}, {"shows", t.TempDir()}}, tracks: newTrackCache(open), wait: searchWait,
+	r.s = &searcher{set: set, folders: []Folder{{"movies", lib}, {"shows", shows}}, tracks: newTrackCache(open), wait: searchWait,
 		logf: func(f string, a ...any) { fmt.Fprintf(r.log, f+"\n", a...) }}
 	r.ask = searchAsk{Kind: "movie", Title: "Arrival", Languages: []string{"en"}, FileID: 4182, Folder: "movies", Path: "Arrival (2016)/Arrival (2016).mkv"}
 	return r
@@ -128,6 +129,7 @@ func TestSearchNoOffer(t *testing.T) {
 		{"no folder", func(r *searchRig) { r.ask.Folder, r.ask.Path = "", "" }, "none of the plugin's folders"},
 		{"unknown folder", func(r *searchRig) { r.ask.Folder = "more_movies" }, "not approved"},
 		{"file in another folder", func(r *searchRig) { r.ask.Folder = "shows" }, "is not a file in the shows folder"},
+		{"folder away", func(r *searchRig) { os.RemoveAll(r.s.folders[0].Path) }, "movies can't be read or is empty"},
 		{"escaping path", func(r *searchRig) { r.ask.Path = "../../etc/passwd" }, "refused path"},
 		{"absolute path", func(r *searchRig) { r.ask.Path = "/etc/passwd" }, "refused path"},
 		{"mp4", func(r *searchRig) {

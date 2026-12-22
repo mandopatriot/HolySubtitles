@@ -123,6 +123,8 @@ type fakeTitle struct {
 	row   SubRow
 	gets  atomic.Int32
 	syncs []string
+	// syncErr, when set, is a sync's 400 answer.
+	syncErr string
 	// turnDowns are the turn-down bodies; turnDownErr, when set, is
 	// answered instead.
 	turnDowns   []string
@@ -168,6 +170,11 @@ func (ft *fakeTitle) server(t *testing.T) *HolyArrs {
 			b, _ := io.ReadAll(r.Body)
 			if r.Header.Get("Content-Type") != "application/json" {
 				t.Errorf("sync sent as %q", r.Header.Get("Content-Type"))
+			}
+			if ft.syncErr != "" {
+				w.WriteHeader(http.StatusBadRequest)
+				json.NewEncoder(w).Encode(map[string]string{"error": ft.syncErr})
+				return
 			}
 			ft.syncs = append(ft.syncs, string(b))
 			nr := ft.row
@@ -297,6 +304,31 @@ func TestCheckSyncsOffset(t *testing.T) {
 	// Re-read before the sync: one GET.
 	if r.ft.gets.Load() != 1 {
 		t.Errorf("%d reads of the title, want 1", r.ft.gets.Load())
+	}
+}
+
+// HolyArrs answers 400 both when its own disk or database fails during a Sync
+// and when it refuses one: only the first is tried again.
+func TestSyncDiskErrorTriedAgain(t *testing.T) {
+	cues := film(21, filmMs)
+	r := newRig(t, newFakeAV(cues, 1, 2500), cues)
+	r.ft.syncErr = "write /data/movies/Film/.Film.en.srt.tmp: no space left on device"
+	if err := r.run(); err == nil || !strings.Contains(err.Error(), "no space left") || !stoppedByLimit(context.Background(), err) {
+		t.Errorf("a full disk in HolyArrs: %v; want it tried again", err)
+	}
+	for msg, again := range map[string]bool{
+		"database is locked": true,
+		// The texts of HolyArrs 1.4.12.
+		"this Library folder is look-only: HolyArrs shows what is in it but never changes its files": false,
+		"the subtitle file is not a regular file under 5 MB":                                         false,
+		"subtitle is too big": false,
+		"timing fixes work on srt, vtt, ass and ssa, not sub":                                                                   false,
+		`send any of {"offset_ms": 1500, "breaks": [{"from_ms": 600000, "offset_ms": 4500}], "from_fps": 25, "to_fps": 23.976}`: false,
+	} {
+		r.ft.syncErr = msg
+		if _, err := r.k.ha.Sync(context.Background(), 700, SyncFix{OffsetMS: 1500}); err == nil || stoppedByLimit(context.Background(), err) != again {
+			t.Errorf("%q: %v; tried again should be %v", msg, err, again)
+		}
 	}
 }
 

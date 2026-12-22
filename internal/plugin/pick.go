@@ -149,39 +149,43 @@ const holdingDir = ".holyarrs-replaced"
 // the same subtitle as r: same site key, score, origin, language, forced,
 // hearing impaired and made. The same subtitle saved again over a synced
 // row matches too, but leaves the held original in place, so runJob
-// decides by whether it is still there. A row with its own sync record is
-// left to checkRow.
+// decides by whether it is still there. Cleaning a put-back subtitle in
+// HolyArrs saves one more copy of its row, so copies without a sync record
+// are looked past. A row with its own sync record is left to checkRow.
 func undoneSync(f FileView, r SubRow) string {
 	if r.RelativePath == nil || len(r.Sync) > 0 {
 		return ""
 	}
-	var prev *SubRow
-	for i := range f.Subtitles {
-		o := &f.Subtitles[i]
-		if o.ID >= r.ID || o.Place != "beside" || o.RelativePath == nil || *o.RelativePath != *r.RelativePath {
+	for id := r.ID; ; {
+		var prev *SubRow
+		for i := range f.Subtitles {
+			o := &f.Subtitles[i]
+			if o.ID >= id || o.Place != "beside" || o.RelativePath == nil || *o.RelativePath != *r.RelativePath {
+				continue
+			}
+			if prev == nil || o.ID > prev.ID {
+				prev = o
+			}
+		}
+		if prev == nil || prev.State != "replaced" {
+			return ""
+		}
+		same := eqStr(prev.SiteKey, r.SiteKey) && eqInt(prev.Score, r.Score) && eqStr(prev.Made, r.Made) &&
+			prev.Origin == r.Origin && prev.Language == r.Language && prev.Forced == r.Forced && prev.HearingImpaired == r.HearingImpaired
+		if !same {
+			return ""
+		}
+		if len(prev.Sync) == 0 {
+			id = prev.ID
 			continue
 		}
-		if prev == nil || o.ID > prev.ID {
-			prev = o
+		// Without a held original (a fix before 1.3.27) HolyArrs can't undo it.
+		held, _ := prev.Sync["original"].(string)
+		if _, ok := prev.Sync["from_subtitle_id"]; !ok || !safeRel(held) || !strings.HasPrefix(held, holdingDir+"/") {
+			return ""
 		}
+		return held
 	}
-	if prev == nil || prev.State != "replaced" {
-		return ""
-	}
-	if _, ok := prev.Sync["from_subtitle_id"]; !ok {
-		return ""
-	}
-	// Without a held original (a fix before 1.3.27) HolyArrs can't undo it.
-	held, _ := prev.Sync["original"].(string)
-	if !safeRel(held) || !strings.HasPrefix(held, holdingDir+"/") {
-		return ""
-	}
-	same := eqStr(prev.SiteKey, r.SiteKey) && eqInt(prev.Score, r.Score) && eqStr(prev.Made, r.Made) &&
-		prev.Origin == r.Origin && prev.Language == r.Language && prev.Forced == r.Forced && prev.HearingImpaired == r.HearingImpaired
-	if !same {
-		return ""
-	}
-	return held
 }
 
 // heldThere says the held original rel is still a file in the Library
@@ -192,8 +196,8 @@ func heldThere(folders []Folder, folder, rel string) bool {
 		if f.Name != folder {
 			continue
 		}
-		_, ok := inside(f.Path, rel) // a regular file, really inside f
-		return ok
+		_, err := inside(f.Path, rel) // a regular file, really inside f
+		return err == nil
 	}
 	return false
 }
@@ -221,18 +225,52 @@ func pickForEvent(files []FileView, j Job, set Settings, ours map[int64]bool) (C
 		if f.RelativePath == "" {
 			return Candidate{}, fmt.Errorf("%w: file %d has no video path", errRule, f.FileID)
 		}
-		for _, r := range f.Subtitles {
-			if r.RelativePath == nil || *r.RelativePath != j.Path || r.State != "present" {
-				continue
-			}
-			if err := checkRow(r, j.Kind, set, j.Manual, ours); err != nil {
-				return Candidate{}, err
-			}
-			return candidate(f, r), nil
+		r := rowOf(f, j)
+		switch {
+		case r == nil:
+			return Candidate{}, fmt.Errorf("%w: no present subtitle %s on file %d any more", errRule, j.Path, j.FileID)
+		case j.Again && r.ID != j.SubtitleID && !(j.SubtitleID == 0 && ours[r.ID]):
+			// Jobs of older versions have no id. Another subtitle there has
+			// its own event, with the score rule a re-check doesn't have.
+			return Candidate{}, fmt.Errorf("%w: the subtitle this plugin synced at %s was replaced since", errRule, j.Path)
 		}
-		return Candidate{}, fmt.Errorf("%w: no present subtitle %s on file %d any more", errRule, j.Path, j.FileID)
+		if err := checkRow(*r, j.Kind, set, j.Manual, ours); err != nil {
+			return Candidate{}, err
+		}
+		return candidate(f, *r), nil
 	}
 	return Candidate{}, fmt.Errorf("%w: title %d has no file %d any more", errRule, j.TitleID, j.FileID)
+}
+
+// rowOf is the present subtitle of f that j names: the one with its id, else
+// the one at its path, else nil. When HolyArrs renamed the video while j
+// waited, its subtitles moved along and only what follows the video's name
+// stayed (.en.hi.srt), so then it is the one whose name ends the same.
+func rowOf(f FileView, j Job) *SubRow {
+	stem := strings.TrimSuffix(f.RelativePath, path.Ext(f.RelativePath))
+	var at, moved *SubRow
+	for i := range f.Subtitles {
+		r := &f.Subtitles[i]
+		if r.State != "present" || r.RelativePath == nil {
+			continue
+		}
+		end, beside := strings.CutPrefix(*r.RelativePath, stem)
+		switch {
+		case r.ID == j.SubtitleID:
+			return r
+		case *r.RelativePath == j.Path:
+			at = r
+		case beside && strings.Count(end, ".") > 1 && strings.HasSuffix(j.Path, end):
+			// .en.hi.srt also ends as .hi.srt, which is Hindi: the longest.
+			if moved == nil || len(*r.RelativePath) > len(*moved.RelativePath) {
+				moved = r
+			}
+		}
+	}
+	if at != nil {
+		return at
+	}
+	return moved
 }
 
 // pickForTitle lists every subtitle of a title that passes the rules, for a

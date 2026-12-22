@@ -37,8 +37,11 @@ func TestHolyArrsFailures(t *testing.T) {
 		_, read := ha.TitleSubtitles(context.Background(), 42)
 		_, sync := ha.Sync(context.Background(), 700, SyncFix{OffsetMS: 500})
 		for call, err := range map[string]error{"reading": read, "syncing": sync} {
-			if got := stoppedByLimit(context.Background(), fmt.Errorf("sync: %w", err)); err == nil || got != c.retry {
-				t.Errorf("%s, HolyArrs answers %d: %v; tried again %t, want %t", call, c.status, err, got, c.retry)
+			// A 400 to a sync that is no known refusal can be HolyArrs's own
+			// full disk (TestSyncDiskErrorTriedAgain has the known ones).
+			want := c.retry || call == "syncing" && c.status == 400
+			if got := stoppedByLimit(context.Background(), fmt.Errorf("sync: %w", err)); err == nil || got != want {
+				t.Errorf("%s, HolyArrs answers %d: %v; tried again %t, want %t", call, c.status, err, got, want)
 			}
 		}
 		srv.CloseClientConnections()

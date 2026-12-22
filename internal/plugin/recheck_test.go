@@ -45,6 +45,31 @@ func TestCheckRowRecheck(t *testing.T) {
 	}
 }
 
+// A re-check is of the row this plugin synced. Another subtitle at its path by
+// then isn't checked in its place, as if a person had asked, whether the job
+// knows the row or, from an older version, doesn't.
+func TestRecheckOfReplacedSubtitle(t *testing.T) {
+	files := titleFiles(t)
+	score := 100 // a new download, trusted by its score
+	files[0].Subtitles[0].Score = &score
+	set := defaults()
+	set.RecheckSynced = true
+	j := Job{TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt", Manual: true, Again: true}
+	for _, id := range []int64{0, 8000} {
+		j.SubtitleID = id
+		if c, err := pickForEvent(files, j, set, map[int64]bool{8000: true}); !errors.Is(err, errRule) {
+			t.Errorf("re-check of subtitle %d picked %+v, %v", id, c, err)
+		}
+	}
+	a, _ := testApp(t, readySettings(), t.TempDir())
+	a.st.recordSync(SyncedRow{SubtitleID: 8000, TitleID: 42, FileID: 311, Path: j.Path})
+	a.set.RecheckSynced = true
+	a.queueRechecks()
+	if p := a.st.Pending; len(p) != 1 || p[0] != j {
+		t.Errorf("queued %+v, want %+v", p, j)
+	}
+}
+
 // A sync is recorded with the new row's id; a re-check of a synced row
 // syncs it again, and a row synced by someone since it was read is left.
 func TestCheckRecordsAndRechecks(t *testing.T) {

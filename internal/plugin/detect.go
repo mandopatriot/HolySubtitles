@@ -208,9 +208,9 @@ func detectStarts(durMs int64) []int64 {
 }
 
 // check sends j's windows and votes. A window that fails or answers below
-// detectMinConfidence has no vote; an error is returned only when no window
-// got an answer at all (the server away or stuck), so the check is asked
-// again rather than remembered.
+// detectMinConfidence has no vote; an error is returned only when the server
+// was busy or no window got an answer at all, so the check is asked again
+// rather than remembered.
 func (d *langDetector) check(ctx context.Context, j detectJob) (detection, error) {
 	v, closer, err := d.open(j.full)
 	if err != nil {
@@ -236,6 +236,9 @@ func (d *langDetector) check(ctx context.Context, j detectJob) (detection, error
 			// The server can't say how sure it is (subgen): no window can
 			// vote, so none more is cut or sent, and nothing is kept.
 			return detection{}, err
+		}
+		if errors.Is(err, errASRBusy) {
+			return detection{}, err // it says nothing about the track
 		}
 		if errors.Is(err, errASRTimeout) {
 			// The server is stuck on it: send it nothing more, and don't

@@ -49,7 +49,8 @@ func undoJob() Job {
 }
 
 // The pickers flag the row with the held original to look for, on every
-// path: an event, a retry, a re-check, a manual job and Check these titles.
+// path: an event, a retry, a manual job and Check these titles. A re-check
+// was of the synced row, so it leaves the put-back one alone.
 func TestUndoFlagged(t *testing.T) {
 	files := undoFiles(t, undone)
 	set := defaults()
@@ -57,7 +58,10 @@ func TestUndoFlagged(t *testing.T) {
 	ours := map[int64]bool{501: true} // the plugin made the fix that was undone
 	retry, again, manual := undoJob(), undoJob(), undoJob()
 	retry.Tries, again.Again, manual.Manual = 1, true, true
-	for name, j := range map[string]Job{"event": undoJob(), "retry": retry, "re-check": again, "manual": manual} {
+	if c, err := pickForEvent(files, again, set, ours); !errors.Is(err, errRule) {
+		t.Errorf("re-check: %+v, %v", c, err)
+	}
+	for name, j := range map[string]Job{"event": undoJob(), "retry": retry, "manual": manual} {
 		c, err := pickForEvent(files, j, set, ours)
 		if err != nil || c.SubtitleID != 502 || c.Held != heatHeld {
 			t.Errorf("%s: %+v, %v", name, c, err)
@@ -72,6 +76,25 @@ func TestUndoFlagged(t *testing.T) {
 	f[0].Subtitles[1].Score, f[0].Subtitles[2].Score = nil, nil
 	if h := undoneSync(f[0], f[0].Subtitles[0]); h != heatHeld {
 		t.Errorf("null scores: held %q", h)
+	}
+}
+
+// HolyArrs's cleaning (CleanOne) saves a copy of the row over it, so a put-back
+// subtitle that was cleaned, here twice, is still one whose sync was undone.
+func TestUndoneThenCleaned(t *testing.T) {
+	files := undoFiles(t, strings.Replace(undone, `"state":"present"`, `"state":"replaced"`, 1))
+	for _, state := range []string{"replaced", "present"} {
+		cleaned := files[0].Subtitles[0]
+		cleaned.ID, cleaned.State = cleaned.ID+1, state
+		files[0].Subtitles = append([]SubRow{cleaned}, files[0].Subtitles...)
+	}
+	if picked, _ := pickForTitle(files, defaults(), nil); len(picked) != 1 || picked[0].SubtitleID != 504 || picked[0].Held != heatHeld {
+		t.Errorf("Check these titles: %+v", picked)
+	}
+	// Cleaned, never synced: nothing was undone.
+	files[0].Subtitles = append(files[0].Subtitles[:3:3], files[0].Subtitles[4])
+	if h := undoneSync(files[0], files[0].Subtitles[0]); h != "" {
+		t.Errorf("only cleaned: flagged %q", h)
 	}
 }
 
@@ -118,17 +141,13 @@ func TestUndoNotFlagged(t *testing.T) {
 	if c, err := pickForEvent(files, undoJob(), set, nil); err != nil || c.SubtitleID != 503 || c.Held != "" {
 		t.Errorf("upgrade after undo: %+v, %v", c, err)
 	}
-	// The same subtitle saved over the put-back row: the row it replaced
-	// is 502 itself, with no sync record.
+	// The same subtitle chosen by hand over the put-back row.
 	files = undoFiles(t, strings.Replace(undone, `"state":"present"`, `"state":"replaced"`, 1))
 	same := files[0].Subtitles[0]
-	same.ID, same.State = 504, "present"
+	same.ID, same.State, same.Origin = 504, "present", "by_hand"
 	files[0].Subtitles = append([]SubRow{same}, files[0].Subtitles...)
-	if h := undoneSync(files[0], files[0].Subtitles[1]); h != heatHeld {
-		t.Fatalf("fixture: 502 is not the put-back row (%q)", h)
-	}
 	if c, err := pickForEvent(files, undoJob(), set, nil); err != nil || c.SubtitleID != 504 || c.Held != "" {
-		t.Errorf("same subtitle after undo: %+v, %v", c, err)
+		t.Errorf("chosen by hand after undo: %+v, %v", c, err)
 	}
 
 	// The synced row itself, while present, is left to the sync rules.
