@@ -204,8 +204,10 @@ them up again (the results of language checks are kept too, for at most
 180 days, but a check still waiting isn't: the next search asks for it
 again); one cut off by the restart runs again from its start. A sync
 stopped by the time limit, by the Whisper server or HolyArrs failing, or by a
-video that couldn't be read for a while is tried again by itself, after 30 minutes and then after 2 hours, and then
-given up. A subtitle that was checked and left alone is not tried again.
+video that stopped being readable partway is tried again by itself, after 30
+minutes and then after 2 hours, and then given up. When the video's folder is
+already away as a sync starts, that sync is dropped: check the title again by
+hand. A subtitle that was checked and left alone is not tried again.
 
 ### Timing: words or phrases
 

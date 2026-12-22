@@ -13,7 +13,7 @@
     "With word timings (Faster-Whisper, WhisperX, INTEL-WHISPER word timestamps), sync fixes lines 0.3 s late or 0.65 s early; phrases: 1 second (subgen 0.5 s).",
     "Its status page on the plugin's card shows the Whisper server, the queue, and recent syncs and transcriptions."
   ],
-  "whats_new": "Good Japanese, Chinese and Thai subtitles are no longer called a bad fit and turned down (they can't be checked yet). A check is tried again when HolyArrs, the Whisper server or the video's disk fails for a while. One line heard at the wrong time no longer decides where a timing jump goes.",
+  "whats_new": "Good Japanese, Chinese and Thai subtitles are no longer called a bad fit and turned down (they can't be checked yet). A check is tried again when HolyArrs, the Whisper server or the video's disk fails partway. One line heard at the wrong time no longer decides where a timing jump goes.",
   "licence": "AGPL-3.0",
   "category": "Subtitles",
   "repo": "https://github.com/mandopatriot/whisper-subtitles",
