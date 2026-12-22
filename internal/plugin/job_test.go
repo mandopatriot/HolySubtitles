@@ -819,6 +819,96 @@ func TestCheckLostPart(t *testing.T) {
 	}
 }
 
+// endsEarly is a video whose audio track ends at ms, before the video does.
+type endsEarly struct {
+	*fakeAV
+	ms int64
+}
+
+func (v endsEarly) Extract(t media.Track, start, dur, max int64, w io.Writer) (media.Window, error) {
+	if start >= v.ms {
+		return media.Window{BaseMs: -1}, nil
+	}
+	return v.fakeAV.Extract(t, start, dur, max, w)
+}
+
+// onlyWindows is a video with audio at the given starts only.
+type onlyWindows struct {
+	*fakeAV
+	at map[int64]bool
+}
+
+func (v onlyWindows) Extract(t media.Track, start, dur, max int64, w io.Writer) (media.Window, error) {
+	if !v.at[start] {
+		return media.Window{BaseMs: -1}, nil
+	}
+	return v.fakeAV.Extract(t, start, dur, max, w)
+}
+
+// A window without an answer leaves lines nobody heard, whatever the reason:
+// here the subtitle is 2.5 s off up to a cut and right after it, and those
+// after the cut fail. Nothing is sent, and it is tried again only when one of
+// them was lost to something that may pass.
+func TestCheckUnheardPart(t *testing.T) {
+	refused := statusError{413, "whisper: http://whisper.test answered 413: too large"}
+	damaged := fmt.Errorf("%w: bad element id at 53268", media.ErrCorrupt)
+	starts := media.WindowStarts(filmMs)
+	for _, c := range []struct {
+		name  string
+		from  int // the first window that fails
+		err   func(k int) error
+		again bool
+	}{
+		{"a damaged part of the file", 7, func(int) error { return damaged }, false},
+		{"uploads the server refuses", 7, func(int) error { return refused }, false},
+		{"an answer that can't be read, the last one", 12, func(int) error { return fmt.Errorf("%w: the answer is not the expected JSON", ErrASR) }, false},
+		{"an error nobody thought of", 7, func(int) error { return errors.New("new") }, false},
+		{"refused, and one lost to the connection", 7, func(k int) error {
+			if k == 9 {
+				return errASRLost
+			}
+			return refused
+		}, true},
+	} {
+		cues := film(39, filmMs)
+		cut := starts[c.from-1] - 1000
+		av, seed := newFakeAV(cues, 1, 0), lcg(31)
+		for _, st := range starts {
+			av.heard[st] = hearWindow(cues, st, func(ms int64) (float64, bool) {
+				if ms < cut {
+					ms += 2500
+				}
+				return float64(ms), true
+			}, "en", &seed, true).Tr
+		}
+		r := newRig(t, av, cues)
+		r.av.onCall = func(k int) error {
+			if k >= c.from {
+				return c.err(k)
+			}
+			return nil
+		}
+		err := r.run()
+		r.noSync(t)
+		want := fmt.Sprintf("%d of 12 windows couldn't be heard", 13-c.from)
+		if c.again {
+			want = "1 of 12 windows were lost"
+		}
+		if err == nil || stoppedByLimit(context.Background(), err) != c.again || errors.Is(err, errRule) == c.again || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+
+	// The audio track ends before the video: nothing is said there, and the
+	// fix the others agree on is sent.
+	cues := film(39, filmMs)
+	r := newRig(t, newFakeAV(cues, 1, 2500), cues)
+	r.k.open = func(string) (video, io.Closer, error) { return endsEarly{r.av, starts[9]}, io.NopCloser(nil), nil }
+	if err := r.run(); err != nil || len(r.ft.syncs) != 1 || r.av.calls != 9 {
+		t.Errorf("no audio in the last 3: %v, %d syncs, %d uploads", err, len(r.ft.syncs), r.av.calls)
+	}
+}
+
 // Windows lost to the connection, then a refusal for too few windows: cut
 // off, for a retry, not left alone. Without lost windows, or with a refusal
 // they could not have caused, it is left alone.

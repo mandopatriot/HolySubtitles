@@ -202,6 +202,11 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	if lost, first := lostWindows(wins); lost > 0 && r.lostPart(wins) {
 		return fmt.Errorf("%w: %d of %d windows were lost (%v), so part of the film wasn't heard; no fix is sent for lines nobody heard", errCutOff, lost, len(wins), first)
 	}
+	if r.lostPart(wins) { // damaged or refused: another try hears no more
+		n, first := unheardWindows(wins)
+		r.Sync, r.Reason = false, fmt.Sprintf("%d of %d windows couldn't be heard (%v), so part of the film wasn't heard; no fix is sent for lines nobody heard", n, len(wins), first)
+		return fmt.Errorf("%w: %s", errRule, r)
+	}
 	if why, ok := r.oddEnd(); ok {
 		r.Sync, r.Reason = false, why
 		return fmt.Errorf("%w: %s", errRule, r)
@@ -308,6 +313,26 @@ func lostWindows(wins []WindowText) (n int, first error) {
 	return n, first
 }
 
+// errNoAudio is a window where the track has no audio, such as after its end.
+// Nothing is said there, so it leaves no line unheard.
+var errNoAudio = errors.New("no audio")
+
+// unheardWindows counts the windows without an answer, whatever the reason,
+// with the first error. lostWindows are the ones another try may still hear;
+// a damaged part of the file or an upload the server refuses leaves its lines
+// just as unheard, and it is not known what those lines are.
+func unheardWindows(wins []WindowText) (n int, first error) {
+	for _, w := range wins {
+		if w.Err != nil && !errors.Is(w.Err, errNoAudio) {
+			if n == 0 {
+				first = w.Err
+			}
+			n++
+		}
+	}
+	return n, first
+}
+
 // windowDur is how long a window of track t is: media.WindowMs, or less
 // when the track's bitrate would fill an upload sooner.
 func windowDur(t media.Track) (int64, error) {
@@ -366,7 +391,7 @@ func (k *checker) window(ctx context.Context, who string, v video, t media.Track
 	case err != nil:
 		return WindowText{BaseMs: startMs, Err: err}
 	case win.Blocks == 0:
-		return WindowText{BaseMs: startMs, Err: fmt.Errorf("no audio at %d ms", startMs)}
+		return WindowText{BaseMs: startMs, Err: fmt.Errorf("%w at %d ms", errNoAudio, startMs)}
 	case win.Capped && win.DurationMs() < minWindowMs:
 		return WindowText{BaseMs: win.BaseMs, Err: fmt.Errorf("only %d ms fit in %d MiB", win.DurationMs(), uploadCapBytes>>20)}
 	}

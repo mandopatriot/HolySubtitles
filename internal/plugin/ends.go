@@ -32,7 +32,7 @@ func (r FitResult) shiftAt(w int) (heard, sent float64) {
 	return float64(r.OffsetMs), float64(r.OffsetMs)
 }
 
-// lostPart says whether windows were lost where no other tells the shift:
+// lostPart says whether windows went unheard where no other tells the shift:
 // before the first or after the last that agrees with the fix, or two or
 // more between such windows. The subtitle may be right there.
 func (r FitResult) lostPart(wins []WindowText) bool {
@@ -45,7 +45,7 @@ func (r FitResult) lostPart(wins []WindowText) bool {
 				return true
 			}
 			lost, agreed = 0, true
-		} else if n, _ := lostWindows(wins[i : i+1]); n > 0 {
+		} else if n, _ := unheardWindows(wins[i : i+1]); n > 0 {
 			lost++
 		}
 	}

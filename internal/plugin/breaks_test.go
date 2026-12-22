@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"slices"
 	"strings"
@@ -545,6 +546,19 @@ func TestCheckShortPart(t *testing.T) {
 		t.Errorf("quiet: %v\n%s", err, r.log)
 	}
 	r.noSync(t)
+
+	// The server refuses the extra windows: they back nothing.
+	r = breakRig(t, cues, two(only), true, 67)
+	r.av.onCall = func(k int) error {
+		if k > len(st) {
+			return statusError{413, "whisper: answered 413"}
+		}
+		return nil
+	}
+	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(r.log.String(), "not heard: whisper: answered 413") {
+		t.Errorf("refused: %v\n%s", err, r.log)
+	}
+	r.noSync(t)
 }
 
 // A probe heard at a third shift leaves the subtitle alone; a probe lost to
@@ -599,6 +613,35 @@ func TestCheckBreakProbeRefusals(t *testing.T) {
 	}
 	if err := r.run(); !errors.Is(err, errCutOff) || errors.Is(err, errRule) {
 		t.Errorf("lost probe: %v", err)
+	}
+	r.noSync(t)
+
+	// Probes the server refuses heard nothing, which is no silence: the place
+	// stays unheard, and the check ends after a few, left alone.
+	r = breakRig(t, cues, two, true, 61)
+	r.av.onCall = func(k int) error {
+		if k > n {
+			return statusError{413, "whisper: answered 413"}
+		}
+		return nil
+	}
+	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "no new place to listen") {
+		t.Errorf("refused probes: %v\n%s", err, r.log)
+	}
+	if log := r.log.String(); !strings.Contains(log, "not heard: whisper: answered 413") || strings.Contains(log, "heard 0 lines") || r.av.calls != n+2 {
+		t.Errorf("refused probes: %d uploads, log %s", r.av.calls, log)
+	}
+	r.noSync(t)
+
+	// The same goes for a gap in the audio track where the change is: no
+	// audio there is no silence between two lines, so no break is placed.
+	r = breakRig(t, cues, two, true, 61)
+	r.k.open = func(string) (video, io.Closer, error) { return onlyWindows{r.av, starts}, io.NopCloser(nil), nil }
+	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "no new place to listen") {
+		t.Errorf("no audio at the probes: %v\n%s", err, r.log)
+	}
+	if log := r.log.String(); !strings.Contains(log, "not heard: no audio at") || r.av.calls != n {
+		t.Errorf("no audio at the probes: %d uploads, log %s", r.av.calls, log)
 	}
 	r.noSync(t)
 }

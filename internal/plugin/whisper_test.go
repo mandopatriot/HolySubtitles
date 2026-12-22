@@ -759,6 +759,27 @@ func TestParseMixedWordTiming(t *testing.T) {
 	}
 }
 
+// A dropped connection and then a 500 (a server killed on the upload, up again
+// but still loading its model) are two failures of one upload: a lost window,
+// as after two 500s.
+func TestTranscribeDroppedThenFailed(t *testing.T) {
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		if n++; n == 1 {
+			panic(http.ErrAbortHandler)
+		}
+		http.Error(w, "model not loaded", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	w := newWhisper(srv.URL)
+	w.RetryWait = time.Millisecond
+	_, err := w.Transcribe(context.Background(), windowFile(t, []byte("mka")), "en")
+	if lost, _ := lostWindows([]WindowText{{Err: err}}); lost != 1 || n != 2 {
+		t.Errorf("%d uploads: %v; want 2 and a lost window", n, err)
+	}
+}
+
 // Two 500s are a lost window (lostWindows), never one that heard nothing,
 // and both are logged with the window's name.
 func TestTranscribeServerFailedTwice(t *testing.T) {

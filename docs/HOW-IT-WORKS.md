@@ -30,7 +30,9 @@ and the site's **Downloads per day** caps how many subtitles it writes.
 - **What is offered.** One subtitle for each wanted language spoken in one of
   the video's audio tracks. Commentary and audio description aren't
   offered; the plugin knows them by the track's flag or a word in its name,
-  such as "Commentary", so one marked by neither can be. Searching reads only the video's header and never calls Whisper.
+  such as "Commentary", so one marked by neither can be. A language with only
+  such tracks counts as one the video doesn't have. A track marked for the hard
+  of hearing is used like any other. Searching reads only the video's header and never calls Whisper.
 - **Untagged tracks.** A dialogue track with no language tag is offered once
   Whisper has heard which language it is. The first search for it asks for
   a check and offers nothing for that track. The check waits until no
@@ -390,7 +392,11 @@ later, and so is one that lost windows to the connection, a server error or
 the disk and then had too few to decide, or lost them where no other piece
 tells the shift: at the start, at the end, or two in a row. It is not
 counted as left alone. After two more tries it stops, and nothing is sent;
-**Check now** starts it afresh.
+**Check now** starts it afresh. A piece that gets no answer for any other
+reason, such as a damaged part of the video or an upload the server refuses,
+stops the fix in the same places. Another try would hear no more, so the
+subtitle is then left alone. A piece without any audio in it, such as after
+the end of the audio track, doesn't count.
 
 An upload gets 10 minutes to be answered (a language check's gets 3, and
 the pause follows without a look at `/status`). When that runs out, the plugin
