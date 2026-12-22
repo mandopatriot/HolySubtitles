@@ -519,6 +519,10 @@ func (k *checker) confirmParts(ctx context.Context, who string, v video, t media
 			if n, first := lostWindows([]WindowText{w}); n > 0 {
 				return fmt.Errorf("%w: an extra window was lost (%v)", errCutOff, first)
 			}
+			if w.Err != nil {
+				k.logf("%s: not heard: %v", name, w.Err)
+				continue
+			}
 			var ds []float64
 			if w.Err == nil && heardIn(w, subLang) {
 				for _, a := range anchorsFor(r.cands, []WindowText{w}, []bool{true}, r.k, r.words) {
@@ -748,6 +752,12 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			}
 			if n, first := lostWindows([]WindowText{w}); n > 0 {
 				return nil, fmt.Errorf("%w: a probe window was lost (%v)", errCutOff, first)
+			}
+			if w.Err != nil {
+				// Not silence: the place stays unheard, and the next probe
+				// goes elsewhere.
+				k.logf("%s: not heard: %v", name, w.Err)
+				continue
 			}
 			var na, nb int
 			var other []anchor
