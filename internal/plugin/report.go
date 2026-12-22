@@ -370,7 +370,7 @@ func (s *reportStore) get(id int64) (*syncReport, bool) {
 		return nil, false
 	}
 	if rep.Score == nil || rep.Score.Version != scoreVersion {
-		rep.Score = scoreSync(&rep) // saved before these weights
+		rep.Score = rescore(&rep) // saved before these weights
 	}
 	rep.Score.sortParts()
 	return &rep, true

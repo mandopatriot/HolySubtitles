@@ -38,6 +38,7 @@ type statusServer struct {
 	State string `json:"state"`
 	Since int64  `json:"since,omitempty"` // Unix seconds, for busy and away
 	Until int64  `json:"until,omitempty"` // when a busy pause ends
+	Key   bool   `json:"key,omitempty"`   // away, as it wants an API key
 	// Doing is what uploads now: "writing", "syncing", "checking" or "".
 	Doing string `json:"doing,omitempty"`
 }
@@ -77,7 +78,7 @@ func (a *app) statusData() any {
 		d.Server.State = "unset"
 	} else {
 		q := a.queue.state()
-		d.Server.State = q.State
+		d.Server.State, d.Server.Key = q.State, q.WantsKey
 		if !q.Since.IsZero() {
 			d.Server.Since = q.Since.Unix()
 		}
@@ -132,7 +133,7 @@ func (a *app) statusData() any {
 		d.Refresh, d.RefreshTotal = a.reports.refreshList(refreshMax)
 		for i := range d.Refresh {
 			if a.set.RefreshList {
-				d.Refresh[i].Action = d.Refresh[i].action()
+				d.Refresh[i].Action = a.refreshAction(d.Refresh[i])
 			}
 		}
 	}

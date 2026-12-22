@@ -53,6 +53,7 @@ type fakeAV struct {
 	paths   []string
 	names   []string          // uploadName of each upload
 	onCall  func(n int) error // optional: an error for upload n (from 1)
+	onRead  func() error      // optional: an error for a read of the video
 	calls   int
 	// hearAt, when set, hears a window heard has none for, such as a
 	// probe between the usual windows.
@@ -69,6 +70,11 @@ func (f *fakeAV) Extract(t media.Track, start, dur, max int64, w io.Writer) (med
 	defer f.mu.Unlock()
 	f.last = start
 	f.extract = append(f.extract, struct{ start, dur, max int64 }{start, dur, max})
+	if f.onRead != nil {
+		if err := f.onRead(); err != nil {
+			return media.Window{}, err
+		}
+	}
 	n, err := w.Write(bytes.Repeat([]byte("a"), 1000))
 	return media.Window{BaseMs: start + f.baseOff, EndMs: start + dur, Blocks: 10, Bytes: int64(n)}, err
 }
@@ -641,6 +647,22 @@ func TestCheckGatewayBusyBacksOff(t *testing.T) {
 	}
 }
 
+// A server that wants an API key: the check stops at the first upload and is
+// cut off, to be tried again, not read as a subtitle in another language.
+func TestCheckStopsAtMissingKey(t *testing.T) {
+	cues := film(35, filmMs)
+	r := newRig(t, newFakeAV(cues, 1, 2500), cues)
+	r.av.onCall = func(n int) error { return fmt.Errorf("%w (http://whisper.test:9000)", errASRKey) }
+	err := r.run()
+	if !errors.Is(err, errCutOff) || errors.Is(err, errRule) || !stoppedByLimit(context.Background(), err) || r.av.calls != 1 {
+		t.Errorf("got %v after %d uploads; want cut off after 1", err, r.av.calls)
+	}
+	if err == nil || !strings.Contains(err.Error(), "wants an API key") {
+		t.Errorf("the reason doesn't name the key: %v", err)
+	}
+	r.noSync(t)
+}
+
 // Each sync upload is named by its window, for the Whisper client's log.
 func TestCheckNamesUploads(t *testing.T) {
 	cues := film(37, filmMs)
@@ -651,6 +673,39 @@ func TestCheckNamesUploads(t *testing.T) {
 	n := len(media.WindowStarts(filmMs))
 	if len(r.av.names) != n || r.av.names[2] != fmt.Sprintf("subtitle 700 (en, Film/Film.en.srt), window 3 of %d", n) {
 		t.Errorf("names %q", r.av.names)
+	}
+}
+
+// A subtitle written without spaces between words can't be matched yet: it is
+// left alone before anything is uploaded, never turned down. The same text
+// marked as English is still judged.
+func TestCheckUnspacedLanguage(t *testing.T) {
+	cues := film(35, filmMs)
+	for i := range cues {
+		cues[i].Text = "俺はもう家に帰るよ\u3000心配しないで"
+	}
+	for _, c := range []struct {
+		lang     string
+		turnDown bool
+	}{{"ja", false}, {"en", true}} {
+		av := newFakeAV(film(36, filmMs), 1, 0)
+		r := newRig(t, av, cues)
+		r.c.Language, r.ft.row.Language, r.c.Fetched, r.k.turnDown = c.lang, c.lang, true, true
+		// The video is spoken in the subtitle's language, so only the
+		// spaces can make a difference.
+		for i := range av.tracks {
+			av.tracks[i].Language = c.lang
+		}
+		for k, tr := range av.heard {
+			tr.Language = c.lang
+			av.heard[k] = tr
+		}
+		out := &syncOutcome{}
+		err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc)
+		if !errors.Is(err, errRule) || out.TurnedDown != c.turnDown || (av.calls > 0) != c.turnDown ||
+			strings.Contains(err.Error(), "without spaces") == c.turnDown {
+			t.Errorf("%s: turned down %t after %d uploads: %v", c.lang, out.TurnedDown, av.calls, err)
+		}
 	}
 }
 

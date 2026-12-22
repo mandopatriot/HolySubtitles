@@ -99,6 +99,15 @@ func TestSettingsOutOfRange(t *testing.T) {
 	}
 }
 
+// A password in the server address never reaches the log.
+func TestSettingsHidesPassword(t *testing.T) {
+	for _, u := range []string{"http://user:hunter2@whisper:9000", "http://user:hunter2@whisper:90x0", "user:hunter2@whisper", "http://whisper:9000/?password=hunter2", "http://whisper:9000/#hunter2"} {
+		if _, warn := readSettings(env(map[string]string{"ASR_URL": u})); len(warn) != 1 || strings.Contains(warn[0], "hunter2") || !strings.Contains(warn[0], "password") {
+			t.Errorf("%s: warnings %v", u, warn)
+		}
+	}
+}
+
 func TestSettingsEdges(t *testing.T) {
 	for _, c := range []struct {
 		key, val string

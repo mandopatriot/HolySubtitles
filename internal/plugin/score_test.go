@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -163,6 +164,46 @@ func TestScoreWrite(t *testing.T) {
 // The index keeps each report's score; the refresh list is the newest
 // report of each subtitle scoring under refreshBelow and sure enough,
 // lowest first.
+// A Japanese subtitle 2.1.0 said doesn't match the speech (score 0, sure) is
+// scored again from its saved report: no score, so the refresh list can't
+// turn it down. An English one keeps its score.
+func TestOldUnspacedScores(t *testing.T) {
+	dir := t.TempDir()
+	s := newReportStore(dir, t.Logf)
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	save := func(name string, v any) {
+		b, err := json.Marshal(v)
+		if err == nil {
+			err = os.WriteFile(name, b, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := reportIndex{Version: 1, Schema: indexSchema, Entries: map[string]*indexEntry{}}
+	for i, lang := range []string{"ja", "zh-TW", "en"} {
+		rep := &syncReport{SubtitleID: int64(i + 1), TitleID: 7, FileID: int64(i + 1), File: "Film.srt", Language: lang, Kind: "site", Timing: "words",
+			Fit:   &reportFit{Judged: true, Flags: []string{integNoMatch}, Speech: 12},
+			Score: &fitScore{Sure: "high", Why: integNoMatch, Version: 1}}
+		name := fmt.Sprintf("%d.json", i+1)
+		save(filepath.Join(s.dir, name), rep)
+		old.Entries[name] = syncEntryOf(name, rep)
+	}
+	save(filepath.Join(dir, reportIndexName), old)
+	list, _ := s.refreshList(refreshMax)
+	if len(list) != 1 || list[0].Language != "en" || list[0].action() != "turn down" {
+		t.Errorf("listed: %+v", list)
+	}
+	// Judged since, in the wrong script for its language: scored as any other.
+	rep, _ := s.get(1)
+	s.put(rep)
+	if list, _ := s.refreshList(refreshMax); len(list) != 2 {
+		t.Errorf("listed after a new check: %+v", list)
+	}
+}
+
 func TestRefreshList(t *testing.T) {
 	dir := t.TempDir()
 	s := newReportStore(dir, t.Logf)

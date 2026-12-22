@@ -40,6 +40,9 @@ func parseFolders(raw string) ([]Folder, error) {
 // ErrNotFound means no approved folder holds both files.
 var ErrNotFound = errors.New("not found in any approved folder")
 
+// ErrTwoCopies means more than one approved folder holds both files.
+var ErrTwoCopies = errors.New("in more than one approved folder")
+
 // Located is a candidate's two files on disk.
 type Located struct {
 	Folder string
@@ -49,7 +52,10 @@ type Located struct {
 
 // locate finds the folder that holds both the video and the subtitle, given
 // their paths inside a Library folder. A path that leaves the folder, by ".."
-// or by a link pointing outside it, is refused.
+// or by a link pointing outside it, is refused. HolyArrs doesn't say which
+// folder a file is in, so two folders holding different files at the same
+// paths (an HD and a 4K copy) are refused too: the other copy's timing must
+// never decide what happens to this one.
 func locate(folders []Folder, videoRel, subRel string) (Located, error) {
 	for _, rel := range []string{videoRel, subRel} {
 		if !safeRel(rel) {
@@ -59,12 +65,21 @@ func locate(folders []Folder, videoRel, subRel string) (Located, error) {
 	if len(folders) == 0 {
 		return Located{}, fmt.Errorf("%w: no Library folder is approved yet; approve the folders that hold your movies and shows", ErrNotFound)
 	}
+	var found Located
 	for _, f := range folders {
 		v, okV := inside(f.Path, videoRel)
 		s, okS := inside(f.Path, subRel)
-		if okV && okS {
-			return Located{Folder: f.Name, Video: v, Sub: s}, nil
+		switch {
+		case !okV || !okS:
+		case found.Folder == "":
+			found = Located{Folder: f.Name, Video: v, Sub: s}
+		case !sameFile(found.Video, v) || !sameFile(found.Sub, s):
+			return Located{}, fmt.Errorf("%w: %s and %s both hold %s and %s, and HolyArrs doesn't say which copy this is; approve only one of them, or give the copies different names",
+				ErrTwoCopies, found.Folder, f.Name, videoRel, subRel)
 		}
+	}
+	if found.Folder != "" {
+		return found, nil
 	}
 	names := make([]string, len(folders))
 	for i, f := range folders {
@@ -72,6 +87,14 @@ func locate(folders []Folder, videoRel, subRel string) (Located, error) {
 	}
 	return Located{}, fmt.Errorf("%w: %s and %s are not both in %s; approve the Library folder that holds them",
 		ErrNotFound, videoRel, subRel, strings.Join(names, ", "))
+}
+
+// sameFile says whether two paths are one file, such as in a folder approved
+// twice.
+func sameFile(a, b string) bool {
+	x, errX := os.Stat(a)
+	y, errY := os.Stat(b)
+	return errX == nil && errY == nil && os.SameFile(x, y)
 }
 
 // safeRel accepts a relative slash path that stays inside its folder.

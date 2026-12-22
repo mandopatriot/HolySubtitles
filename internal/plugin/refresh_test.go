@@ -58,6 +58,9 @@ func TestRefreshAction(t *testing.T) {
 func refreshRig(t *testing.T, set Settings, row SubRow, written bool) (*app, *fakeTitle) {
 	t.Helper()
 	ft := &fakeTitle{row: row}
+	if written && set.ASRURL == "" {
+		set.ASRURL, set.Transcribe = "http://whisper.test:9000", true
+	}
 	a, err := newApp(t.TempDir(), set, ft.server(t), nil, &syncBuf{})
 	if err != nil {
 		t.Fatal(err)
@@ -179,6 +182,12 @@ func TestRefreshWriteAgain(t *testing.T) {
 	if ans := a.refresh(ctx, "w70-en"); ans.State != "failed" || a.gen(key) != 0 {
 		t.Errorf("refused: %+v, gen %d", ans, a.gen(key))
 	}
+	// One whose answer was lost may have been done: the old key stays spent.
+	a, ft = refreshRig(t, Settings{RefreshList: true}, row, true)
+	ft.turnDownErr = 502
+	if ans := a.refresh(ctx, "w70-en"); ans.State != "failed" || a.gen(key) != 1 {
+		t.Errorf("no answer: %+v, gen %d", ans, a.gen(key))
+	}
 	// Not saved by HolyArrs yet: no ids, nothing done.
 	a, ft = refreshRig(t, Settings{RefreshList: true}, row, true)
 	rep, _ := a.reports.getWrite(70, "en")
@@ -186,6 +195,34 @@ func TestRefreshWriteAgain(t *testing.T) {
 	a.reports.putWrite(rep)
 	if ans := a.refresh(ctx, "w70-en"); ans.State != "refused" || len(ft.turnDowns) != 0 {
 		t.Errorf("not saved: %+v", ans)
+	}
+}
+
+// Write again leaves a subtitle where nothing new would be written (writing
+// is off), or a person chose it or changed its timing.
+func TestWriteAgainGuards(t *testing.T) {
+	made, key := madeTranscribed, "v1:t2:en:1000:1700000000"
+	for name, c := range map[string]struct {
+		set    Settings
+		change func(*SubRow)
+		button string
+	}{
+		"writing off":   {Settings{RefreshList: true, ASRURL: "http://whisper.test:9000"}, func(*SubRow) {}, ""},
+		"chosen":        {Settings{RefreshList: true}, func(r *SubRow) { r.Origin = "by_hand" }, "write again"},
+		"timed by hand": {Settings{RefreshList: true}, func(r *SubRow) { r.Sync = map[string]any{"offset_ms": 400.0} }, "write again"},
+	} {
+		row := siteRow()
+		row.Made, row.SiteKey = &made, &key
+		c.change(&row)
+		a, ft := refreshRig(t, c.set, row, true)
+		if d := a.statusData().(statusData); len(d.Refresh) != 1 || d.Refresh[0].Action != c.button {
+			t.Errorf("%s: listed %+v, want button %q", name, d.Refresh, c.button)
+		}
+		for _, k := range []string{"w70-en", "all"} {
+			if ans := a.refresh(context.Background(), k); ans.State != "refused" || len(ft.turnDowns) != 0 || a.gen(key) != 0 {
+				t.Errorf("%s, %s: %+v after %d turn-downs", name, k, ans, len(ft.turnDowns))
+			}
+		}
 	}
 }
 

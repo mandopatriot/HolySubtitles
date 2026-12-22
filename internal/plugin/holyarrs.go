@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -98,6 +99,20 @@ type APIError struct {
 
 func (e *APIError) Error() string { return fmt.Sprintf("HolyArrs answered %d: %s", e.Status, e.Msg) }
 
+// errHolyArrsAway is a call that got no answer: refused, dropped or too late.
+var errHolyArrsAway = errors.New("HolyArrs can't be reached")
+
+// holyArrsFailing says whether err is HolyArrs failing for now (no answer, a
+// 429 or a 5xx, as while it restarts), so the same call may work later. Any
+// other 4xx is its answer, and final.
+func holyArrsFailing(err error) bool {
+	var ae *APIError
+	if errors.As(err, &ae) {
+		return ae.Status == http.StatusTooManyRequests || ae.Status >= 500
+	}
+	return errors.Is(err, errHolyArrsAway)
+}
+
 func (h *HolyArrs) do(ctx context.Context, method, path string, body io.Reader, out any) error {
 	req, err := http.NewRequestWithContext(ctx, method, h.Base+path, body)
 	if err != nil {
@@ -110,12 +125,12 @@ func (h *HolyArrs) do(ctx context.Context, method, path string, body io.Reader, 
 	}
 	resp, err := h.HTTP.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errHolyArrsAway, err)
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errHolyArrsAway, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		var e struct {

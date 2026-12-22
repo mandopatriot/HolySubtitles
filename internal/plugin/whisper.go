@@ -202,7 +202,7 @@ var errASRTimeout = fmt.Errorf("%w: no answer within the upload time limit", Err
 // failing.
 var errASRDown = fmt.Errorf("%w: the server can't be reached", ErrASR)
 
-// errASRGateway is a 502, 503 or 504 from a proxy in front of the server.
+// errASRGateway is a 429, 502, 503 or 504 from a proxy in front of the server.
 // It is errASRDown, unless GET /asr answers at once: then the server is up
 // but busy, and the upload counts as a timeout (asrQueue.send).
 var errASRGateway error = gatewayError{}
@@ -216,8 +216,10 @@ func (gatewayError) Is(t error) bool { return t == errASRDown || t == ErrASR }
 // errASRForbidden a 403. Through HolyArrs's proxy a stopped server looks
 // like either: the proxy can't connect, answers 403 with an empty body and
 // closes. After one, GET /asr is tried (asrQueue.send): if it fails too, the
-// server is away.
+// server is away. errASRKey, a 401, is a server that wants an API key: it
+// goes the same way, so uploads wait instead of failing one by one.
 var (
+	errASRKey       error = markErr("whisper: 401 Unauthorized, the server wants an API key")
 	errASRLost      error = markErr("whisper: the connection was lost")
 	errASRForbidden error = markErr("whisper: 403 Forbidden")
 )
@@ -324,6 +326,9 @@ func (w *Whisper) Ready(ctx context.Context) error {
 	// whisper-asr-webservice answers GET /asr with 405, allowing POST only.
 	if resp.StatusCode == http.StatusMethodNotAllowed && strings.Contains(strings.ToUpper(resp.Header.Get("Allow")), "POST") {
 		return nil
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return fmt.Errorf("%w (%s)", errASRKey, w.Base)
 	}
 	low := strings.ToLower(string(b))
 	if resp.StatusCode != http.StatusOK || !strings.Contains(low, "ready") && !strings.Contains(low, subgenGet) {
@@ -545,8 +550,10 @@ func (w *Whisper) postFile(ctx context.Context, hc *http.Client, endpoint, path 
 			msg = msg[:300]
 		}
 		switch resp.StatusCode {
-		case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 			return nil, false, fmt.Errorf("%w %d for %s: %s", errASRGateway, resp.StatusCode, w.Base, msg)
+		case http.StatusUnauthorized:
+			return nil, false, fmt.Errorf("%w (%s)", errASRKey, w.Base)
 		case http.StatusForbidden:
 			return nil, false, fmt.Errorf("%w from %s: %q", errASRForbidden, w.Base, msg)
 		}

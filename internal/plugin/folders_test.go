@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -54,6 +55,43 @@ func TestLocate(t *testing.T) {
 	// A folder, not a file.
 	if _, err := locate(folders, "S (2023)/Season 01", "S (2023)/Season 01/S - S01E01.en.srt"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("directory as video: %v", err)
+	}
+}
+
+// Two folders with different files at the same paths (an HD and a 4K copy):
+// neither is picked. One folder approved twice is one copy.
+func TestLocateTwoCopies(t *testing.T) {
+	root := t.TempDir()
+	hd, uhd := filepath.Join(root, "hd"), filepath.Join(root, "uhd")
+	for _, d := range []string{hd, uhd} {
+		touch(t, filepath.Join(d, "F (2020)/F (2020).mkv"))
+	}
+	touch(t, filepath.Join(hd, "F (2020)/F (2020).en.srt"))
+	os.Symlink(hd, filepath.Join(root, "hdlink"))
+	folders := []Folder{{"more_movies", uhd}, {"movies", hd}, {"shows", filepath.Join(root, "hdlink")}}
+	loc, err := locate(folders, "F (2020)/F (2020).mkv", "F (2020)/F (2020).en.srt")
+	if err != nil || loc.Folder != "movies" {
+		t.Errorf("one copy with a subtitle, its folder approved twice: %+v, %v", loc, err)
+	}
+	touch(t, filepath.Join(uhd, "F (2020)/F (2020).en.srt"))
+	if loc, err := locate(folders, "F (2020)/F (2020).mkv", "F (2020)/F (2020).en.srt"); !errors.Is(err, ErrTwoCopies) || !strings.Contains(err.Error(), "more_movies and movies") {
+		t.Errorf("two copies: %+v, %v; want refused, naming both", loc, err)
+	}
+}
+
+// The refusal is a row on the status page, not only a line in the log.
+func TestTwoCopiesOnStatusPage(t *testing.T) {
+	a, _ := testApp(t, readySettings(), t.TempDir())
+	a.folders = append(a.folders, Folder{"more_movies", library(t)[0].Path})
+	a.check = func(context.Context, Candidate, Located) error { t.Error("checked"); return nil }
+	a.reports.put(&syncReport{SubtitleID: 9001}) // from before, maybe of the other copy
+	a.runJob(context.Background(), Job{EventID: 5120, TitleID: 42, FileID: 311, Path: "Arrival (2016)/Arrival (2016).en.srt"})
+	if _, ok := a.reports.get(9001); ok {
+		t.Error("the old report is still shown")
+	}
+	if s, _ := a.status.recent(); len(s) != 1 || s[0].Outcome != "left alone" ||
+		!strings.Contains(s[0].Note, "movies and more_movies both hold Arrival (2016).mkv and Arrival (2016).en.srt") {
+		t.Errorf("syncs: %+v", s)
 	}
 }
 
