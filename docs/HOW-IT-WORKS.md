@@ -679,7 +679,8 @@ button, if it is one of these two kinds (others stay without one):
   time (`v2:…:g1`, `g2`, …), since HolyArrs never takes a turned-down offer
   for the video again. HolyArrs turns the old one down and searches; the
   plugin offers the new name and writes it afresh, reusing nothing from
-  before.
+  before. If `state.json` is damaged, the plugin reads from its reports
+  which names are used up.
 
 Each asks first, in place. **Refresh the lowest** does the 3 lowest that
 have a button. Before acting the plugin asks HolyArrs for the title's

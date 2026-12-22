@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -345,6 +346,35 @@ func TestWriteAgainServerAway(t *testing.T) {
 	answer = nil
 	if ans := a.refresh(context.Background(), "w70-en"); ans.State != "done" || len(ft.turnDowns) != 1 {
 		t.Errorf("back: %+v, %d turned down", ans, len(ft.turnDowns))
+	}
+}
+
+// After a damaged state.json the plugin still offers the next name for a
+// subtitle written again: HolyArrs never takes the turned-down one.
+func TestGenAfterDamagedState(t *testing.T) {
+	made, key := madeTranscribed, "v1:t2:en:1000:1700000000"
+	row := siteRow()
+	row.Made, row.SiteKey = &made, &key
+	a, _ := refreshRig(t, Settings{RefreshList: true}, row, true)
+	rep, _ := a.reports.getWrite(70, "en")
+	rep.Key = key
+	a.reports.putWrite(rep)
+	a.reports.putWrite(&writeReport{FileID: 71, Language: "nl", Key: "v2:t1:nl:5:6:g3"}) // written again before
+	a.reports.putWrite(&writeReport{FileID: 72, Language: "nl", Key: "v1:t1:nl:7:8"})    // never
+	if ans := a.refresh(context.Background(), "w70-en"); ans.State != "done" {
+		t.Fatalf("write again: %+v", ans)
+	}
+	if err := os.WriteFile(filepath.Join(a.dataDir, stateFile), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, start := range []string{"damaged", "the start after"} {
+		b, err := newApp(a.dataDir, a.set, a.ha, nil, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprint(b.gen(key), b.gen("v1:t1:nl:5:6"), b.gen("v1:t1:nl:7:8")); got != "1 3 0" {
+			t.Errorf("%s: generations %s, want 1 3 0", start, got)
+		}
 	}
 }
 

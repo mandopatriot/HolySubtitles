@@ -88,7 +88,8 @@ type app struct {
 
 func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io.Writer) (*app, error) {
 	st, err := loadState(dataDir)
-	if errors.Is(err, errBadState) {
+	damaged := errors.Is(err, errBadState)
+	if damaged {
 		// Stopping here would stop every start until someone deletes it.
 		if rerr := os.Rename(filepath.Join(dataDir, stateFile), filepath.Join(dataDir, stateFile+".bad")); rerr != nil {
 			return nil, errors.Join(err, rerr)
@@ -111,6 +112,10 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 	a.scrub = newScrubber([]string{ha.Token}, []string{set.ASRURL, ha.Base}, append(roots, dataDir))
 	a.status = newStatusLog(dataDir, a.scrub, a.logf)
 	a.reports = newReportStore(dataDir, a.logf)
+	if damaged {
+		a.st.Gens = a.reports.gens()
+		a.saveLocked() // the next start finds no state.json to miss them in
+	}
 	a.pages = newPageServer(ha, a.statusData, a.logf)
 	a.pages.check = a.menuCheck
 	a.pages.checkList, a.pages.checkOne = a.menuList, a.menuCheckOne

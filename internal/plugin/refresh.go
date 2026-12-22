@@ -75,6 +75,35 @@ func (a *app) gen(base string) int {
 	return a.st.Gens[base]
 }
 
+// gens works the generations out again from the written reports, for a
+// damaged state.json: without them the plugin would offer the name HolyArrs
+// turned down, and HolyArrs never takes that again for the video.
+func (s *reportStore) gens() map[string]int {
+	gens := map[string]int{}
+	ents, _ := os.ReadDir(s.dir)
+	for _, e := range ents {
+		id, lang, ok := parseWriteName(e.Name())
+		if !ok {
+			continue
+		}
+		rep, ok := s.getWrite(id, lang)
+		if !ok {
+			continue
+		}
+		k, err := parseKey(rep.Key)
+		if err != nil {
+			continue
+		}
+		if rep.Outcome == "written again" {
+			k.Gen++ // turned down since, so the next one was offered
+		}
+		if k.Gen > gens[k.base()] {
+			gens[k.base()] = k.Gen
+		}
+	}
+	return gens
+}
+
 // refresh acts on the report named key ("all" for the lowest that
 // qualify), for the page's ask.
 func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
