@@ -74,7 +74,8 @@ func (q *asrQueue) watchDown(probe func(context.Context) error, logf func(string
 
 // send runs do, one upload, with the slot held. While the server can't be
 // reached it waits until it answers and sends again. After a lost
-// connection, a 401, a 403 or a 502, 503 or 504, GET /asr is tried once: if it
+// connection, a 401, a 403, a 502, 503 or 504 or an answer that may not be the
+// server's own (strangeAnswer), GET /asr is tried once: if it
 // fails too the server is away, waited for the same way. If it answers, a
 // 502, 503 or 504 is a busy server, returned as errASRBusy for the
 // backoff, and the others are returned as they are. giveUp, when not nil, is when to stop waiting and return
@@ -96,7 +97,8 @@ func (q *asrQueue) send(ctx context.Context, p asrPrio, waiting func(asrPrio, in
 			return err
 		}
 		switch {
-		case errors.Is(err, errASRGateway), errors.Is(err, errASRLost), errors.Is(err, errASRForbidden), errors.Is(err, errASRKey):
+		case errors.Is(err, errASRGateway), errors.Is(err, errASRLost), errors.Is(err, errASRForbidden), errors.Is(err, errASRKey),
+			p != prioDetect && strangeAnswer(err): // a 404 to /detect-language can mean the server has none
 			// Away, or only this upload failed? GET /asr says.
 			if q.probe(ctx) == nil {
 				if errors.Is(err, errASRGateway) {

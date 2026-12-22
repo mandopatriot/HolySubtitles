@@ -1,7 +1,7 @@
 {
   "id": "whisper-subtitles",
   "name": "Whisper Subtitles",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "author": "mandopatriot",
   "description": "Writes subtitles from the video's audio and lines up saved subtitles with the speech, using your own Whisper server.",
   "long_description": "Two jobs, one Whisper server of your own.\n\nSubtitles from the audio: as a subtitle site, it writes one subtitle per wanted language spoken in the video's dialogue tracks (never commentary or audio description), from 90-second pieces. HolyArrs marks it Written from the audio and prefers any subtitle made by a person.\n\nSync: when HolyArrs saves a subtitle, it listens to pieces of the sound and fixes one that is early, late, made for another frame rate, or (with word timings) for another cut. When it isn't sure, or the subtitle plainly doesn't fit the speech, it leaves it alone and says why; one that doesn't fit can be turned down so HolyArrs looks for another. Every change goes through HolyArrs, so History shows it.",
@@ -13,7 +13,7 @@
     "With word timings (Faster-Whisper, WhisperX, INTEL-WHISPER word timestamps), sync fixes lines 0.3 s late or 0.65 s early; phrases: 1 second (subgen 0.5 s).",
     "Its status page on the plugin's card shows the Whisper server, the queue, and recent syncs and transcriptions."
   ],
-  "whats_new": "A subtitle is no longer moved where part of the film couldn't be heard. An audio description track is no longer taken for the film. Checks wait when the video's folder is away. Machine translations are checked, not synced, so HolyArrs can still replace them with a person's subtitle.",
+  "whats_new": "An English subtitle for a film made in another language isn't turned down because it differs from the dub. Timing you set yourself is never taken for the plugin's own. Serbian and Vietnamese subtitles are matched in either spelling. A long show no longer pushes waiting checks out of the queue.",
   "licence": "AGPL-3.0",
   "category": "Subtitles",
   "repo": "https://github.com/mandopatriot/whisper-subtitles",

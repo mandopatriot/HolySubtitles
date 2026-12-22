@@ -11,7 +11,11 @@ func TestBaseLanguage(t *testing.T) {
 	for in, want := range map[string]string{
 		"en": "en", "eng": "en", "ENG": "en", "en-US": "en", "pt-BR": "pt", "por": "pt", "pob": "pt",
 		"es-419": "es", "es-ES": "es", "spa": "es", "ger": "de", "deu": "de", "fre": "fr", "fra": "fr",
-		"zh-Hant": "zh", "chi": "zh", "zho": "zh", "iw": "he", "nob": "nb", "cmn": "zh", "cmn-Hans": "zh", "fil": "tl", "ckb": "ku",
+		"zh-Hant": "zh", "chi": "zh", "zho": "zh", "iw": "he", "cmn": "zh", "cmn-Hans": "zh", "fil": "tl",
+		// Whisper's Norwegian is Bokmål too, and Nynorsk it has apart.
+		"nob": "no", "nb": "no", "nb-NO": "no", "nor": "no", "no": "no", "nno": "nn", "nn-NO": "nn",
+		// In HolyArrs's table, but not in Whisper.
+		"ga": "", "gle": "", "ku": "", "ckb": "", "epo": "",
 		"und": "", "zxx": "", "mul": "", "": "", "xx": "", "klingon": "",
 	} {
 		if got := BaseLanguage(in); got != want {
@@ -139,7 +143,7 @@ func TestPickAudio(t *testing.T) {
 			audio(2, "mis", "A_AAC", 2, 0, false, "")}, "en", 2, true, ""},
 		{"untagged commentary is not dialogue", []Track{audio(1, "und", "A_AAC", 2, 0, true, "Commentary")}, "en", 0, false, "commentary"},
 		{"no audio", []Track{video}, "en", 0, false, "no audio track"},
-		{"unknown subtitle language", []Track{audio(1, "eng", "A_AAC", 2, 0, true, "")}, "xx", 0, false, "unknown"},
+		{"unknown subtitle language", []Track{audio(1, "eng", "A_AAC", 2, 0, true, "")}, "xx", 0, false, "Whisper doesn't have the subtitle's language"},
 	}
 	for _, c := range cases {
 		got, err := PickAudio(c.tracks, c.sub)

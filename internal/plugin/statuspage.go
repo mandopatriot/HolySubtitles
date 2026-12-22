@@ -97,7 +97,7 @@ func (a *app) statusData() any {
 	}
 	a.mu.Lock()
 	d.Queue.SyncsRunning = len(a.inFlight)
-	d.Queue.SyncsWaiting = max(len(a.st.Pending)-len(a.inFlight), 0)
+	d.Queue.SyncsWaiting = max(len(a.st.Pending)-len(a.inFlight), 0) + len(a.st.Left)
 	a.mu.Unlock()
 	if a.site != nil {
 		n, r := a.site.queued()

@@ -523,6 +523,9 @@ func (k *checker) confirmParts(ctx context.Context, who string, v video, t media
 				k.logf("%s: not heard: %v", name, w.Err)
 				continue
 			}
+			if withoutWords(w, subLang, r.words) {
+				return fmt.Errorf("%w: the extra window at %s, in part %d, came back without word timings; breaks are fixed only with word timings", errCutOff, srtStamp(st), i+1)
+			}
 			var ds []float64
 			if w.Err == nil && heardIn(w, subLang) {
 				for _, a := range anchorsFor(r.cands, []WindowText{w}, []bool{true}, r.k, r.words) {
@@ -606,7 +609,21 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			}
 			return
 		}
-		add(r.anchors)
+		// A usual window between the parts is judged as a probe is: a part
+		// of its own that only one window heard is no noise when that
+		// window's lines agree.
+		_, _, odd := add(r.anchors)
+		for w := a.LastWin + 1; w < b.FirstWin; w++ {
+			var own []anchor
+			for _, x := range odd {
+				if x.window == w {
+					own = append(own, x)
+				}
+			}
+			if n, at := thirdShift(own, a.raw, b.raw); n > 0 {
+				return nil, rule("break %d: the window at %s heard %d lines at a third shift, %+d ms", s, srtStamp(wins[w].BaseMs), n, at)
+			}
+		}
 		// heardSpans are the stretches of video some window has heard, and
 		// heardWins those windows, for the lines no anchor settles.
 		var heardSpans [][2]float64
@@ -614,6 +631,12 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 		for w := a.LastWin; w <= b.FirstWin; w++ {
 			switch {
 			case wins[w].Err == nil && heardIn(wins[w], subLang):
+				heardSpans = append(heardSpans, [2]float64{float64(wins[w].BaseMs), float64(wins[w].BaseMs + durMs)})
+				heardWins = append(heardWins, wins[w])
+			case r.unsureWithoutWords(wins[w]): // a probe may hear it with them
+			case r.heardUnsure(wins[w], a.raw, b.raw):
+				// The fit left this one out, so its lines aren't in r.anchors.
+				add(anchorsFor(r.cands, wins[w:w+1], []bool{true}, r.k, r.words))
 				heardSpans = append(heardSpans, [2]float64{float64(wins[w].BaseMs), float64(wins[w].BaseMs + durMs)})
 				heardWins = append(heardWins, wins[w])
 			case noSureSpeech(wins[w]):
@@ -762,13 +785,9 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			var na, nb int
 			var other []anchor
 			switch {
-			case w.Err == nil && heardIn(w, subLang) && r.words && !w.Tr.Words && !shortWindow(w):
-				// Breaks are placed only by word timings (fitWithBreaks). A
-				// server that answers again without words after a crash
-				// (Whisper Pro ASR's fallback) is transient, so the check is
-				// tried again later, as for a lost window.
+			case withoutWords(w, subLang, r.words), r.unsureWithoutWords(w):
 				return nil, fmt.Errorf("%w: break %d: the probe at %s came back without word timings; breaks are fixed only with word timings", errCutOff, s, srtStamp(start))
-			case w.Err == nil && heardIn(w, subLang):
+			case w.Err == nil && heardIn(w, subLang), r.heardUnsure(w, a.raw, b.raw):
 				na, nb, other = add(anchorsFor(r.cands, []WindowText{w}, []bool{true}, r.k, r.words))
 				heardSpans = append(heardSpans, [2]float64{float64(w.BaseMs), float64(w.BaseMs + durMs)})
 				heardWins = append(heardWins, w)
@@ -778,7 +797,7 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			switch {
 			case silent(w):
 				k.logf("%s: heard no speech", name)
-			case noSureSpeech(w):
+			case noSureSpeech(w) && na+nb+len(other) == 0:
 				k.logf("%s: heard no speech in a language Whisper is sure of (%s %.2f)", name, w.Tr.Language, w.Tr.Probability)
 			default:
 				k.logf("%s: heard %d lines at %+d ms, %d at %+d ms, %d at neither", name, na, a.OffsetMs, nb, b.OffsetMs, len(other))
@@ -1001,11 +1020,35 @@ func silent(w WindowText) bool {
 // noSureSpeech says whether a window got an answer and heard no speech in a
 // language Whisper is sure of: silence, or sound such as music or a battle
 // that Whisper writes down as something but can't place in a language. It
-// is heard as well: no line of the subtitle is said there. Speech Whisper
-// is sure is another language is not (heardIn and this are both false), so
-// a stretch in another language is never taken for one where nothing is said.
+// is heard as well: no line of the subtitle is said there, unless it is
+// heardUnsure. Speech Whisper is sure is another language is not (heardIn
+// and this are both false), so a stretch in another language is never taken
+// for one where nothing is said.
 func noSureSpeech(w WindowText) bool {
 	return silent(w) || w.Err == nil && w.Tr.Probability < fitLangProbMin
+}
+
+// heardUnsure says whether a window with noSureSpeech heard the subtitle's
+// lines after all: fitMinAnchors of them, at shift a or at b. Whisper can
+// make out every line of a loud scene and still not be sure of its language.
+func (r FitResult) heardUnsure(w WindowText, a, b float64) bool {
+	if !noSureSpeech(w) {
+		return false
+	}
+	at := map[int]int{}
+	for _, x := range anchorsFor(r.cands, []WindowText{w}, []bool{true}, r.k, r.words) {
+		at[side(x.d, a, b)]++
+	}
+	return max(at[0], at[1]) >= fitMinAnchors
+}
+
+// unsureWithoutWords says whether a window with noSureSpeech made out the
+// subtitle's lines, fitMinAnchors of them, but came back without word timings:
+// withoutWords for a loud scene. Its lines can't be placed, and it isn't
+// heard as one where nothing is said.
+func (r FitResult) unsureWithoutWords(w WindowText) bool {
+	return r.words && noSureSpeech(w) && !w.Tr.Words &&
+		len(anchorsFor(r.cands, []WindowText{w}, []bool{true}, r.k, false)) >= fitMinAnchors
 }
 
 // heardIn says whether a probe window heard the subtitle's language, as
@@ -1013,6 +1056,16 @@ func noSureSpeech(w WindowText) bool {
 func heardIn(w WindowText, subLang string) bool {
 	want := media.BaseLanguage(subLang)
 	return want != "" && media.BaseLanguage(w.Tr.Language) == want && w.Tr.Probability >= fitLangProbMin
+}
+
+// withoutWords says whether a window heard lines but came back without word
+// timings, in a check timed by them (words). Its lines give no anchor, which
+// is not the same as nothing said there. Breaks are placed only by word
+// timings (fitWithBreaks), and a server that answers again without words
+// after a crash (Whisper Pro ASR's fallback) is transient, so the check is
+// tried again later, as for a lost window.
+func withoutWords(w WindowText, subLang string, words bool) bool {
+	return words && w.Err == nil && heardIn(w, subLang) && !w.Tr.Words && !shortWindow(w)
 }
 
 // cutBetween puts a break between line last (said at shift offA) and line

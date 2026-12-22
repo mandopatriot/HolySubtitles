@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"whisper-subtitles/internal/media"
 )
 
 func TestTimingPoints(t *testing.T) {
@@ -119,6 +121,20 @@ func TestScoreSyncParts(t *testing.T) {
 	if s := scoreSync(rep); s.Score != 0 || s.Sure != "medium" {
 		t.Errorf("no match on 5 speech windows: got %d %s", s.Score, s.Sure)
 	}
+	// In sync but for a part: listed for a refresh, not to be turned down,
+	// and never lower than the rest already makes it.
+	if scorePartOffMost >= refreshBelow || scorePartOffMost < refreshActBelow {
+		t.Errorf("a subtitle with a part off scores up to %d", scorePartOffMost)
+	}
+	rep.Fit, rep.PartOff = nil, true
+	if s := scoreSync(rep); s.Score != scorePartOffMost || s.Why != "only part of it is in sync" {
+		t.Errorf("a part off: got %d %q (%+v)", s.Score, s.Why, s.Parts)
+	}
+	rep.Fit = &reportFit{Judged: true, Flags: []string{integEndsEarly}}
+	if s := scoreSync(rep); s.Score != 50 || s.Why != "ends early" {
+		t.Errorf("a part off, ending early: got %d %q (%+v), want 50", s.Score, s.Why, s.Parts)
+	}
+	rep.PartOff = false
 	// Not judged: the flags don't count.
 	rep.Fit = &reportFit{Judged: false, Flags: []string{integEndsEarly}}
 	rep.Unconfirmed = 1
@@ -132,6 +148,9 @@ func TestScoreSyncNone(t *testing.T) {
 		"3 windows":  scoreRep("words", 0, 0, 0),
 		"forced":     {Timing: "words", Forced: true, Windows: scoreRep("words", repeat(12, -2500)...).Windows},
 		"no windows": {Timing: "words"},
+		// Another episode, which shares the opening song.
+		"2 of 5 matched": {Timing: "words", Windows: append(scoreRep("words", 0, 0).Windows, reportWindow{State: "no match"},
+			reportWindow{State: "no match"}, reportWindow{State: "no match"})},
 		"none matched": {Timing: "words", Windows: []reportWindow{{State: "no match"}, {State: "no match"}, {State: "no match"},
 			{State: "no match"}, {State: "language"}}},
 	} {
@@ -355,5 +374,33 @@ func TestRefreshIndexConcurrent(t *testing.T) {
 		if _, ok := s.index.Entries[e.Name()]; !ok {
 			t.Errorf("%s not in the index", e.Name())
 		}
+	}
+}
+
+// A window with one matched line, minutes from where it was said: a phrase
+// said twice in a film, not a subtitle still minutes off there.
+func TestScoreOneFalseMatch(t *testing.T) {
+	cues := film(21, filmMs)
+	st := media.WindowStarts(filmMs)
+	in := func(ms int64) bool { return ms >= st[7]-5000 && ms < st[7]+media.WindowMs }
+	said, first, later := otherLanguage(cues), -1, -1
+	for i, c := range cues {
+		switch {
+		case !in(c.StartMs):
+			said[i].Text = c.Text
+			if later < 0 && c.StartMs > st[7]+400_000 {
+				later = i
+			}
+		case first < 0 && c.StartMs > st[7]+30_000:
+			first = i
+		}
+	}
+	score := func() *fitScore {
+		return scoreSync(buildReport(Candidate{Language: "en", SubRel: "Film.en.srt"}, cues, plainWindows(said, filmMs, asSaid), filmMs, nil, nil, nil))
+	}
+	before := score()
+	said[first].Text = cues[later].Text
+	if after := score(); after.Score < before.Score-2 {
+		t.Errorf("one line said a second time takes the score from %d (%q) to %d (%q)", before.Score, before.Why, after.Score, after.Why)
 	}
 }

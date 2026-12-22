@@ -370,11 +370,14 @@ func TestASRQueueWantsKey(t *testing.T) {
 	}
 }
 
-// After a lost connection, a 401 or a 403, GET /asr decides: answered, the error
-// is returned as it is; failing too, the server is away and the upload waits
-// and goes out again.
+// After a lost connection, a 401, a 403 or an answer that may be a proxy's own,
+// GET /asr decides: answered, the error is returned as it is; failing too, the
+// server is away and the upload waits and goes out again.
 func TestASRQueueLostOrForbidden(t *testing.T) {
+	_, page := parseTranscript([]byte("<html>Back soon</html>"))
 	for _, e := range []error{
+		statusError{404, "whisper: http://whisper.test:9000 answered 404: 404 page not found"},
+		page,
 		fmt.Errorf("%w: upload to http://whisper.test:9000 failed: read: connection reset by peer", errASRLost),
 		fmt.Errorf("%w from http://whisper.test:9000: %q", errASRForbidden, ""),
 		fmt.Errorf("%w (http://whisper.test:9000)", errASRKey),
@@ -403,6 +406,25 @@ func TestASRQueueLostOrForbidden(t *testing.T) {
 		if hint := strings.Contains(l, "is not one of your own hosts"); hint != errors.Is(e, errASRForbidden) {
 			t.Errorf("%v: proxy hint %v; log %s", e, hint, l)
 		}
+	}
+}
+
+// An upload the server refuses, or fails on, says nothing about GET /asr: it
+// is returned at once, also while GET /asr fails.
+func TestASRQueueRefusedUpload(t *testing.T) {
+	for _, e := range []error{statusError{400, "a"}, statusError{413, "b"}, statusError{422, "c"}, statusError{500, "d"},
+		errASRFailed, fmt.Errorf("%w: 9 segments, over 8", ErrASR)} {
+		d, log := &downServer{}, &syncBuf{}
+		q := downQueue(d, log)
+		if err := q.send(context.Background(), prioSync, nil, nil, func() error { return e }); err != e || d.probes.Load() != 0 || q.down {
+			t.Errorf("%v: got %v after %d probes, down %v", e, err, d.probes.Load(), q.down)
+		}
+	}
+	// A server without /detect-language answers 404 to it, whatever GET /asr says.
+	d, log := &downServer{}, &syncBuf{}
+	q, e := downQueue(d, log), statusError{404, "e"}
+	if err := q.send(context.Background(), prioDetect, nil, nil, func() error { return e }); err != e || q.down {
+		t.Errorf("no /detect-language: %v, down %v", err, q.down)
 	}
 }
 

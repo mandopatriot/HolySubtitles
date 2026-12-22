@@ -50,6 +50,44 @@ func TestParseFixtures(t *testing.T) {
 	}
 }
 
+// A segment Whisper wrote no end for comes with -1, a time before its start or
+// its start again. It gets its last word's end, else the next segment's start
+// or the audio's end, for no longer than its text may stay on screen, and is
+// written like any other. The rest of the answer is untouched.
+func TestParseOpenSegments(t *testing.T) {
+	long := strings.TrimSpace(strings.Repeat("word ", 20)) // 99 characters: two lines on screen
+	body := `{"language":"en","language_probability":1,"video_duration_sec":90,"segments":[
+		{"start":1,"end":2,"text":" Whole."},
+		{"start":10,"end":9,"text":" Up to the next one."},
+		{"start":12.5,"end":12.5,"text":" No longer than a line stays."},
+		{"start":30,"end":-1,"text":" By its words.","words":[{"word":" By","start":30.1,"end":30.4},{"word":" its","start":30.4,"end":30.7},{"word":" words.","start":30.7,"end":31.4}]},
+		{"start":40,"end":-1,"text":" ` + long + `"},
+		{"start":70,"end":70,"text":" "},
+		{"start":85,"end":-1,"text":" Up to the end of the audio."}]}`
+	tr, err := parseTranscript([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []float64{2, 12.5, 19.5, 31.4, 54, 70, 90}
+	for i, s := range tr.Segments {
+		if len(tr.Segments) != len(want) || s.End != want[i] {
+			t.Fatalf("segment %d ends at %v, want %v", i, s.End, want)
+		}
+	}
+	kept, _, _ := ownSegments(tr, 0, 0, 90_000, -1)
+	srt, _, err := buildSRT(kept, 90_000)
+	for _, line := range []string{"Whole.", "Up to the next one.", "No longer than a line stays.", "By its words.", "Up to the end of the audio."} {
+		if err != nil || !strings.Contains(string(srt), line) {
+			t.Errorf("%q isn't written: %v\n%s", line, err, srt)
+		}
+	}
+	// No length sent, and no next segment.
+	tr, err = parseTranscript([]byte(`{"language":"en","segments":[{"start":5,"end":-1,"text":"a"}]}`))
+	if err != nil || tr.Segments[0].End != 12 {
+		t.Errorf("no length: %v, %+v", err, tr.Segments)
+	}
+}
+
 func TestParseRefusesBadAnswers(t *testing.T) {
 	ok := `"language":"en","language_probability":0.9,"video_duration_sec":90`
 	for name, body := range map[string]string{
@@ -61,7 +99,6 @@ func TestParseRefusesBadAnswers(t *testing.T) {
 		"negative duration":              `{"segments":[],"language":"en","language_probability":1,"video_duration_sec":-1}`,
 		"duration over a day":            `{"segments":[],"language":"en","language_probability":1,"video_duration_sec":90000}`,
 		"negative start":                 `{"segments":[{"start":-1,"end":2,"text":"a"}],` + ok + `}`,
-		"end before start":               `{"segments":[{"start":5,"end":2,"text":"a"}],` + ok + `}`,
 		"language too long":              `{"segments":[],"language":"` + strings.Repeat("x", 17) + `","language_probability":1,"video_duration_sec":90}`,
 		"too many segments":              `{"segments":[` + strings.Repeat(`{"start":1,"end":1,"text":""},`, maxSegments) + `{"start":1,"end":1,"text":""}],` + ok + `}`,
 	} {
@@ -381,6 +418,46 @@ func TestReadyRefusals(t *testing.T) {
 			t.Errorf("ready: %v", err)
 		}
 		srv.Close()
+	}
+}
+
+// A server address that redirects (http to https, as reverse proxies do) would
+// turn an upload into a GET without its audio. It isn't followed: GET /asr and
+// the upload both name the address to set, without the rest of the link.
+func TestRedirectedAddress(t *testing.T) {
+	var followed atomic.Int32
+	real := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		followed.Add(1)
+		io.WriteString(w, "ready")
+	}))
+	defer real.Close()
+	for _, code := range []int{301, 302, 307, 308} {
+		front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			http.Redirect(w, r, real.URL+"/login?token=x", code)
+		}))
+		w := newWhisper(front.URL)
+		w.RetryWait = time.Millisecond
+		_, up := w.Transcribe(context.Background(), windowFile(t, []byte("mka")), "en")
+		for what, err := range map[string]error{"GET /asr": w.Ready(context.Background()), "upload": up} {
+			if !errors.Is(err, ErrASR) || !strings.Contains(err.Error(), "redirects to "+real.URL+";") || strings.Contains(err.Error(), "token") {
+				t.Errorf("%d, %s: %v", code, what, err)
+			}
+		}
+		if !strangeAnswer(up) {
+			t.Errorf("%d: the upload fails instead of waiting for the address: %v", code, up)
+		}
+		front.Close()
+	}
+	if n := followed.Load(); n != 0 {
+		t.Errorf("%d redirects followed", n)
+	}
+	// A login page at the same address: naming that address again wouldn't help.
+	front := httptest.NewServer(http.RedirectHandler("/login?token=x", http.StatusFound))
+	defer front.Close()
+	if err := newWhisper(front.URL).Ready(context.Background()); err == nil || !strings.Contains(err.Error(), "another page at the same address") ||
+		strings.Contains(err.Error(), "token") {
+		t.Errorf("a login page: %v", err)
 	}
 }
 

@@ -247,6 +247,36 @@ func TestMakeRefusals(t *testing.T) {
 	}
 }
 
+// A Bokmål track, by the key 2.1.1 gave it too, is sent as Whisper's
+// Norwegian, and asking for the other name of it sends nothing again. A key
+// for a language Whisper doesn't have, offered before, is refused.
+func TestMakeNorwegian(t *testing.T) {
+	r := newMakeRig(t, 600_000)
+	r.av.tracks[0].Language = "nob"
+	r.req.Key, r.req.Language = strings.Replace(r.req.Key, ":en:", ":nb:", 1), "nb"
+	b, err := r.run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range r.av.langs {
+		if l != "no" {
+			t.Fatalf("sent as %q, want no", r.av.langs)
+		}
+	}
+	calls := r.av.calls
+	r.req.Language = "no"
+	if b2, err := r.run(); err != nil || string(b2) != string(b) || r.av.calls != calls {
+		t.Errorf("asked for no: %v, %d more uploads", err, r.av.calls-calls)
+	}
+
+	r = newMakeRig(t, 600_000)
+	r.av.tracks[0].Language = "gle"
+	r.req.Key, r.req.Language = strings.Replace(r.req.Key, ":en:", ":ga:", 1), "ga"
+	if _, err := r.run(); !errors.Is(err, errMakeRule) || !strings.Contains(err.Error(), "doesn't have the language") || r.av.calls != 0 {
+		t.Errorf("an Irish key: %v, %d uploads", err, r.av.calls)
+	}
+}
+
 // A second ask for the same key answers from the data folder.
 func TestMakeCached(t *testing.T) {
 	r := newMakeRig(t, 1_200_000)

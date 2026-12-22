@@ -217,6 +217,7 @@ func (d *langDetector) check(ctx context.Context, j detectJob) (detection, error
 		return detection{}, err
 	}
 	defer closer.Close()
+	stopWith(ctx, v)
 	durMs, err := windowDur(j.track)
 	if err != nil {
 		return detection{At: d.now().Unix()}, nil // too large to send: never sure

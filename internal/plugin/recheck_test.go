@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRecordSyncCap(t *testing.T) {
@@ -17,8 +18,44 @@ func TestRecordSyncCap(t *testing.T) {
 	if len(s.Synced) != maxSynced || s.Synced[0].SubtitleID != 4 || s.Synced[maxSynced-1].SubtitleID != maxSynced+3 {
 		t.Fatalf("%d kept, first %d", len(s.Synced), s.Synced[0].SubtitleID)
 	}
-	if o := s.ours(); o[3] || !o[4] || !o[maxSynced+3] {
+	files := []FileView{{Subtitles: []SubRow{{ID: 3}, {ID: 4}, {ID: maxSynced + 3}}}}
+	if o := s.ours(files); o[3] || !o[4] || !o[maxSynced+3] {
 		t.Error("ours")
+	}
+}
+
+// HolyArrs gives the id of a deleted subtitle out again, as after a film was
+// deleted or a backup put back. A subtitle a person synced isn't the plugin's
+// because an old sync of its own had that id.
+func TestOursReusedID(t *testing.T) {
+	at := time.Date(2026, 12, 22, 10, 0, 0, 123456789, time.UTC)
+	rel := "Film/Film.en.srt"
+	for _, c := range []struct {
+		name     string
+		file     int64
+		kept, is time.Time
+		want     int
+	}{
+		{"the row it synced", 70, at, at, 1},
+		{"a sync of an older version", 70, time.Time{}, at, 1},
+		{"made after the update, an older version had the id", 70, time.Time{}, time.Now().Add(time.Hour), 0},
+		{"on another file", 71, at, at, 0},
+		{"another version's, on another file", 71, time.Time{}, at, 0},
+		{"on the file that got the old one's id", 70, at, at.Add(time.Hour), 0},
+	} {
+		set := readySettings()
+		set.RecheckSynced = true
+		a, _ := testApp(t, set, t.TempDir())
+		a.recordSync(SyncedRow{SubtitleID: 700, TitleID: 7, FileID: 70, Path: rel, CreatedAt: c.kept})
+		var err error
+		if a.st, err = loadState(a.dataDir); err != nil {
+			t.Fatal(err)
+		}
+		files := []FileView{{FileID: c.file, RelativePath: "Film/Film.mkv", Subtitles: []SubRow{{ID: 700, CreatedAt: c.is, FileID: c.file, Language: "en",
+			Place: "beside", State: "present", RelativePath: &rel, Origin: "fetched", Sync: map[string]any{"offset_ms": 2500.0}}}}}
+		if picked, skipped := pickForTitle(files, a.set, a.ours(files)); len(picked) != c.want {
+			t.Errorf("%s: picked %+v, skipped %q, want %d picked", c.name, picked, skipped, c.want)
+		}
 	}
 }
 
@@ -77,10 +114,11 @@ func TestCheckRecordsAndRechecks(t *testing.T) {
 	r := newRig(t, newFakeAV(cues, 1, 2500), cues)
 	var got []SyncedRow
 	r.k.synced = func(s SyncedRow) { got = append(got, s) }
+	r.ft.row.CreatedAt = time.Date(2026, 12, 22, 10, 0, 0, 123456789, time.UTC)
 	if err := r.run(); err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0] != (SyncedRow{SubtitleID: 701, TitleID: 7, FileID: 70, Path: "Film/Film.en.srt"}) {
+	if len(got) != 1 || got[0] != (SyncedRow{SubtitleID: 701, TitleID: 7, FileID: 70, Path: "Film/Film.en.srt", CreatedAt: r.ft.row.CreatedAt}) {
 		t.Errorf("recorded %+v", got)
 	}
 

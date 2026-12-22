@@ -603,6 +603,55 @@ func TestSparse50GB(t *testing.T) {
 	}
 }
 
+// A subtitle track's codec data over the cap (ffmpeg keeps the fonts of an
+// .ass inside it) is none of the audio's business: the file opens. An audio
+// track's is read wherever it stands, also before the track's type.
+func TestOpenBigSubtitleHeader(t *testing.T) {
+	sub := elemUint(nil, idTrackNumber, 2)
+	sub = elemUint(sub, idTrackType, 17)
+	sub = elemBytes(sub, idCodecID, []byte("S_TEXT/ASS"))
+	sub = elemBytes(sub, idCodecPriv, make([]byte, 3<<20))
+	audio := elemUint(nil, idTrackNumber, 1)
+	audio = elemBytes(audio, idCodecPriv, []byte{0x11, 0xB0})
+	audio = elemUint(audio, idTrackType, 2)
+	audio = elemBytes(audio, idCodecID, []byte("A_AAC"))
+	b := minimalMKV(append(elemBytes(nil, idTrackEntry, audio), elemBytes(nil, idTrackEntry, sub)...))
+	m, err := OpenMKV(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		t.Fatalf("fonts of 3 MiB in a subtitle track: %v", err)
+	}
+	if !bytes.Equal(m.Tracks[0].CodecPrivate, []byte{0x11, 0xB0}) || m.Tracks[1].CodecPrivate != nil {
+		t.Errorf("codec data %x and %d bytes, want the audio track's alone", m.Tracks[0].CodecPrivate, len(m.Tracks[1].CodecPrivate))
+	}
+}
+
+// Cues that point beside their clusters cost time, not the window: the
+// clusters are walked, as with no cues at all, and indexed for the next one.
+func TestExtractWrongCues(t *testing.T) {
+	b, _ := buildMKV(srcOpts{})
+	for _, off := range []int64{3, -3, int64(len(b))} {
+		m, err := OpenMKV(bytes.NewReader(b), int64(len(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var right, got bytes.Buffer
+		want, err := m.Extract(m.Tracks[1], 30_000, 10_000, 64<<20, &right)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range m.cues {
+			m.cues[i].pos += off
+		}
+		win, err := m.Extract(m.Tracks[1], 30_000, 10_000, 64<<20, &got)
+		if err != nil || win != want || !bytes.Equal(got.Bytes(), right.Bytes()) {
+			t.Errorf("cues %d bytes off: %+v, %v; want %+v", off, win, err, want)
+		}
+		if !m.ownIndex || len(m.cues) == 0 {
+			t.Errorf("cues %d bytes off: %d in the index, own %v", off, len(m.cues), m.ownIndex)
+		}
+	}
+}
+
 // countReader counts ReadAt calls.
 type countReader struct {
 	r     io.ReaderAt

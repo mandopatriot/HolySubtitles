@@ -22,7 +22,9 @@ import (
 // scoreVersion goes up whenever they change, so saved scores are worked
 // out again.
 const (
-	scoreVersion = 2 // 2: unspacedLangs left alone (rescore)
+	// 2: unspacedLangs left alone (rescore). 3: no score from one or two
+	// windows (scoreSomeMeasured). 4: false matches left out (falseMatch).
+	scoreVersion = 4
 	// Sureness: windows heard in the language, and windows where lines
 	// matched. Under scoreSomeWindows heard there is no score. Windows
 	// that disagree lower the score, not the sureness: a subtitle for
@@ -30,6 +32,11 @@ const (
 	scoreSureWindows  = 8
 	scoreSureMeasured = 6
 	scoreSomeWindows  = 4
+	// Under scoreSomeMeasured windows where lines matched there is no score
+	// either: another episode that shares only a song matches it in one or
+	// two. Right subtitles of the evaluation matched in 8 or more, but for a
+	// film with next to no dialogue (5 lines in two).
+	scoreSomeMeasured = 3
 	// Windows that must agree for the timing to read as one shift.
 	scoreAgreeShare = 0.75
 	// Phrase starts were off by up to 0.5 s on their own: with phrase
@@ -49,6 +56,9 @@ const (
 	scoreFitFlag      = 40
 	scoreUncovered    = 5 // each stretch of speech with no line, before the end
 	scoreUncoveredMax = 20
+	// In sync but for a part: at most this. That lists it (refreshBelow),
+	// and turns nothing down (refreshActBelow), since most of it is right.
+	scorePartOffMost = 60
 	// Written from the audio: per hour of video, each kind at most
 	// scoreReadMax. Short videos count as half an hour.
 	scoreLowercase   = 2.0
@@ -146,12 +156,19 @@ func rescore(rep *syncReport) *fitScore {
 	return scoreSync(rep)
 }
 
+// falseMatch says whether a window's lines are too few to say how far off it
+// is: fewer than sync counts, and at another shift than the other windows, as
+// when something said twice in a film is matched to the other place.
+func falseMatch(w reportWindow) bool {
+	return w.Anchors > 0 && w.Anchors < fitMinAnchors && !w.Agrees
+}
+
 // scoreSync scores a sync report.
 func scoreSync(rep *syncReport) *fitScore {
 	var measured []reportWindow
 	lang := 0
 	for _, w := range rep.Windows {
-		if w.State == "measured" {
+		if w.State == "measured" && !falseMatch(w) {
 			measured = append(measured, w)
 		}
 		if w.State == "measured" || w.State == "no match" {
@@ -170,11 +187,17 @@ func scoreSync(rep *syncReport) *fitScore {
 		}
 		return s
 	}
+	if fit != nil && fit.OtherVersion != "" {
+		return noScore(fit.OtherVersion)
+	}
 	if rep.Forced {
 		return noScore("a forced subtitle holds only some lines on purpose")
 	}
 	if lang < scoreSomeWindows || len(measured) == 0 {
 		return noScore("too little speech heard to judge")
+	}
+	if len(measured) < scoreSomeMeasured {
+		return noScore("too few of its lines were heard to judge")
 	}
 	s := &fitScore{Sure: "medium", Version: scoreVersion}
 	words := rep.Timing == "words"
@@ -224,6 +247,15 @@ func scoreSync(rep *syncReport) *fitScore {
 		if n := fit.Uncovered - fit.Tail; n > 0 {
 			s.Parts = append(s.Parts, part("fit", float64(min(scoreUncovered*n, scoreUncoveredMax)),
 				count(n, "stretch", "stretches")+" of speech with no line"))
+		}
+	}
+	if rep.PartOff {
+		off := 0.0
+		for _, p := range s.Parts {
+			off += p.raw
+		}
+		if off < 100-scorePartOffMost {
+			s.Parts = append(s.Parts, part("part", 100-scorePartOffMost-off, "only part of it is in sync"))
 		}
 	}
 	if lang >= scoreSureWindows && len(measured) >= scoreSureMeasured {

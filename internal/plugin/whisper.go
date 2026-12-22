@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // The Whisper Pro ASR call, as probed on 2026-11-25 (version 1.5.1). Word
@@ -131,7 +132,22 @@ func uploadName(ctx context.Context) string {
 
 func newWhisper(base string) *Whisper {
 	return &Whisper{Base: base, RetryWait: asrRetryWait,
-		HTTP: &http.Client{Timeout: asrUploadTimeout, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}}}
+		HTTP: &http.Client{Timeout: asrUploadTimeout, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment},
+			// Followed, an upload would arrive as a GET without its audio.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+// redirected says where resp points when the server's address redirects, such
+// as http to https at a reverse proxy, and "" when it doesn't.
+func redirected(resp *http.Response) string {
+	to, err := resp.Location()
+	if err != nil || resp.StatusCode/100 != 3 {
+		return ""
+	}
+	if q := resp.Request; q != nil && q.URL != nil && to.Scheme == q.URL.Scheme && to.Host == q.URL.Host {
+		return "redirects to another page at the same address, such as a login; set an address that reaches the Whisper server itself"
+	}
+	return fmt.Sprintf("redirects to %s://%s; set the address it really has as the Whisper server address", to.Scheme, to.Host)
 }
 
 // Segment is one stretch of speech, in seconds from the start of the upload.
@@ -335,6 +351,9 @@ func (w *Whisper) Ready(ctx context.Context) error {
 	if resp.StatusCode == http.StatusUnauthorized {
 		return fmt.Errorf("%w (%s)", errASRKey, w.Base)
 	}
+	if to := redirected(resp); to != "" {
+		return fmt.Errorf("%w: %s %s", ErrASR, w.Base, to)
+	}
 	low := strings.ToLower(string(b))
 	if resp.StatusCode != http.StatusOK || !strings.Contains(low, "ready") && !strings.Contains(low, subgenGet) {
 		return fmt.Errorf("%w: %s/asr answered %d %q", ErrASR, w.Base, resp.StatusCode, strings.TrimSpace(string(b)))
@@ -462,6 +481,25 @@ type statusError struct {
 func (e statusError) Error() string   { return e.msg }
 func (e statusError) Is(t error) bool { return t == ErrASR }
 
+// errNotJSON is a 200 whose body is something else, such as a web page.
+var errNotJSON error = markErr("whisper: the answer is not the expected JSON")
+
+// strangeAnswer says whether err may be a reverse proxy's answer in place of
+// a server that is stopped or being updated: Traefik answers 404 then, others a
+// page. The server's own are its 5xx, and 400, 413 and 422 for an upload it
+// refuses.
+func strangeAnswer(err error) bool {
+	var se statusError
+	if !errors.As(err, &se) {
+		return errors.Is(err, errNotJSON)
+	}
+	switch se.code {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		return false
+	}
+	return se.code < 500
+}
+
 func (w *Whisper) transcribeOnce(ctx context.Context, hc *http.Client, path, lang string, vad, clean bool) (tr Transcript, retry bool, err error) {
 	q := asrQueryFor(lang, vad)
 	if clean {
@@ -566,6 +604,9 @@ func (w *Whisper) postFile(ctx context.Context, hc *http.Client, endpoint, path 
 		case http.StatusForbidden:
 			return nil, false, fmt.Errorf("%w from %s: %q", errASRForbidden, w.Base, msg)
 		}
+		if to := redirected(resp); to != "" {
+			return nil, false, statusError{resp.StatusCode, fmt.Sprintf("whisper: %s %s", w.Base, to)}
+		}
 		return nil, false, statusError{resp.StatusCode, fmt.Sprintf("whisper: %s answered %d: %s", w.Base, resp.StatusCode, msg)}
 	}
 	if len(body) > maxASRBody {
@@ -607,7 +648,7 @@ func parseTranscript(body []byte) (Transcript, error) {
 		WordTiming json.RawMessage `json:"word_timing"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return Transcript{}, fmt.Errorf("%w: the answer is not the expected JSON: %v", ErrASR, err)
+		return Transcript{}, fmt.Errorf("%w: %v", errNotJSON, err)
 	}
 	if raw.Segments == nil || raw.Language == nil {
 		return Transcript{}, fmt.Errorf("%w: the answer lacks segments or language; check that the server is Whisper Pro ASR, whisper-asr-webservice or subgen and output=json is honoured", ErrASR)
@@ -644,6 +685,7 @@ func parseTranscript(body []byte) (Transcript, error) {
 	if len(raw.Words) > maxWords {
 		return Transcript{}, fmt.Errorf("%w: over %d words", ErrASR, maxWords)
 	}
+	closeSegments(tr.Segments, tr.Duration)
 	tr.Subgen = !durKnown && raw.Probability == nil && len(raw.Words) == 0 && subgenShape(*raw.Language, tr.Segments)
 	if len(raw.Words) > 0 && !anyWords(tr.Segments) {
 		tr.Segments = wordsIntoSegments(tr.Segments, raw.Words)
@@ -732,6 +774,37 @@ func parseTranscript(body []byte) (Transcript, error) {
 	return tr, nil
 }
 
+// closeSegments gives a segment that ends before it starts, or as it starts,
+// an end. Whisper sometimes writes none, and a server may then send -1, or a
+// time worked out from it. The start and the words are right, so its last
+// word's end is taken, else the next segment's start or the end of the audio
+// (0 when not sent), whichever comes first, and never longer than the text may
+// stay on screen. With neither text nor words it stays empty.
+func closeSegments(segs []Segment, audio float64) {
+	for i := range segs {
+		s := &segs[i]
+		if s.End > s.Start {
+			continue
+		}
+		s.End = s.Start
+		for _, wd := range s.Words {
+			s.End = max(s.End, wd.End)
+		}
+		if s.End > s.Start {
+			continue
+		}
+		cues := math.Ceil(float64(utf8.RuneCountInString(strings.TrimSpace(s.Text))) / (cueLineRunes * cueLines))
+		end := s.Start + cues*cueMaxMs/1000
+		if audio > 0 {
+			end = min(end, audio)
+		}
+		if i+1 < len(segs) && segs[i+1].Start > s.Start {
+			end = min(end, segs[i+1].Start)
+		}
+		s.End = max(s.Start, end)
+	}
+}
+
 // subgenShape says whether an answer with no language probability and no
 // length is subgen's: the language as a code, not a name (servers built on
 // whisper-asr-webservice send the name and a duration), and segments that
@@ -801,11 +874,24 @@ func languageCode(l string) string {
 	if c, ok := whisperLanguages[l]; ok {
 		return c
 	}
+	if c, ok := whisperOtherNames[l]; ok {
+		return c
+	}
 	return l
 }
 
-// whisperLanguages is Whisper's own list of language names and codes, with
-// the other names it takes for them.
+// languageName is the English name of a language code, such as Japanese for
+// ja, for messages; the code itself when it has none.
+func languageName(code string) string {
+	for n, c := range whisperLanguages {
+		if c == code {
+			return strings.ToUpper(n[:1]) + n[1:]
+		}
+	}
+	return code
+}
+
+// whisperLanguages is Whisper's own list of language names and codes.
 var whisperLanguages = map[string]string{
 	"english": "en", "chinese": "zh", "german": "de", "spanish": "es", "russian": "ru", "korean": "ko",
 	"french": "fr", "japanese": "ja", "portuguese": "pt", "turkish": "tr", "polish": "pl", "catalan": "ca",
@@ -824,7 +910,10 @@ var whisperLanguages = map[string]string{
 	"maltese": "mt", "sanskrit": "sa", "luxembourgish": "lb", "myanmar": "my", "tibetan": "bo", "tagalog": "tl",
 	"malagasy": "mg", "assamese": "as", "tatar": "tt", "hawaiian": "haw", "lingala": "ln", "hausa": "ha",
 	"bashkir": "ba", "javanese": "jw", "sundanese": "su", "cantonese": "yue",
-	// Other names Whisper takes for the same codes.
+}
+
+// whisperOtherNames are the other names Whisper takes for the same codes.
+var whisperOtherNames = map[string]string{
 	"burmese": "my", "valencian": "ca", "flemish": "nl", "haitian": "ht", "letzeburgesch": "lb",
 	"pushto": "ps", "panjabi": "pa", "moldavian": "ro", "moldovan": "ro", "sinhalese": "si",
 	"castilian": "es", "mandarin": "zh",

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"path"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -125,18 +124,15 @@ func (a *app) menuList(ctx context.Context, id int64) checkList {
 			eps[e.ID] = e
 		}
 	}
-	ours := a.ours()
+	ours := a.ours(files)
 	// What menuCheckOne would answer "already" to: the subtitle or the
 	// whole title waiting or running, or the subtitle queued from here
 	// within menuTitleGap.
 	now := a.clock()
 	a.mu.Lock()
 	waiting := map[string]bool{}
-	whole := slices.ContainsFunc(a.st.Pending, func(j Job) bool { return j.TitleID == id && j.wholeTitle() })
-	for _, j := range a.st.Pending {
-		waiting[fmt.Sprintf("%d/%s", j.FileID, j.Path)] = true
-	}
-	for j := range a.inFlight {
+	whole := false
+	for _, j := range a.jobsLocked() {
 		waiting[fmt.Sprintf("%d/%s", j.FileID, j.Path)] = true
 		whole = whole || j.TitleID == id && j.wholeTitle()
 	}
@@ -252,7 +248,7 @@ func (a *app) menuCheckOne(ctx context.Context, title, sub int64) checkAnswer {
 			if r.ID != sub || r.State != "present" || r.RelativePath == nil {
 				continue
 			}
-			if err := checkRow(r, "", a.set, true, a.ours()); err != nil {
+			if err := checkRow(r, "", a.set, true, a.ours(files)); err != nil {
 				return checkAnswer{"unknown", "Not checked: " + strings.TrimPrefix(err.Error(), errRule.Error()+": ") + "."}
 			}
 			if f.RelativePath == "" {
@@ -265,13 +261,7 @@ func (a *app) menuCheckOne(ctx context.Context, title, sub int64) checkAnswer {
 		return checkAnswer{"unknown", "This title has no such subtitle any more. Open the page again."}
 	}
 	a.mu.Lock()
-	// Running jobs stay in Pending until they end; inFlight is checked too
-	// so that never matters here.
-	running := make([]Job, 0, len(a.inFlight))
-	for j := range a.inFlight {
-		running = append(running, j)
-	}
-	for _, j := range append(running, a.st.Pending...) {
+	for _, j := range a.jobsLocked() {
 		if j.FileID == job.FileID && j.Path == job.Path || j.TitleID == title && j.wholeTitle() {
 			a.mu.Unlock()
 			return checkAnswer{"already", "Already queued or being checked. The status page shows how it went."}
