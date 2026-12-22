@@ -605,3 +605,26 @@ func TestBuildHash(t *testing.T) {
 		}
 	}
 }
+
+// A crash in one check costs that check, not the plugin: it is logged with
+// its cause, shown as failed, and gone from the queue.
+func TestCrashDropsOneJob(t *testing.T) {
+	a, log := testApp(t, readySettings(), t.TempDir())
+	a.check = func(context.Context, Candidate, Located) error {
+		var none []int
+		_ = none[a.set.Jobs]
+		return nil
+	}
+	stop := startApp(t, a, arrivalLine)
+	waitFor(t, "the job to be dropped", func() bool { s, _ := a.status.recent(); return len(s) > 0 && len(pendingOf(a)) == 0 })
+	stop()
+	s, _ := a.status.recent()
+	if len(s) != 1 || s[0].Outcome != "failed" || !strings.Contains(s[0].Note, "dropped after a crash in the plugin") {
+		t.Errorf("status: %+v", s)
+	}
+	for _, want := range []string{"index out of range", "app_test.go"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("the log lacks %q:\n%s", want, log)
+		}
+	}
+}

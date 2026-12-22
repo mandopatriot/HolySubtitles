@@ -40,8 +40,8 @@ func parseFolders(raw string) ([]Folder, error) {
 // ErrNotFound means no approved folder holds both files.
 var ErrNotFound = errors.New("not found in any approved folder")
 
-// ErrTwoCopies means more than one approved folder holds both files.
-var ErrTwoCopies = errors.New("in more than one approved folder")
+// ErrTwoCopies means different files share one path in two Library folders.
+var ErrTwoCopies = errors.New("two copies at the same path")
 
 // Located is a candidate's two files on disk.
 type Located struct {
@@ -74,7 +74,7 @@ func locate(folders []Folder, videoRel, subRel string) (Located, error) {
 		case found.Folder == "":
 			found = Located{Folder: f.Name, Video: v, Sub: s}
 		case !sameFile(found.Video, v) || !sameFile(found.Sub, s):
-			return Located{}, fmt.Errorf("%w: %s and %s both hold %s and %s, and HolyArrs doesn't say which copy this is; approve only one of them, or give the copies different names",
+			return Located{}, fmt.Errorf("%w: %s and %s both hold %s and %s, and HolyArrs doesn't say which copy this is; give the copies different names, such as with the quality in the name",
 				ErrTwoCopies, found.Folder, f.Name, videoRel, subRel)
 		}
 	}
@@ -87,6 +87,23 @@ func locate(folders []Folder, videoRel, subRel string) (Located, error) {
 	}
 	return Located{}, fmt.Errorf("%w: %s and %s are not both in %s; approve the Library folder that holds them",
 		ErrNotFound, videoRel, subRel, strings.Join(names, ", "))
+}
+
+// locateIn is locate for a file of a title. When HolyArrs lists another file
+// at the same path, one of the two may be in a folder that isn't approved, and
+// the copy found is maybe the wrong one, so neither is used.
+func locateIn(folders []Folder, files []FileView, videoRel, subRel string) (Located, error) {
+	n := 0
+	for _, f := range files {
+		if f.RelativePath == videoRel {
+			n++
+		}
+	}
+	if n > 1 {
+		return Located{}, fmt.Errorf("%w: HolyArrs has %d files at %s, and doesn't say which folder holds which; give them different names, such as with the quality in the name",
+			ErrTwoCopies, n, videoRel)
+	}
+	return locate(folders, videoRel, subRel)
 }
 
 // sameFile says whether two paths are one file, such as in a folder approved

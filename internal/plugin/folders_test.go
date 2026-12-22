@@ -95,6 +95,21 @@ func TestTwoCopiesOnStatusPage(t *testing.T) {
 	}
 }
 
+// HolyArrs lists an HD and a 4K file at one path, and only one folder is
+// approved: that folder's copy must not decide for the other.
+func TestHiddenCopy(t *testing.T) {
+	files := titleFiles(t)
+	uhd := files[0]
+	uhd.FileID, uhd.Subtitles = 312, nil
+	video, sub := "Arrival (2016)/Arrival (2016).mkv", "Arrival (2016)/Arrival (2016).en.srt"
+	if _, err := locateIn(library(t), files, video, sub); err != nil {
+		t.Errorf("one file: %v", err)
+	}
+	if loc, err := locateIn(library(t), append(files, uhd), video, sub); !errors.Is(err, ErrTwoCopies) {
+		t.Errorf("two files at one path: %+v, %v; want refused", loc, err)
+	}
+}
+
 func TestLocateRefusesEscapes(t *testing.T) {
 	root := t.TempDir()
 	lib := filepath.Join(root, "lib")

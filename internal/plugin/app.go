@@ -381,7 +381,11 @@ func (a *app) worker(ctx context.Context) {
 			continue
 		}
 		jctx, cancel := context.WithTimeout(ctx, a.jobTimeout)
-		retries := a.runJob(jctx, j)
+		var retries []Job
+		if err := a.guarded(func() error { retries = a.runJob(jctx, j); return nil }); err != nil {
+			a.logf("%s: %v", j, err)
+			a.status.addSync(syncEntry{At: time.Now().Unix(), TitleID: j.TitleID, FileID: j.FileID, File: j.Path, Outcome: "failed", Note: errCrashed.Error()})
+		}
 		timedOut := errors.Is(jctx.Err(), context.DeadlineExceeded)
 		cancel()
 		if timedOut {
@@ -406,6 +410,21 @@ func stoppedByLimit(ctx context.Context, err error) bool {
 // retryOf is the job that tries c again by itself.
 func retryOf(j Job, c Candidate) Job {
 	return Job{EventID: j.EventID, TitleID: j.TitleID, Kind: j.Kind, FileID: c.FileID, Path: c.SubRel, Manual: j.Manual, Tries: j.Tries, Again: j.Again}
+}
+
+var errCrashed = errors.New("dropped after a crash in the plugin; the log has the cause, please report it")
+
+// guarded runs do, and turns a crash in it into errCrashed: it costs one job,
+// not the plugin. HolyArrs turns a crashed plugin off, and the job, still in
+// the queue, would crash the next start as well.
+func (a *app) guarded(do func() error) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			a.logf("crash: %v\n%s", p, debug.Stack())
+			err = errCrashed
+		}
+	}()
+	return do()
 }
 
 // runJob picks, locates and checks the subtitles of one job. It returns the
@@ -443,7 +462,7 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 			continue
 		}
 		c.TitleID = j.TitleID
-		loc, err := locate(a.folders, c.VideoRel, c.SubRel)
+		loc, err := locateIn(a.folders, files, c.VideoRel, c.SubRel)
 		if err != nil {
 			a.logf("%s: %s: %v", j, c, err)
 			if errors.Is(err, ErrTwoCopies) { // it stops every check in both folders
@@ -459,7 +478,10 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 			continue
 		}
 		out := &syncOutcome{}
-		err = a.check(withOutcome(ctx, out), c, loc)
+		err = a.guarded(func() error { return a.check(withOutcome(ctx, out), c, loc) })
+		if errors.Is(err, errCrashed) {
+			out = &syncOutcome{} // half filled
+		}
 		// A check cut off by the plugin stopping stays queued and isn't
 		// recorded; one stopped by the time limit is, as failed.
 		if !errors.Is(ctx.Err(), context.Canceled) {
@@ -672,7 +694,7 @@ func (a *app) noteWritten(ctx context.Context) {
 				}
 				continue
 			}
-			a.referenceWritten(files, j)
+			_ = a.guarded(func() error { a.referenceWritten(files, j); return nil })
 		}
 	}
 }
@@ -715,7 +737,7 @@ func (a *app) referenceWritten(files []FileView, j Job) {
 			return
 		}
 		read := func(rel string) ([]Cue, error) {
-			loc, err := locate(a.folders, f.RelativePath, rel)
+			loc, err := locateIn(a.folders, files, f.RelativePath, rel)
 			if err != nil {
 				return nil, err
 			}
