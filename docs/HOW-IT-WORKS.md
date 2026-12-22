@@ -54,7 +54,9 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   speech across a cut is heard whole), always with the track's language. The
   smallest track in that language is used: by stated bitrate when every
   such track states one, else a lossy codec before a lossless one, then
-  fewer channels. Pieces stop at 64 MiB, so a lossless track is sent in shorter
+  fewer channels. When the only one the file marks as default is surround,
+  mono and stereo ones are left out first, since they are often commentaries
+  nothing else gives away. Pieces stop at 64 MiB, so a lossless track is sent in shorter
   pieces. The SRT is built from Whisper's timed segments: each line at most
   two rows of 42 characters and 7 seconds on screen, split at word timings when the
   server gives them. A line that must be split ends after the last sentence
