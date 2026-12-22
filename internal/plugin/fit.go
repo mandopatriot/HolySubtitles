@@ -548,7 +548,7 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 		return fitWithBreaks(r, noneSegs, none.anchors, none.anchors, cands, words, minShift, cues, at)
 	}
 
-	r.Usable, r.Inliers, r.Anchors = best.usable, len(best.inlierWins), len(best.anchors)
+	r.Usable, r.Inliers, r.Anchors, r.anchors = best.usable, len(best.inlierWins), len(best.anchors), best.anchors
 	r.SpreadMs = int64(math.Round(best.spread))
 	r.OffsetMs = int64(math.Round(best.b/10) * 10)
 	if best.k != 1 {

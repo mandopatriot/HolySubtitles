@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -705,6 +706,44 @@ func TestCheckUnspacedLanguage(t *testing.T) {
 		if !errors.Is(err, errRule) || out.TurnedDown != c.turnDown || (av.calls > 0) != c.turnDown ||
 			strings.Contains(err.Error(), "without spaces") == c.turnDown {
 			t.Errorf("%s: turned down %t after %d uploads: %v", c.lang, out.TurnedDown, av.calls, err)
+		}
+	}
+}
+
+// Lost windows leave lines nobody heard: the subtitle may be right there, so
+// no fix is sent though the others agree. It is tried again. One lost
+// between windows that agree says nothing new.
+func TestCheckLostPart(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		lost []int
+		sync bool
+	}{
+		{"the second half", []int{7, 8, 9, 10, 11, 12}, false},
+		{"the last one", []int{12}, false},
+		{"the first one", []int{1}, false},
+		{"two in the middle", []int{6, 7}, false},
+		{"one in the middle", []int{6}, true},
+		{"two apart", []int{4, 8}, true},
+	} {
+		cues := film(39, filmMs)
+		r := newRig(t, newFakeAV(cues, 1, 2500), cues)
+		r.av.onCall = func(k int) error {
+			if slices.Contains(c.lost, k) {
+				return errASRFailed
+			}
+			return nil
+		}
+		err := r.run()
+		if c.sync {
+			if err != nil || len(r.ft.syncs) != 1 {
+				t.Errorf("%s: %v, %d syncs", c.name, err, len(r.ft.syncs))
+			}
+			continue
+		}
+		r.noSync(t)
+		if want := fmt.Sprintf("%d of 12 windows were lost", len(c.lost)); !errors.Is(err, errCutOff) || !stoppedByLimit(context.Background(), err) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", c.name, err)
 		}
 	}
 }
