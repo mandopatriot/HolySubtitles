@@ -15,7 +15,7 @@ Below, `...` stands for the parts that vary.
 | `... is not reachable: ...` / `... jobs wait and try when they run (add the server as one of your own hosts)` | The server can't be reached, often because HolyArrs's proxy doesn't allow it. | Add the server's name and port under **Also allow your own server**. |
 | `Whisper server ... is ready` | The server answered at start. | Nothing. |
 | `Whisper server went away (...); uploads wait, trying GET /asr every 30s` / `Whisper server is back after ...; uploads carry on` | The server stopped answering, then came back. Nothing failed in between. | See [When the Whisper server is away](HOW-IT-WORKS.md#when-the-whisper-server-is-away). |
-| `Whisper server went away (whisper: 401 Unauthorized, the server wants an API key ...)` | The server has an API key set (`API_KEY` on Whisper Pro ASR), and the plugin didn't send the right one. Uploads wait. | Give the plugin the server's key if it has a setting for one; otherwise take the key off the server. |
+| `Whisper server went away (whisper: 401 Unauthorized, the server wants an API key ...), which this version can't send` | The server has an API key set (`API_KEY` on Whisper Pro ASR), and this version of the plugin can't send one. Uploads wait. | Take the key off the server. |
 | `Whisper server busy with a long job (...), waiting; this upload has waited ...` | The upload's 10 minutes ran out while the server's `/status` showed another client's work ahead of it or beside it (a whole film, say). The upload keeps waiting, for 75 minutes at most; it times out (and the usual pause follows) only if it is still unanswered then. | Nothing; it carries on when the other job is done. Give long jobs from other clients a quieter time if this happens often. |
 | `Whisper gave no answer in time; no uploads for ...` | The server took an upload and didn't answer: it is busy. Uploads pause for 5 minutes, doubling up to an hour. | Check the server's load; the plugin carries on by itself. |
 | `Whisper answered 5xx (...); sending it again in 15s` / `sent again, Whisper answered 5xx too` | The server failed on an upload (a crashed worker answers 500). It is sent once more; a second failure counts as a lost window. | Check the server's log for that upload. |
@@ -32,7 +32,7 @@ Below, `...` stands for the parts that vary.
 | `no Library folder is approved yet; approve the folders that hold your movies and shows` | No folders approved. | Approve them, read only. |
 | HolyArrs stops the plugin with `a folder this plugin uses moved or changed` | A folder you approved looks like a new one to HolyArrs. On Unraid user shares and mergerfs, the mover or a restart can do this. | Check it is still the right folder and choose it again. On HolyArrs 1.4.1 and newer, mount each Library folder itself in the container and choose that path, so the mover keeps it chosen. HolyArrs keeps it only while no plugin may write to another folder; if one may, expect to choose the folder again after the mover. HolyArrs notes the mount on its own the next time the plugin starts, so nothing needs saving after the update. See HolyArrs's [Folders and updates](https://github.com/HolyArrs/HolyArrs/blob/main/docs/run/plugins.md#folders-and-updates). |
 | `... and ... are not both in ...; approve the Library folder that holds them` / `the video is in none of the plugin's folders` | The video or subtitle is in a folder the plugin can't read. | Approve that Library folder (`more_movies` or `more_shows` for a second one). |
-| `two copies at the same path: ...` | Two Library folders have different files at the same path, such as an HD and a 4K copy, and HolyArrs doesn't say which one the subtitle belongs to. It also happens when only one of the two folders is approved. Nothing is checked, so the wrong copy never decides. | Give the copies different names, such as with the quality in the file name. |
+| `two copies at the same path: ...` | Two Library folders have different files at the same path, such as an HD and a 4K copy, and HolyArrs doesn't say which one the subtitle belongs to. It also happens when only one of the two folders is approved, and when one real folder is in HolyArrs twice under two paths (a link, or the same folder mounted twice in the container): HolyArrs refuses the same path twice, but compares paths as text, so this gets through and it lists each file twice. Nothing is checked, so the wrong copy never decides. | Give the copies different names, such as with the quality in the file name. For one real folder added twice, remove one of the two Library folders in HolyArrs. |
 | `dropped after a crash in the plugin; the log has the cause, please report it` | A fault in the plugin stopped this check. The plugin and the rest of the queue carry on, and this check isn't tried again. | Open an issue with the lines from `crash:` on. |
 
 ## Sync results
@@ -50,7 +50,7 @@ fit.
 | `only N of M usable windows agree on the offset (need ...)` | The pieces disagree. Often a noisy or music-heavy video, or a subtitle with many unmatched lines. |
 | `only N windows have K or more matched lines (need ...)` | Too few lines matched: quiet audio, a lot of music, or the wrong subtitle. |
 | `window N, at an end of the subtitle, heard its lines ... ms off, and the fix would leave them ... ms off; ...` | The rest of the subtitle needs a shift, but its first or last piece hears another one, as when a late scene was cut and the lines after it are right already. The fix would move that end a second or more further off, and one piece is too few to fix it by, so nothing is sent. |
-| `only N of M windows are in the subtitle's language ...` | The subtitle's language differs from the audio; it isn't checked. |
+| `only N of M windows are in the subtitle's language ...` | The subtitle's language differs from the audio, or too little speech was heard to be sure of its language; it isn't checked. |
 | `... is written without spaces between words, so its lines can't be matched to the speech yet` | Japanese, Chinese, Thai, Lao, Khmer and Burmese subtitles aren't checked, synced or turned down. Writing one from the audio works. |
 | `only N% of matched lines fit the fix (need ...)` | One shift doesn't explain enough of the lines. |
 | `a frame-rate change needs N agreeing windows, has M` / `the frame-rate change improves the fit by only ...` | A frame-rate change looked possible but wasn't clear enough. |
@@ -94,9 +94,9 @@ Other sync lines:
 | `answered from a subtitle written before` | A finished subtitle was kept and served again. |
 | `no subtitle written: heard almost no speech` | No lines were heard, or a video over 20 minutes gave fewer than 10. |
 | `no offer: the ... container is not supported yet (MKV and WebM are)` | Only MKV, MK3D and WebM are read. |
-| `no ... offer: the only dialogue track has no language tag` / `no ... offer yet from untagged track N: ...; it is being checked` | An untagged track is offered once a language check hears it. |
+| `no ... offer yet from untagged track N: ...; it is being checked` | An untagged track is offered once a language check hears it. |
 | `no ... offer: the ... track runs at N kb/s, too large to send` | The track is too large per second for a 64 MiB piece. |
-| `language check of ..., track N: no language was sure enough ...; checked again after 7 days` | The language check heard no clear language. |
+| `language check of ..., track N: no language was sure enough ...; checked again after 168h0m0s` | The language check heard no clear language. It is tried again after 7 days, when a search asks for that track. |
 
 ## Still stuck
 
