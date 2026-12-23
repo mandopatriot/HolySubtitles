@@ -1026,7 +1026,7 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			}
 			if c := looseSlip(sides, order, loose, apart); c >= 0 {
 				k.logf("%s: break %d: the line at %s, heard loosely at the other shift among the lines at their own, taken as misheard", who, s, srtStamp(cues[c].StartMs))
-				loose[c] = -1
+				loose[c] = -1 // heard at neither, so it counts as unconfirmed
 			}
 		}
 		for c := lastA.first + 1; c < firstB.first; c++ {

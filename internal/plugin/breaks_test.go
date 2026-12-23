@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1838,13 +1840,16 @@ func TestCheckBreakLooseSlip(t *testing.T) {
 		name string
 		said map[int]int64 // by line: the shift its words are loosely heard at
 		want bool
+		// The lines between the last sure one and the first, without those
+		// heard loosely at their own side's shift.
+		unsure int
 	}{
-		{"one slip after two lines", map[int]int64{701: step, 702: step, 703: 0}, true},
-		{"one slip among four lines", map[int]int64{701: step, 702: step, 703: 0, 704: step, 705: step}, true},
-		{"a slip before the break", map[int]int64{695: step, 696: 0, 697: 0, 701: step}, true},
-		{"one slip after one line", map[int]int64{702: step, 703: 0}, false},
-		{"two slips", map[int]int64{701: step, 702: step, 703: 0, 704: step, 705: 0}, false},
-		{"two in a row", map[int]int64{701: step, 702: step, 703: 0, 704: 0}, false},
+		{"one slip after two lines", map[int]int64{701: step, 702: step, 703: 0}, true, 11},
+		{"one slip among four lines", map[int]int64{701: step, 702: step, 703: 0, 704: step, 705: step}, true, 9},
+		{"a slip before the break", map[int]int64{695: step, 696: 0, 697: 0, 701: step}, true, 10},
+		{"one slip after one line", map[int]int64{702: step, 703: 0}, false, 0},
+		{"two slips", map[int]int64{701: step, 702: step, 703: 0, 704: step, 705: 0}, false, 0},
+		{"two in a row", map[int]int64{701: step, 702: step, 703: 0, 704: 0}, false, 0},
 	} {
 		cues := film(9, filmMs)
 		sceneGap(cues, cut, -step)
@@ -1897,6 +1902,12 @@ func TestCheckBreakLooseSlip(t *testing.T) {
 		}
 		if !strings.Contains(r.log.String(), "the line at "+srtStamp(cues[slip].StartMs)+", heard loosely") {
 			t.Errorf("%s: the line isn't named\n%s", c.name, r.log)
+		}
+		// It counts as unconfirmed, with the lines nobody heard.
+		if m := regexp.MustCompile(`first at (\S+); (\d+) lines between them unconfirmed`).FindStringSubmatch(r.log.String()); m == nil {
+			t.Errorf("%s: no count\n%s", c.name, r.log)
+		} else if n, _ := strconv.Atoi(m[2]); n != c.unsure {
+			t.Errorf("%s: %d lines unconfirmed, want %d\n%s", c.name, n, c.unsure, r.log)
 		}
 	}
 }
