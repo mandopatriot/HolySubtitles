@@ -678,8 +678,11 @@ Downloads and History, and can be moved from there. It shows:
 - **Could do with a refresh:** the subtitles whose [fit score](#fit-score)
   is under 70, lowest first: the 20 lowest, and **Show all** for up to 100.
   It leaves out checks that failed and subtitles turned down or written again
-  since. One that HolyArrs replaced or removed leaves the list the next time
-  the plugin reads its title, such as when HolyArrs saves another. Each
+  since, and those without a score: too little speech was heard, or an older
+  version of the plugin (up to 2.1.4) found that it hardly matched, which
+  counts only once it is checked again. One that HolyArrs replaced or
+  removed leaves the list the next time the plugin reads its title, such as
+  when HolyArrs saves another. Each
   shows its language, who made it (from a site, machine-made, chosen by
   hand, or written from the audio), HolyArrs's own score when it has one,
   how sure the fit score is, what took off the most points, and, on
@@ -859,8 +862,9 @@ button, if it is one of these two kinds (others stay without one):
   which names are used up.
 
 Each asks first, in place. **Refresh the lowest** does the 3 lowest that
-have a button, passing over any that are gone since. Before acting the plugin asks HolyArrs for the title's
-subtitles. It goes ahead only if the subtitle is still there, is the one
+have a button, passing over any that are gone since or that it has to leave
+as they are, for a reason below. Before acting the plugin asks HolyArrs for
+the title's subtitles. It goes ahead only if the subtitle is still there, is the one
 it checked (or that check's sync), and is the kind the button is for. The
 file must also still hold what it held then, so a subtitle you repaired or
 replaced by hand stays. A subtitle checked by an older version, which

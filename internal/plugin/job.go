@@ -255,8 +255,12 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		}
 		if r.TooFew && !c.Machine && repIG != nil && repIG.Judged && repIG.Match < dubLowMatch {
 			// No score by the few lines that match, and the reason. HolyArrs
-			// failing just now leaves both out.
-			if why, err := k.otherVersion(ctx, c, v.AllTracks()); err == nil && why != "" {
+			// failing just now costs another try, not a score it shouldn't get.
+			why, err := k.otherVersion(ctx, c, v.AllTracks())
+			if err != nil {
+				return err
+			}
+			if why != "" {
 				r.Reason += "; " + why
 				repIG.OtherVersion = fmt.Sprintf("only %.0f%% of the segments heard match one of its lines; %s", 100*repIG.Match, why)
 			}

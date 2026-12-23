@@ -163,7 +163,7 @@ func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
 		return ans
 	}
 	var lines []string
-	done, refused, gone, tried := 0, 0, 0, 0
+	done, failed, refused, gone, tried, more := 0, 0, 0, 0, 0, 0
 	for i, e := range todo {
 		if tried == n {
 			break
@@ -178,21 +178,34 @@ func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
 			break
 		}
 		text, err := a.refreshOne(ctx, e)
+		// One that can't be refreshed takes no turn from the next: it would
+		// be the lowest again at every press.
 		if errors.Is(err, errRefreshGone) && key == "all" {
-			gone++ // the next one takes its turn
+			gone++
+			continue
+		}
+		if errors.Is(err, errRefreshRefused) && key == "all" {
+			if refused++; refused <= refreshPerRun {
+				lines = append(lines, fmt.Sprintf("%s: %v.", e.File, err))
+			} else {
+				more++
+			}
 			continue
 		}
 		tried++
 		switch {
 		case errors.Is(err, errRefreshRefused):
-			refused++
 			lines = append(lines, fmt.Sprintf("%s: %v.", e.File, err))
 		case err != nil:
+			failed++
 			lines = append(lines, fmt.Sprintf("%s: %v.", e.File, err))
 		default:
 			done++
 			lines = append(lines, text)
 		}
+	}
+	if more > 0 {
+		lines = append(lines, fmt.Sprintf("%d more were left as they are too.", more))
 	}
 	if gone > 0 {
 		was := "subtitles were"
@@ -207,7 +220,7 @@ func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
 		ans.State = "would"
 	case done > 0:
 		ans.State = "done"
-	case refused == tried:
+	case failed == 0:
 		ans.State = "refused"
 	default:
 		ans.State = "failed"
@@ -230,7 +243,10 @@ func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 	}
 	files, err := a.ha.TitleSubtitles(ctx, e.TitleID)
 	if ae := (*APIError)(nil); errors.As(err, &ae) && ae.Status == http.StatusNotFound {
-		files, err = nil, nil // the title is gone, and its subtitles with it
+		// The title is gone, and its subtitles with it. HolyArrs answers
+		// this too when its own read failed: then they are listed again
+		// after the title's next check.
+		files, err = nil, nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("reading the title's subtitles: %w", err)

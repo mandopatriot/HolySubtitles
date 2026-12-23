@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -209,6 +210,81 @@ func TestRefreshPastGone(t *testing.T) {
 	}
 	if _, n := a.reports.refreshList(10); n != 1 {
 		t.Errorf("%d listed after HolyArrs failed, want 1", n)
+	}
+}
+
+// A subtitle that matched little of the speech in 2.1.4 or before may be a
+// right one that follows the original: its old score has no button and turns
+// nothing down until it is checked again. One that matched but is late keeps
+// its score.
+func TestRefreshOldScore(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fit   reportFit
+		stays bool
+	}{
+		"nothing matched":        {fit: reportFit{Judged: true, Match: 0.02, Speech: 20, Flags: []string{integNoMatch}}},
+		"a fifth matched":        {fit: reportFit{Judged: true, Match: 0.2, Speech: 20}},
+		"most matched, but late": {fit: reportFit{Judged: true, Match: 0.8, Speech: 20}, stays: true},
+		"the fit wasn't judged":  {stays: true},
+	} {
+		a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+		rep, _ := a.reports.get(700)
+		rep.Fit = &tc.fit
+		a.reports.put(rep)
+		if _, n := a.reports.refreshList(10); n != 1 {
+			t.Fatalf("%s: checked now, %d listed", name, n)
+		}
+		// As 2.1.4 left it: the same report and index under its version.
+		dir := filepath.Dir(a.reports.dir)
+		for _, f := range []string{filepath.Join(a.reports.dir, "700.json"), filepath.Join(dir, reportIndexName)} {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := []byte(fmt.Sprintf(`"version":%d`, scoreVersion))
+			if !bytes.Contains(b, now) {
+				t.Fatalf("%s has no version: %s", f, b)
+			}
+			if err := os.WriteFile(f, bytes.ReplaceAll(b, now, []byte(`"version":4`)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a.reports = newReportStore(a.dataDir, t.Logf)
+		ans := a.refresh(context.Background(), "all")
+		if done := ans.State == "done" && len(ft.turnDowns) == 1; done != tc.stays {
+			t.Errorf("%s: %+v, turned down %v", name, ans, ft.turnDowns)
+		}
+		if rep, _ := a.reports.get(700); !tc.stays && (rep.Score.Sure != "none" || !strings.Contains(rep.Score.Why, "Check it again")) {
+			t.Errorf("%s: score %+v", name, rep.Score)
+		}
+	}
+}
+
+// Subtitles that can't be refreshed don't take the turns of those that can.
+func TestRefreshPastRefused(t *testing.T) {
+	a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+	for id := int64(901); id <= 905; id++ {
+		goneReport(a, id, 7)
+		rep, _ := a.reports.get(id)
+		rep.TitleID = 0 // HolyArrs was never seen saving it
+		a.reports.put(rep)
+	}
+	ans := a.refresh(context.Background(), "all")
+	if ans.State != "done" || len(ft.turnDowns) != 1 || !strings.Contains(ans.Text, "2 more were left as they are too") {
+		t.Errorf("%+v, turned down %v", ans, ft.turnDowns)
+	}
+	if ans := a.refresh(context.Background(), "all"); ans.State != "refused" || len(ft.turnDowns) != 1 {
+		t.Errorf("only those left: %+v", ans)
+	}
+	// Where HolyArrs failed on one, one that is refused doesn't hide it.
+	a, ft = refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+	goneReport(a, 901, 7)
+	rep, _ := a.reports.get(901)
+	rep.TitleID = 0
+	a.reports.put(rep)
+	ft.filesFail = true
+	if ans := a.refresh(context.Background(), "all"); ans.State != "failed" || len(ft.turnDowns) != 0 {
+		t.Errorf("one failed, one refused: %+v", ans)
 	}
 }
 

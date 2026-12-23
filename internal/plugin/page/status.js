@@ -353,7 +353,7 @@
     var ul = $('refresh'), more = $('refresh-more'); clear(ul); clear(more);
     var checkOnly = !!(d.settings && d.settings.check_only), acts = 0;
     var xs = Array.isArray(d.refresh) ? d.refresh : [];
-    if (!xs.length) { ul.appendChild(el('li', 'empty', 'None: every subtitle checked so far scores 70 or more, or too little speech was heard to judge it.')); return; }
+    if (!xs.length) { ul.appendChild(el('li', 'empty', 'None: no score so far is under 70. A subtitle has no score when too little speech was heard, or when an older version of the plugin found that it hardly matched and it hasn’t been checked again.')); return; }
     (refreshAll ? xs : xs.slice(0, refreshShown)).forEach(function (x) {
       var li = el('li');
       li.appendChild(fileName(x.file, x.title_id, '', 'refresh/' + x.key));

@@ -109,7 +109,11 @@ func TestTooFewOtherVersion(t *testing.T) {
 		if m := out.Report.Fit.Match; m < integMatch || m >= dubLowMatch {
 			t.Fatalf("%.2f of the speech matches, so this doesn't show the case", m)
 		}
-		if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "matched lines (need 4)") || strings.Contains(err.Error(), said) != tc.want {
+		if tc.kind == "fail" { // tried again, or it would be scored by those few
+			if errors.Is(err, errRule) || !stoppedByLimit(context.Background(), err) {
+				t.Errorf("HolyArrs failing: %v, want another try", err)
+			}
+		} else if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "matched lines (need 4)") || strings.Contains(err.Error(), said) != tc.want {
 			t.Errorf("made in %q (%s): %v", tc.made, tc.kind, err)
 		}
 		if len(r.turnDowns())+len(r.ft.syncs) != 0 {

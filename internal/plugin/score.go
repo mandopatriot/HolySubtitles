@@ -24,7 +24,8 @@ import (
 const (
 	// 2: unspacedLangs left alone (rescore). 3: no score from one or two
 	// windows (scoreSomeMeasured). 4: false matches left out (falseMatch).
-	scoreVersion = 4
+	// 5: no score for one that may follow the original (rescore).
+	scoreVersion = 5
 	// Sureness: windows heard in the language, and windows where lines
 	// matched. Under scoreSomeWindows heard there is no score. Windows
 	// that disagree lower the score, not the sureness: a subtitle for
@@ -147,11 +148,17 @@ func (s *fitScore) total() *fitScore {
 
 // rescore scores a report saved under other weights. Version 1 (up to
 // 2.1.0) also judged good subtitles in unspacedLangs by whole phrases, and
-// scored them 0: those get no score until they are checked again.
+// scored them 0: those get no score until they are checked again. So does one
+// that matched little of the speech before version 5 (up to 2.1.4): it may be
+// a right one that follows the original, or was held against a commentary, and
+// the report doesn't say. A score kept for it would have it turned down.
 func rescore(rep *syncReport) *fitScore {
 	old := rep.Score == nil || rep.Score.Version < 2
 	if old && rep.Fit != nil && slices.Contains(rep.Fit.Flags, integNoMatch) && unspacedLangs[media.BaseLanguage(rep.Language)] {
 		return noScore("written without spaces between words, so its lines couldn't be matched to the speech")
+	}
+	if (rep.Score == nil || rep.Score.Version < 5) && rep.Fit != nil && rep.Fit.Judged && rep.Fit.OtherVersion == "" && rep.Fit.Match < dubLowMatch {
+		return noScore(fmt.Sprintf("only %.0f%% of the speech heard matched it. An earlier version of the plugin found that, and it could be wrong about one that follows the original. Check it again for a score", 100*rep.Fit.Match))
 	}
 	return scoreSync(rep)
 }

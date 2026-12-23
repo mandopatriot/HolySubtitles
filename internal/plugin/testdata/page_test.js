@@ -150,6 +150,11 @@ const tests = {
     ask.fire('load');
     eq(says(), first, 'once it is back');
   },
+  'an empty refresh list promises nothing about subtitles without a score'() {
+    const p = open('status', '', { whisperStatus: status() });
+    const says = p.$('refresh').textContent;
+    eq(says.startsWith('None: no score so far is under 70.') && says.includes('no score'), true, says);
+  },
   'a line in Hebrew or Arabic is laid out its own way in a report'() {
     const p = open('status', '', { whisperStatus: status() }), box = p.doc.createElement('div');
     p.win.whisperRenderReport({ duration_ms: 60000, lines: [{ at_ms: 1000, err_ms: 1200, text: 'שלום, מה שלומך?' }] }, box);
