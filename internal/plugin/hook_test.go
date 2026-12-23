@@ -153,6 +153,7 @@ func newSiteRig(t *testing.T, dur int64) *siteRig {
 		tracks: newTrackCache(func(string) (video, io.Closer, error) { return mr.av, nopCloser{}, nil })}
 	srv := newSiteServer(ha, s, mr.m, mr.m.logf, time.Hour)
 	srv.authWait, srv.firstBackoff, srv.maxBackoff, srv.answerWait = 100*time.Millisecond, 20*time.Millisecond, 50*time.Millisecond, 10*time.Millisecond
+	srv.limitWait = 100 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &siteRig{makeRig: mr, hook: hook, srv: srv, cancel: cancel, done: make(chan struct{})}
 	go func() { defer close(r.done); srv.run(ctx) }()
@@ -292,6 +293,71 @@ func TestSiteAnswerGone(t *testing.T) {
 	wantEveryLine(t, readMade(t, r.hook.answer(r.hook.push("make", r.req))), 300_000)
 	if r.av.calls != calls {
 		t.Error("the second ask sent audio again")
+	}
+}
+
+// A finished subtitle's answer that HolyArrs refuses for too many calls is
+// sent again once the minute it counts them in is over.
+func TestSiteAnswerTooManyCalls(t *testing.T) {
+	ha, _ := newHolyArrs("http://127.0.0.1:1", "tok")
+	if w := newSiteServer(ha, nil, nil, nil, 0).limitWait; time.Duration(answerTries-1)*w <= time.Minute {
+		t.Errorf("%d tries, %s apart, end within the minute", answerTries, w)
+	}
+	r := newSiteRig(t, 300_000)
+	var tries atomic.Int32
+	r.hook.answerStatus.Store(func(string) int {
+		if tries.Add(1) < answerTries {
+			return http.StatusTooManyRequests
+		}
+		return 0
+	})
+	started := time.Now()
+	wantEveryLine(t, readMade(t, r.hook.answer(r.hook.push("make", r.req))), 300_000)
+	if d := time.Since(started); d < 2*r.srv.limitWait {
+		t.Errorf("sent %d times within %s", tries.Load(), d)
+	}
+}
+
+// A crash in a search or a make costs that one: HolyArrs gets no offers, or
+// the failure, and the next make is written.
+func TestSiteCrashes(t *testing.T) {
+	r := newSiteRig(t, 300_000)
+	r.srv.search.gen = func(string) int { panic("in the search") }
+	if a := r.hook.answer(r.hook.push("search", r.ask())); string(a.Data) != "[]" {
+		t.Errorf("a search that crashed: %+v", a)
+	}
+	r.av.mu.Lock()
+	r.av.onCall = func(n int) error {
+		if n == 1 {
+			panic("in the make")
+		}
+		return nil
+	}
+	r.av.mu.Unlock()
+	if a := r.hook.answer(r.hook.push("make", r.req)); a.Error != errCrashed.Error() {
+		t.Errorf("a make that crashed: %+v", a)
+	}
+	wantEveryLine(t, readMade(t, r.hook.answer(r.hook.push("make", r.req))), 300_000)
+	for _, want := range []string{"crash: in the search", "crash: in the make"} {
+		if !strings.Contains(r.log.String(), want) {
+			t.Errorf("the log lacks %q:\n%s", want, r.log)
+		}
+	}
+}
+
+// A make that crashes once its time is up is shown as crashed, not as
+// stopped at the time limit.
+func TestSiteCrashAtTimeLimit(t *testing.T) {
+	r := newSiteRig(t, 300_000)
+	notes := make(chan string, 1)
+	r.srv.done = func(e makeEntry) { notes <- e.Note }
+	r.srv.jobTimeout = 50 * time.Millisecond
+	r.av.mu.Lock()
+	r.av.onCall = func(int) error { time.Sleep(200 * time.Millisecond); panic("late") }
+	r.av.mu.Unlock()
+	r.hook.answer(r.hook.push("make", r.req))
+	if n := <-notes; n != errCrashed.Error() {
+		t.Errorf("note: %q", n)
 	}
 }
 
@@ -447,6 +513,27 @@ func TestAppRunsSite(t *testing.T) {
 	pr.Close()
 	if whisperHits.Load() != 0 {
 		t.Error("search reached Whisper")
+	}
+}
+
+// Nor does it count for a subtitle being written, as long as HolyArrs waits.
+func TestSiteMakeClockStopsWhileAway(t *testing.T) {
+	r := newSiteRig(t, 300_000)
+	r.srv.makeWait, r.srv.jobTimeout = time.Minute, 2*time.Second
+	d := &downServer{}
+	r.m.queue.watchDown(d.probe, r.m.logf)
+	r.m.queue.probeEvery = 20 * time.Millisecond
+	time.AfterFunc(3*time.Second, func() { d.up.Store(true) })
+	r.av.mu.Lock()
+	r.av.onCall = func(int) error {
+		if !d.up.Load() {
+			return fmt.Errorf("%w (dial tcp: connection refused)", errASRDown)
+		}
+		return nil
+	}
+	r.av.mu.Unlock()
+	if a := r.hook.answer(r.hook.push("make", r.req)); a.Error != "" {
+		t.Errorf("answered %q", a.Error)
 	}
 }
 

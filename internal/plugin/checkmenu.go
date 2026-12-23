@@ -21,6 +21,13 @@ const (
 	menuPerHour = 10
 )
 
+// agedUnder says whether at (Unix ms) is less than d before now. A time ahead of
+// now, from before the clock was put back, isn't: it would hold until then.
+func agedUnder(d time.Duration, at int64, now time.Time) bool {
+	age := now.Sub(time.UnixMilli(at))
+	return age >= 0 && age < d
+}
+
 // TitleInfo is the part of GET /api/v1/titles/{id} the plugin reads.
 type TitleInfo struct {
 	ID   int64  `json:"id"`
@@ -44,9 +51,11 @@ func (a *app) jobsLocked() []Job {
 	return slices.Concat(slices.Collect(maps.Keys(a.inFlight)), a.st.Pending, a.st.Left)
 }
 
-// titleBusyLocked says whether a job for the title waits or runs.
+// titleBusyLocked says whether a check of the whole title waits or runs. One
+// of a single subtitle, such as a retry two hours from now, doesn't cover the
+// others.
 func (a *app) titleBusyLocked(id int64) bool {
-	return slices.ContainsFunc(a.jobsLocked(), func(j Job) bool { return j.TitleID == id })
+	return slices.ContainsFunc(a.jobsLocked(), func(j Job) bool { return j.TitleID == id && j.wholeTitle() })
 }
 
 // menuCheck queues every subtitle of a title for a check, as check_titles
@@ -66,16 +75,9 @@ func (a *app) menuCheck(ctx context.Context, id int64) checkAnswer {
 		a.mu.Unlock()
 		return no
 	}
-	kept := a.st.MenuAsks[:0]
-	for _, t := range a.st.MenuAsks {
-		if now.Sub(time.UnixMilli(t)) < time.Hour {
-			kept = append(kept, t)
-		}
-	}
-	a.st.MenuAsks = kept
-	if len(kept) >= menuPerHour {
+	if no, ok := a.menuHourLocked(now); ok {
 		a.mu.Unlock()
-		return checkAnswer{"limited", fmt.Sprintf("%d titles were asked for in the last hour, the most at once. Try again later.", menuPerHour)}
+		return no
 	}
 	a.st.MenuAsks = append(a.st.MenuAsks, now.UnixMilli())
 	a.saveLocked()
@@ -106,7 +108,7 @@ func (a *app) menuCheck(ctx context.Context, id int64) checkAnswer {
 		a.st.MenuQueued = map[int64]int64{}
 	}
 	for k, t := range a.st.MenuQueued {
-		if now.Sub(time.UnixMilli(t)) >= menuTitleGap {
+		if !agedUnder(menuTitleGap, t, now) {
 			delete(a.st.MenuQueued, k)
 		}
 	}
@@ -124,7 +126,7 @@ func (a *app) menuRepeatLocked(id int64, now time.Time) (checkAnswer, bool) {
 	if a.titleBusyLocked(id) {
 		return checkAnswer{"already", "Already queued or being checked. The status page shows how it went."}, true
 	}
-	if t, ok := a.st.MenuQueued[id]; ok && now.Sub(time.UnixMilli(t)) < menuTitleGap {
+	if t, ok := a.st.MenuQueued[id]; ok && agedUnder(menuTitleGap, t, now) {
 		return checkAnswer{"already", fmt.Sprintf("Already queued %s. The status page shows how it went.", agoWords(now.Sub(time.UnixMilli(t))))}, true
 	}
 	return checkAnswer{}, false

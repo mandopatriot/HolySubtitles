@@ -168,7 +168,12 @@ func (d *langDetector) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case j := <-d.jobs:
-			r, err := d.check(ctx, j)
+			var r detection
+			err := guarded(d.logf, func() (err error) { r, err = d.check(ctx, j); return err })
+			if errors.Is(err, errCrashed) {
+				// Kept as not sure, or every search would crash it again.
+				r, err = detection{At: d.now().Unix()}, nil
+			}
 			d.mu.Lock()
 			delete(d.pending, j.key.String())
 			if err == nil {

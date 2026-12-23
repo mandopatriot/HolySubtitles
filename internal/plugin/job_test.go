@@ -145,6 +145,8 @@ type fakeTitle struct {
 	// files are listed after file 70.
 	filesFail bool
 	extra     []FileView
+	// syncing, when set, runs before a sync is answered.
+	syncing func()
 }
 
 func (ft *fakeTitle) server(t *testing.T) *HolyArrs {
@@ -408,6 +410,24 @@ func TestSyncDiskErrorTriedAgain(t *testing.T) {
 		if _, err := r.k.ha.Sync(context.Background(), 700, SyncFix{OffsetMS: 1500}); err == nil || stoppedByLimit(context.Background(), err) != again {
 			t.Errorf("%q: %v; tried again should be %v", msg, err, again)
 		}
+	}
+}
+
+// A stop or the time limit during the Sync call doesn't lose what HolyArrs
+// did: the sync is recorded as this plugin's.
+func TestCheckStoppedWhileSyncing(t *testing.T) {
+	cues := film(21, filmMs)
+	r := newRig(t, newFakeAV(cues, 1, 2500), cues)
+	var got []SyncedRow
+	r.k.synced = func(s SyncedRow) { got = append(got, s) }
+	out := &syncOutcome{}
+	ctx, stop := context.WithCancel(withOutcome(context.Background(), out))
+	r.ft.onSync = func() { stop(); time.Sleep(100 * time.Millisecond) }
+	if err := r.k.check(ctx, r.c, r.loc); err != nil || !out.Synced || out.NowID != 701 {
+		t.Errorf("%v, outcome %+v", err, out)
+	}
+	if len(got) != 1 || got[0].SubtitleID != 701 {
+		t.Errorf("recorded %+v", got)
 	}
 }
 
@@ -724,8 +744,9 @@ func TestCheckUploadTimeoutPauses(t *testing.T) {
 	if _, err := g.acquire(ctx, prioSync); !errors.Is(err, context.Canceled) {
 		t.Errorf("wait after a stop: %v", err)
 	}
-	if backoffFirst != 5*time.Minute || backoffMax != time.Hour || asrUploadTimeout != 10*time.Minute {
-		t.Errorf("pause %s to %s, upload limit %s; want 5m, 1h and 10m", backoffFirst, backoffMax, asrUploadTimeout)
+	if backoffFirst != 5*time.Minute || backoffMax != time.Hour || asrUploadTimeout != 9*time.Minute+40*time.Second ||
+		asrUploadTimeout+statusTimeout >= 10*time.Minute { // HolyArrs's proxy ends the connection then
+		t.Errorf("pause %s to %s, upload limit %s; want 5m, 1h and 9m40s", backoffFirst, backoffMax, asrUploadTimeout)
 	}
 }
 

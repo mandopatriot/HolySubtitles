@@ -12,6 +12,10 @@ import (
 // reached.
 const asrProbeEvery = 30 * time.Second
 
+// asrAwayMax is how many times one upload goes out and finds the server gone
+// after it, before the upload itself is taken to be what stops the server.
+const asrAwayMax = 3
+
 // asrPrio orders uploads waiting for the Whisper server.
 type asrPrio int
 
@@ -79,9 +83,10 @@ func (q *asrQueue) watchDown(probe func(context.Context) error, logf func(string
 // fails too the server is away, waited for the same way. If it answers, a
 // 502, 503 or 504 is a busy server, returned as errASRBusy for the
 // backoff, and the others are returned as they are. giveUp, when not nil, is when to stop waiting and return
-// errASRDown.
+// errASRDown. After asrAwayMax sends that each left the server away, the
+// upload is given up as errASRFailed: it may be what crashes the server.
 func (q *asrQueue) send(ctx context.Context, p asrPrio, waiting func(asrPrio, int), giveUp func() time.Time, do func() error) error {
-	for {
+	for sent := 1; ; sent++ {
 		if err := q.waitUp(ctx, giveUp); err != nil {
 			return err
 		}
@@ -115,6 +120,9 @@ func (q *asrQueue) send(ctx context.Context, p asrPrio, waiting func(asrPrio, in
 			return err
 		}
 		q.wentDown(err)
+		if sent == asrAwayMax {
+			return fmt.Errorf("%w: it went away each of the %d times this one went out, so it is not sent again (%v)", errASRFailed, sent, err)
+		}
 	}
 }
 
@@ -166,7 +174,8 @@ func (q *asrQueue) signalLocked() {
 	q.changed = make(chan struct{})
 }
 
-// waitUp returns once the server is not known to be down.
+// waitUp returns once the server is not known to be down. The job's clock
+// stands still until then.
 func (q *asrQueue) waitUp(ctx context.Context, giveUp func() time.Time) error {
 	for {
 		q.mu.Lock()
@@ -179,13 +188,17 @@ func (q *asrQueue) waitUp(ctx context.Context, giveUp func() time.Time) error {
 			q.probing = true
 		}
 		q.mu.Unlock()
-		err := q.waitTurn(ctx, giveUp, changed, prober, since)
-		if prober {
-			q.mu.Lock()
-			q.probing = false
-			q.signalLocked() // another waiter probes if this one left
-			q.mu.Unlock()
-		}
+		err := func() error {
+			if prober {
+				defer func() { // also when the probe crashes
+					q.mu.Lock()
+					defer q.mu.Unlock()
+					q.probing = false
+					q.signalLocked() // another waiter probes if this one left
+				}()
+			}
+			return q.waitTurn(ctx, giveUp, changed, prober, since)
+		}()
 		if err != nil {
 			return err
 		}
@@ -193,6 +206,7 @@ func (q *asrQueue) waitUp(ctx context.Context, giveUp func() time.Time) error {
 }
 
 func (q *asrQueue) waitTurn(ctx context.Context, giveUp func() time.Time, changed <-chan struct{}, prober bool, since time.Time) error {
+	defer holdClock(ctx)()
 	gaveUp := func() error {
 		return fmt.Errorf("%w since %s, and HolyArrs no longer waits", errASRDown, since.Format("15:04:05"))
 	}

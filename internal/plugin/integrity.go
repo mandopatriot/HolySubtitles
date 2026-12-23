@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -26,7 +27,8 @@ const (
 	integCoverShare = 0.20
 	integMarginMs   = 3000
 	// Ends early: this many uncovered speech windows after the last line,
-	// or one that heard at least integTailHeard words.
+	// or one that heard at least integTailHeard words, with none there that
+	// heard no speech: that is how a song in long credits looks.
 	integTailWindows = 2
 	integTailHeard   = 60
 	// Too sparse: the subtitle's words are under this share of the words
@@ -275,7 +277,14 @@ func checkIntegrity(cues []Cue, subLang string, wins []WindowText) integrity {
 		return ig
 	}
 	ig.Judged = true
-	if backed && (ig.Tail >= integTailWindows || ig.Tail == 1 && tailHeard >= integTailHeard) {
+	quiet := slices.ContainsFunc(wins, func(w WindowText) bool {
+		n := 0
+		for _, s := range w.Tr.Segments {
+			n += len(tokenList(s.Text))
+		}
+		return w.Err == nil && w.BaseMs > ig.LastLineMs && (n < integMinHeard || noSureSpeech(w))
+	})
+	if backed && (ig.Tail >= integTailWindows || ig.Tail == 1 && tailHeard >= integTailHeard && !quiet) {
 		ig.Flags = append(ig.Flags, integEndsEarly)
 	}
 	if ig.Density < integSparse {

@@ -134,6 +134,7 @@ type siteServer struct {
 	firstBackoff time.Duration // after another poll error, doubling
 	maxBackoff   time.Duration // up to this
 	answerWait   time.Duration // between answer tries
+	limitWait    time.Duration // the same after a 429
 	makeWait     time.Duration // HolyArrs's wait for a make
 
 	// done records each finished make for the status page; may be nil.
@@ -149,7 +150,7 @@ type siteServer struct {
 
 func newSiteServer(ha *HolyArrs, s *searcher, mk *maker, logf func(string, ...any), jobTimeout time.Duration) *siteServer {
 	return &siteServer{ha: ha, search: s, mk: mk, logf: logf, jobTimeout: jobTimeout,
-		authWait: time.Minute, firstBackoff: time.Second, maxBackoff: 30 * time.Second, answerWait: 2 * time.Second, makeWait: makeWait,
+		authWait: time.Minute, firstBackoff: time.Second, maxBackoff: 30 * time.Second, answerWait: 2 * time.Second, limitWait: 35 * time.Second, makeWait: makeWait,
 		byID: map[string]*makeTask{}, wake: make(chan struct{}, 1)}
 }
 
@@ -217,7 +218,8 @@ func (s *siteServer) dispatch(ctx context.Context, j hookJob) {
 		s.answers.Add(1)
 		go func() {
 			defer s.answers.Done()
-			offers := s.search.search(ctx, ask)
+			offers := []offer{} // of a search that crashed
+			_ = guarded(s.logf, func() error { offers = s.search.search(ctx, ask); return nil })
 			s.sendNow(ctx, j.ID, offers, "")
 		}()
 	case "make":
@@ -292,13 +294,14 @@ func (s *siteServer) worker(ctx context.Context) {
 		s.running = t
 		s.mu.Unlock()
 		started := time.Now()
-		mctx, cancel := context.WithTimeout(ctx, s.jobTimeout)
+		mctx, cancel := withJobClock(ctx, s.jobTimeout)
 		mctx = withGiveUp(mctx, func() time.Time {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			return t.lastAsk.Add(s.makeWait)
 		})
-		body, err := s.mk.make(mctx, t.req)
+		var body []byte
+		err := guarded(s.logf, func() (err error) { body, err = s.mk.make(mctx, t.req); return err })
 		timedOut := errors.Is(mctx.Err(), context.DeadlineExceeded)
 		cancel()
 		s.mu.Lock()
@@ -315,7 +318,7 @@ func (s *siteServer) worker(ctx context.Context) {
 		e := makeEntry{At: time.Now().Unix(), File: t.req.Path, FileID: t.req.FileID, Language: t.req.Language, Seconds: int64(time.Since(started).Seconds())}
 		if err != nil {
 			msg := err.Error()
-			if timedOut {
+			if timedOut && !errors.Is(err, errCrashed) {
 				msg = fmt.Sprintf("stopped at the time limit of %s", s.jobTimeout)
 			}
 			e.Outcome, e.Note = "failed", scrubPaths(msg, t.req.Path)
@@ -358,11 +361,12 @@ func (s *siteServer) answer(ctx context.Context, jobID string, data any, errMsg 
 	}()
 }
 
-// sendNow sends an answer, trying again on a network or server error. A job
-// HolyArrs no longer waits for (404) is only logged: a finished subtitle
-// stays cached for the next ask.
+// sendNow sends an answer, trying again on a network or server error, or
+// when the plugin made too many calls. A job HolyArrs no longer waits for
+// (404) is only logged: a finished subtitle stays cached for the next ask.
 func (s *siteServer) sendNow(ctx context.Context, jobID string, data any, errMsg string) {
 	for try := 1; ; try++ {
+		wait := s.answerWait
 		err := s.ha.AnswerSubtitleJob(ctx, jobID, data, errMsg)
 		if err == nil || ctx.Err() != nil {
 			return
@@ -373,7 +377,9 @@ func (s *siteServer) sendNow(ctx context.Context, jobID string, data any, errMsg
 				s.logf("job %s: HolyArrs no longer waits for this answer (%s)", jobID, ae.Msg)
 				return
 			}
-			if ae.Status < 500 {
+			if ae.Status == http.StatusTooManyRequests {
+				wait = s.limitWait // it counts a plugin's calls by the minute
+			} else if ae.Status < 500 {
 				s.logf("job %s: HolyArrs refused the answer: %v", jobID, err)
 				return
 			}
@@ -382,6 +388,6 @@ func (s *siteServer) sendNow(ctx context.Context, jobID string, data any, errMsg
 			s.logf("job %s: could not send the answer after %d tries: %v", jobID, try, err)
 			return
 		}
-		sleepCtx(ctx, s.answerWait)
+		sleepCtx(ctx, wait)
 	}
 }

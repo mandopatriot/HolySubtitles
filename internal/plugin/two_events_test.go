@@ -54,6 +54,18 @@ func TestTwoEventsOneSync(t *testing.T) {
 	}
 }
 
+// A retry waits for its time, but not for one further off than any retry
+// waits: the clock was put back since.
+func TestNextClockPutBack(t *testing.T) {
+	for wait, due := range map[time.Duration]bool{-time.Minute: true, time.Minute: false, 119 * time.Minute: false, 5 * time.Hour: true} {
+		a, _ := testApp(t, readySettings(), t.TempDir())
+		a.st.Pending = []Job{{TitleID: 42, FileID: 311, Path: "a.en.srt", Tries: 1, NotBefore: time.Now().Add(wait).UnixMilli()}}
+		if _, ok, _ := a.next(); ok != due {
+			t.Errorf("a retry due in %s: taken %t, want %t", wait, ok, due)
+		}
+	}
+}
+
 // A subtitle's own job waits for its whole title's, and the other way round;
 // other subtitles don't.
 func TestNextWaitsForSameSubtitle(t *testing.T) {

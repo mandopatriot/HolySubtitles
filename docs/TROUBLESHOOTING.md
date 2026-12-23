@@ -18,9 +18,11 @@ Below, `...` stands for the parts that vary.
 | `Whisper server ... is ready` | The server answered at start. | Nothing. |
 | `Whisper server went away (...); uploads wait, trying GET /asr every 30s` / `Whisper server is back after ...; uploads carry on` | The server stopped answering, then came back. Nothing failed in between. | See [When the Whisper server is away](HOW-IT-WORKS.md#when-the-whisper-server-is-away). |
 | `Whisper server went away (whisper: 401 Unauthorized, the server wants an API key ...), which this version can't send` | The server has an API key set (`API_KEY` on Whisper Pro ASR), and this version of the plugin can't send one. Uploads wait. | Take the key off the server. |
-| `Whisper server busy with a long job (...), waiting; this upload has waited ...` | The upload's 10 minutes ran out while the server's `/status` showed another client's work ahead of it or beside it (a whole film, say). The upload keeps waiting, for 75 minutes at most; it times out (and the usual pause follows) only if it is still unanswered then. | Nothing; it carries on when the other job is done. Give long jobs from other clients a quieter time if this happens often. |
+| `Whisper server busy with a long job (...), sending it again to stay in its queue; this upload has waited ...` | The upload's time ran out while the server's `/status` showed another client's work ahead of it or beside it (a whole film, say). The upload is sent again right away to stay in the server's queue, for 75 minutes at most; it times out (and the usual pause follows) only if it is still unanswered then. | Nothing; it carries on when the other job is done. If it often runs into the 75 minutes, more than 10 minutes of other work is always ahead of it: let only one other program send films at a time, or give them a quieter time. |
+| `the Whisper server had nothing else to do and didn't finish this upload within 9m40s, twice, ...` | The server needs longer than HolyArrs lets a plugin's connection stay open (10 minutes). It is stuck, or too slow. | Restart it once. If it comes back, use a smaller model, or a server with a graphics card. |
 | `Whisper gave no answer in time; no uploads for ...` | The server took an upload and didn't answer: it is busy. Uploads pause for 5 minutes, doubling up to an hour. | Check the server's load; the plugin carries on by itself. |
 | `Whisper answered 5xx (...); sending it again in 15s` / `sent again, Whisper answered 5xx too` | The server failed on an upload (a crashed worker answers 500). It is sent once more; a second failure counts as a lost window. | Check the server's log for that upload. |
+| `whisper: the server failed on the upload: it went away each of the 3 times this one went out ...` | The server stopped or crashed after this upload three times in a row, so it isn't sent again. A sync counts it as a lost window; a subtitle being written fails, and keeps its finished pieces for the next ask. | Check why the server stops at that upload (its log, or memory). |
 | `the answer lacks segments or language; check that the server is Whisper Pro ASR, whisper-asr-webservice or subgen ...` | The server isn't one the plugin reads, or ignored `output=json`. | Use a [compatible server](../README.md#compatibility). |
 | `Whisper answered 200 (whisper: ... answered 200 with status error: ...)` / `sent again, Whisper answered 200 too` | subgen failed on an upload and said so in a 200 answer. It is sent once more, as for a 5xx; a second failure counts as a lost window. | Check subgen's log for that upload. |
 | `... said it timed out: ASR processing timed out after ... seconds` | subgen gave up on an upload after its own time limit (`ASR_TIMEOUT`). Uploads pause as for a busy server. | Check subgen's load, or raise its time limit. |
@@ -35,8 +37,9 @@ Below, `...` stands for the parts that vary.
 | HolyArrs stops the plugin with `a folder this plugin uses moved or changed` | A folder you approved looks like a new one to HolyArrs. On Unraid user shares and mergerfs, the mover or a restart can do this. | Check it is still the right folder and choose it again. On HolyArrs 1.4.1 and newer, mount each Library folder itself in the container and choose that path, so the mover keeps it chosen. HolyArrs keeps it only while no plugin may write to another folder; if one may, expect to choose the folder again after the mover. HolyArrs notes the mount on its own the next time the plugin starts, so nothing needs saving after the update. See HolyArrs's [Folders and updates](https://github.com/HolyArrs/HolyArrs/blob/main/docs/run/plugins.md#folders-and-updates). |
 | `... and ... are not both in ...; approve the Library folder that holds them` / `the video is in none of the plugin's folders` | The video or subtitle is in a folder the plugin can't read. | Approve that Library folder (`more_movies` or `more_shows` for a second one). |
 | `a Library folder is away: ... can't be read or is empty ...` | The folder that should hold the video is gone or empty, as when a NAS is off. A sync is tried again after 30 minutes and then after 2 hours; writing waits up to an hour. | Bring the folder back. If the line ends up on the status page with `not tried again`, check the title again. If the folder it names is meant to be empty, the video is in one that isn't approved. |
+| `the video and its subtitle are in different Library folders, as while HolyArrs moves a title: ...` | HolyArrs moves a title's videos first and its subtitles last. The check is tried again after 30 minutes and then after 2 hours. | Nothing. If the line ends up on the status page with `not tried again`, check the title again once the move is done. |
 | `two copies at the same path: ...` | Two Library folders have different files at the same path, such as an HD and a 4K copy, and HolyArrs doesn't say which one the subtitle belongs to. It also happens when only one of the two folders is approved, and when one real folder is in HolyArrs twice under two paths (a link, or the same folder mounted twice in the container): HolyArrs refuses the same path twice, but compares paths as text, so this gets through and it lists each file twice. Nothing is checked, so the wrong copy never decides. | Give the copies different names, such as with the quality in the file name. For one real folder added twice, remove one of the two Library folders in HolyArrs. |
-| `dropped after a crash in the plugin; the log has the cause, please report it` | A fault in the plugin stopped this check. The plugin and the rest of the queue carry on, and this check isn't tried again. | Open an issue with the lines from `crash:` on. |
+| `dropped after a crash in the plugin; the log has the cause, please report it` | A fault in the plugin stopped this check, search, language check or written subtitle. The plugin and the rest of the queue carry on, and a check isn't tried again. | Open an issue with the lines from `crash:` on. |
 
 ## Sync results
 
@@ -78,7 +81,7 @@ fit.
 | `left as it is: its file changed since its check` (after a refresh button) | You or another program changed the file, so the plugin leaves it. Check the subtitle again to give it a new score. |
 | `left as it is: it was checked by an earlier version, ...` (after a refresh button) | That version didn't note what the file held. Check the title again from its **More** menu, then use the button. |
 | `... (only reported: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down)` / `(only reported: a subtitle that is only too sparse is never turned down)` / `(check only: would turn it down)` | It wasn't turned down, for the reason given. |
-| `... (turning it down failed: ...)` | HolyArrs refused or couldn't be reached. Turn it down in HolyArrs by hand. |
+| `... (turning it down failed: ...)` | HolyArrs refused, or failed just then. When it failed, the check is tried again by itself, after 30 minutes and then after 2 hours. If it refused, or the line ends up with `not tried again`, turn it down in HolyArrs by hand. |
 
 Other sync lines:
 
@@ -102,11 +105,17 @@ Other sync lines:
 
 ## Written subtitles
 
+Subtitles written by 2.1.3 or an earlier version can miss a line or two at a
+few places, where one 90-second piece ended and the next began. The update
+leaves those as they are: choose this plugin's offer for the video again in
+HolyArrs to have it written afresh.
+
 | Log line | What it means |
 | --- | --- |
 | `queued to write from the audio (N waiting)` | HolyArrs picked the offer; it waits its turn. |
 | `wrote N lines in K chunks; D segments dropped as not speech, F as filler at a piece edge` | Done. |
 | `resuming at chunk N of about M ...` / `all N chunks reused from before` | A restart picked up the finished pieces. |
+| `N words heard in both chunks around T are in neither one's lines` | Whisper heard the speech at a cut between two pieces so differently the second time that some of it wasn't written. Look at the lines around that time. |
 | `answered from a subtitle written before` | A finished subtitle was kept and served again. |
 | `no subtitle written: heard almost no speech` | No lines were heard, or a video over 20 minutes gave fewer than 10. |
 | `no offer: the ... container is not supported yet (MKV and WebM are)` | Only MKV, MK3D and WebM are read. |

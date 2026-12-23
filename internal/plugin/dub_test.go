@@ -98,6 +98,10 @@ func TestTooFewOtherVersion(t *testing.T) {
 		if len(r.turnDowns())+len(r.ft.syncs) != 0 {
 			t.Errorf("turned down %v, synced %v", r.turnDowns(), r.ft.syncs)
 		}
+		// Nor is it scored by the few lines that match.
+		if s := scoreSync(out.Report); tc.want && (s.Sure != "none" || !strings.Contains(s.Why, "made in Japanese")) {
+			t.Errorf("made in %q: score %+v", tc.made, s)
+		}
 	}
 }
 

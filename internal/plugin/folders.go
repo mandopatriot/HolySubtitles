@@ -44,6 +44,11 @@ var ErrNotFound = errors.New("not found in any approved folder")
 // read, so it may be there again later. Unlike ErrNotFound it is tried again.
 var errFolderAway = errors.New("a Library folder is away")
 
+// errMoving means the video and its subtitle are in two approved folders.
+// HolyArrs moves a title's videos first and the rest once they are all there,
+// hours later for a long show between disks. It is tried again too.
+var errMoving = errors.New("the video and its subtitle are in different Library folders")
+
 // ErrTwoCopies means different files share one path in two Library folders.
 var ErrTwoCopies = errors.New("two copies at the same path")
 
@@ -70,14 +75,20 @@ func locate(folders []Folder, videoRel, subRel string) (Located, error) {
 		return Located{}, fmt.Errorf("%w: no Library folder is approved yet; approve the folders that hold your movies and shows", ErrNotFound)
 	}
 	var found Located
-	away := ""
+	away, videoIn, subIn := "", "", ""
 	for _, f := range folders {
-		v, errV := inside(f.Path, videoRel)
-		s, errS := inside(f.Path, subRel)
+		v, awayV, errV := f.find(videoRel)
+		s, awayS, errS := f.find(subRel)
 		switch {
 		case errV != nil || errS != nil:
-			if f.away(errV) || f.away(errS) {
+			if awayV || awayS {
 				away = f.Name
+			}
+			if errV == nil {
+				videoIn = f.Name
+			}
+			if errS == nil {
+				subIn = f.Name
 			}
 		case found.Folder == "":
 			found = Located{Folder: f.Name, Video: v, Sub: s}
@@ -91,6 +102,9 @@ func locate(folders []Folder, videoRel, subRel string) (Located, error) {
 	}
 	if away != "" {
 		return Located{}, fmt.Errorf("%w: %s can't be read or is empty, and no other approved folder holds %s and %s", errFolderAway, away, videoRel, subRel)
+	}
+	if videoIn != "" && subIn != "" {
+		return Located{}, fmt.Errorf("%w, as while HolyArrs moves a title: %s is in %s and %s in %s", errMoving, videoRel, videoIn, subRel, subIn)
 	}
 	names := make([]string, len(folders))
 	for i, f := range folders {
@@ -134,6 +148,18 @@ func (f Folder) away(err error) bool {
 	defer d.Close()
 	_, err = d.Readdirnames(1)
 	return err != nil // io.EOF when it is empty
+}
+
+// find is inside for a path in f, and says whether f is away when it isn't
+// found. A folder that comes back between the two looks isn't away any more,
+// so the file is looked for once more.
+func (f Folder) find(rel string) (full string, away bool, err error) {
+	for range 2 {
+		if full, err = inside(f.Path, rel); err == nil || f.away(err) {
+			return full, err != nil, err
+		}
+	}
+	return "", false, err
 }
 
 // sameFile says whether two paths are one file, such as in a folder approved

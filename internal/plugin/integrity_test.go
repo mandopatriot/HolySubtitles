@@ -483,6 +483,33 @@ func TestIntegrityUnbackedNotEndsEarly(t *testing.T) {
 	}
 }
 
+// The last window of an episode with eight minutes of credits hears a song.
+// The one before it hears nobody, so the subtitle doesn't end early; where
+// that one hears people talk, it does.
+func TestSongInLongCredits(t *testing.T) {
+	const length = 30 * 60_000
+	cues, song := film(5, 22*60_000), film(77, length)
+	for _, talk := range []bool{false, true} {
+		f := &fakeAV{dur: length, tracks: []media.Track{engTrack()}}
+		f.hearAt = func(start int64) Transcript {
+			said := cues
+			if start > 24*60_000 || talk && start > 22*60_000 {
+				said = song
+			}
+			r := lcg(uint64(start))
+			return hearWindow(said, start, asSaidAt, "en", &r, true).Tr
+		}
+		r := newRig(t, f, cues)
+		r.k.turnDown, r.c.Fetched, r.ft.made = true, true, "en"
+		err := r.run()
+		if early := err != nil && strings.Contains(err.Error(), "it ends early"); early != talk || len(r.turnDowns()) > 0 != talk {
+			t.Errorf("people talk after its end %t: %v, turned down %v", talk, err, r.turnDowns())
+		}
+	}
+}
+
+func asSaidAt(ms int64) (float64, bool) { return float64(ms), true }
+
 // Five windows agree that the subtitle is in sync, so it is this video's,
 // however few of the other lines are worded as they are said (a dub, or a
 // free translation). "Already in sync" is not "no shift fits".

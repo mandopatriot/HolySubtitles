@@ -63,7 +63,7 @@ func newTrackCache(open func(string) (video, io.Closer, error)) *trackCache {
 
 // get returns the entry for key, reading full in the background the first
 // time. Wait on done before reading it.
-func (c *trackCache) get(key, full string) *trackList {
+func (c *trackCache) get(key, full string, logf func(string, ...any)) *trackList {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if e, ok := c.m[key]; ok {
@@ -78,20 +78,23 @@ func (c *trackCache) get(key, full string) *trackList {
 	}
 	go func() {
 		defer close(e.done)
-		v, closer, err := c.open(full)
-		if err != nil {
-			e.err = err
-			// Not kept: the next search tries again, as a read error may
-			// pass.
-			c.mu.Lock()
-			if c.m[key] == e {
-				delete(c.m, key)
+		// A video that crashes the read is kept: it would the next time too.
+		e.err = guarded(logf, func() error {
+			v, closer, err := c.open(full)
+			if err != nil {
+				// Not kept: the next search tries again, as a read error may
+				// pass.
+				c.mu.Lock()
+				if c.m[key] == e {
+					delete(c.m, key)
+				}
+				c.mu.Unlock()
+				return err
 			}
-			c.mu.Unlock()
-			return
-		}
-		e.tracks = v.AllTracks()
-		closer.Close()
+			defer closer.Close()
+			e.tracks = v.AllTracks()
+			return nil
+		})
 	}()
 	return e
 }
@@ -129,7 +132,7 @@ func (s *searcher) search(ctx context.Context, ask searchAsk) []offer {
 		s.logf("%s: no offer: the %s container is not supported yet (MKV and WebM are)", what, ext)
 		return out
 	}
-	e := s.tracks.get(fmt.Sprintf("%s\x00%s\x00%d\x00%d", ask.Folder, ask.Path, fi.Size(), fi.ModTime().UnixNano()), full)
+	e := s.tracks.get(fmt.Sprintf("%s\x00%s\x00%d\x00%d", ask.Folder, ask.Path, fi.Size(), fi.ModTime().UnixNano()), full, s.logf)
 	t := time.NewTimer(s.wait)
 	defer t.Stop()
 	select {

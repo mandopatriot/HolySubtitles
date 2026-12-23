@@ -194,9 +194,10 @@ type Choice struct {
 }
 
 // withoutExtras leaves out the mono and stereo tracks (0 channels is none
-// stated, which means mono) when the only default track is surround. A small
-// track beside it is often a commentary that neither its flag nor its name
-// gives away. Surround ones stay, such as a small copy of a lossless track.
+// stated, which means mono) other than the only default track. Such a track
+// is often a commentary that neither its flag nor its name gives away.
+// Surround ones stay beside a surround default, such as a small copy of a
+// lossless track; a mono or stereo default is small enough itself.
 func withoutExtras(tracks []Track) []Track {
 	def := -1
 	for i, t := range tracks {
@@ -207,8 +208,11 @@ func withoutExtras(tracks []Track) []Track {
 			def = i
 		}
 	}
-	if def < 0 || tracks[def].Channels <= 2 {
+	if def < 0 {
 		return tracks
+	}
+	if tracks[def].Channels <= 2 {
+		return tracks[def : def+1]
 	}
 	return slices.DeleteFunc(slices.Clone(tracks), func(t Track) bool { return t.Channels <= 2 })
 }
@@ -216,8 +220,8 @@ func withoutExtras(tracks []Track) []Track {
 // PickAudio picks the audio track to compare a subtitle in subLang with:
 //   - enabled audio tracks carrying dialogue (no commentary or audio
 //     description) whose language has subLang's base (pt-BR matches por),
-//     without the mono and stereo ones beside a surround one that is the
-//     only default (withoutExtras);
+//     without the mono and stereo ones beside the only default
+//     (withoutExtras);
 //     of those, the smallest: by stated bitrate when every one states it,
 //     else by codec, then fewer channels; default first, then file order;
 //   - else such an untagged track (empty, und, zxx, mul or mis; a tag that

@@ -86,9 +86,13 @@ func TestPickAudio(t *testing.T) {
 		{"no default says nothing: the smallest", []Track{
 			audio(1, "eng", "A_DTS", 6, 0, false, ""),
 			audio(2, "eng", "A_AC3", 2, 0, false, "")}, "en", 2, false, ""},
-		{"a stereo default says nothing: the smallest", []Track{
+		{"a stereo default is the film, a smaller one may not be", []Track{
 			audio(1, "eng", "A_FLAC", 2, 0, true, ""),
-			audio(2, "eng", "A_AAC", 2, 0, false, "")}, "en", 2, false, ""},
+			audio(2, "eng", "A_AAC", 2, 0, false, "")}, "en", 1, false, ""},
+		{"a mono default too, also beside a surround one", []Track{
+			audio(1, "eng", "A_FLAC", 1, 900_000, true, ""),
+			audio(2, "eng", "A_AAC", 2, 128_000, false, ""),
+			audio(3, "eng", "A_AC3", 6, 448_000, false, "")}, "en", 1, false, ""},
 		{"untagged ones: the default, as before", []Track{
 			audio(1, "und", "A_DTS", 6, 0, false, ""),
 			audio(2, "und", "A_AC3", 2, 0, true, "")}, "en", 2, true, ""},

@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -78,13 +79,15 @@ const (
 	maxWords       = 200_000 // in one answer
 	maxWordText    = 256
 	asrRetryWait   = 15 * time.Second
-	// asrUploadTimeout is one window's whole call, queue included: 20 times
+	// asrUploadTimeout is one window's whole call, sending and queue
+	// included: a little less than the 10 minutes HolyArrs's proxy gives a
+	// connection, and 20 times
 	// the usual 15 to 30 s for 90 s of audio. A near-silent window once hung
 	// the server in language detection; a call over this is not retried.
-	asrUploadTimeout = 10 * time.Minute
+	asrUploadTimeout = 9*time.Minute + 40*time.Second
 	// asrChunkTimeout is one transcription chunk's call: up to 2 min of
 	// audio, which INTEL-WHISPER decodes in about 15 s.
-	asrChunkTimeout = 10 * time.Minute
+	asrChunkTimeout = asrUploadTimeout
 	// asrDetectTimeout is one language check's call: 90 s of audio, which
 	// takes seconds. A check is a best effort and holds the one upload slot,
 	// so it gets far less than an upload.
@@ -110,9 +113,8 @@ type Whisper struct {
 	// (subgen): untagged tracks can't be checked with it, so nothing more
 	// is sent to /detect-language until the plugin restarts.
 	noDetect atomic.Bool
-	// busyMax and busyEvery replace busyWaitMax and busyRecheck in tests,
-	// and detectLimit asrDetectTimeout.
-	busyMax, busyEvery, detectLimit time.Duration
+	// busyMax replaces busyWaitMax in tests, and detectLimit asrDetectTimeout.
+	busyMax, detectLimit time.Duration
 }
 
 type uploadKey struct{}
@@ -245,10 +247,11 @@ var (
 )
 
 // errASRFailed is an upload the server failed on twice with a 5xx of its
-// own (not a proxy's 502, 503 or 504), or once after a dropped connection: the
-// window is lost, as to a connection that drops twice, so a check short of
-// windows because of it is tried again.
-var errASRFailed error = markErr("whisper: the server failed on the upload twice")
+// own (not a proxy's 502, 503 or 504), or once after a dropped connection, or
+// that went away after asrAwayMax times: the window is lost, as to a
+// connection that drops twice, so a check short of windows because of it is
+// tried again.
+var errASRFailed error = markErr("whisper: the server failed on the upload")
 
 // serverFailed says whether err is the server's own 5xx answer, or a 200
 // that says it failed (subgen), and which status it came with.
@@ -405,7 +408,7 @@ func (w *Whisper) transcribe(ctx context.Context, hc *http.Client, path, lang st
 		tr, _, err = w.sendVAD(ctx, hc, path, lang, sync)
 		if code, ok := serverFailed(err); ok {
 			w.logf("%s: sent again, Whisper answered %d too", uploadName(ctx), code)
-			return Transcript{}, fmt.Errorf("%w (%v)", errASRFailed, err)
+			return Transcript{}, fmt.Errorf("%w twice (%v)", errASRFailed, err)
 		}
 		if err != nil && ctx.Err() == nil {
 			w.logf("%s: sent again, it failed: %v", uploadName(ctx), err)
@@ -519,21 +522,48 @@ func (w *Whisper) transcribeOnce(ctx context.Context, hc *http.Client, path, lan
 // postFile uploads the file at path to endpoint (a path with its query) as
 // the one part audio_file, and returns the answer's body. Errors are typed as
 // for Transcribe; retry says whether the connection dropped and the upload
-// may be sent again. With waitBusy, hc's time limit isn't a timeout while
-// the server is busy with someone else's long job (watchUpload).
+// may be sent again. With waitBusy, an upload that runs into hc's time limit
+// while the server is busy with someone else's long job is sent again at once
+// (busyWaitMax), and so is, once, one the server had alone by then: that job
+// may just have ended.
 func (w *Whisper) postFile(ctx context.Context, hc *http.Client, endpoint, path string, waitBusy bool) (body []byte, retry bool, err error) {
+	for alone := false; ; {
+		var end uploadEnd
+		body, retry, err = w.postOnce(ctx, hc, endpoint, path, waitBusy, &end)
+		why := end.busy.Load()
+		if !errors.Is(err, errASRTimeout) || why == nil && !end.alone.Load() {
+			return body, retry, err
+		}
+		who, waited := uploadName(ctx), time.Since(busyStart(ctx)).Round(time.Second)
+		switch {
+		case w.busyLeft(ctx) <= 0:
+			return nil, false, err
+		case why != nil:
+			w.logf("%s: Whisper server busy with a long job (%s), sending it again to stay in its queue; this upload has waited %s, at most %s", who, *why, waited, cmp.Or(w.busyMax, busyWaitMax))
+		case alone:
+			w.logf("%s: the Whisper server had nothing else to do and didn't finish this upload within %s, twice, so it is too slow for it or stuck; through HolyArrs an answer must come within 10 minutes", who, hc.Timeout)
+			return nil, false, err
+		}
+		alone = why == nil
+		c := *hc
+		c.Timeout = min(hc.Timeout, w.busyLeft(ctx))
+		hc = &c
+	}
+}
+
+// postOnce is one try of postFile. end says how the time limit ended it.
+func (w *Whisper) postOnce(ctx context.Context, hc *http.Client, endpoint, path string, waitBusy bool, end *uploadEnd) (body []byte, retry bool, err error) {
 	parent, limit := ctx, hc.Timeout
-	var expired atomic.Bool
 	if waitBusy && limit > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
 		defer cancel()
-		defer w.watchUpload(ctx, cancel, &expired, limit, filepath.Base(path), uploadName(parent))()
+		defer w.watchUpload(ctx, cancel, end, limit, filepath.Base(path))()
 		c := *hc
 		c.Timeout = 0 // the watch is the limit
 		hc = &c
 	}
-	timedOut := func(err error) bool { return expired.Load() || isTimeout(err) }
+	timedOut := func(err error) bool { return end.expired.Load() || isTimeout(err) }
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, false, err
@@ -569,7 +599,7 @@ func (w *Whisper) postFile(ctx context.Context, hc *http.Client, endpoint, path 
 		if parent.Err() != nil {
 			return nil, false, parent.Err()
 		}
-		if expired.Load() {
+		if end.expired.Load() {
 			return nil, false, fmt.Errorf("%w (%s): %v", errASRTimeout, limit, err)
 		}
 		if isUnreachable(err) {

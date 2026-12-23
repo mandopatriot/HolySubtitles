@@ -151,24 +151,32 @@ func wantEveryLine(t *testing.T, b []byte, dur int64) {
 }
 
 func TestMakeChunkPlan(t *testing.T) {
-	if chunkMs != 90_000 || chunkPadMs != 15_000 || uploadCapBytes != 64<<20 || minWindowMs != 30_000 || asrChunkTimeout != 10*time.Minute {
-		t.Fatal("chunks must be 90 s with 15 s pads, 64 MiB, 30 s at least, 10 min per call")
+	if chunkMs != 90_000 || chunkPadMs != 15_000 || uploadCapBytes != 64<<20 || minWindowMs != 30_000 || asrChunkTimeout != asrUploadTimeout {
+		t.Fatal("chunks must be 90 s with 15 s pads, 64 MiB, 30 s at least")
 	}
 	for _, c := range []struct {
 		dur    int64
 		chunks int
-	}{{60_000, 1}, {5 * 60_000, 4}, {2 * 3_600_000, 80}, {3 * 3_600_000, 120}, {90_001, 2}} {
+	}{{60_000, 1}, {5 * 60_000, 4}, {2 * 3_600_000, 80}, {3 * 3_600_000, 120}, {105_000, 1}, {105_001, 2}} {
 		r := newMakeRig(t, c.dur)
 		b, err := r.run()
 		if err != nil {
 			t.Fatalf("%d ms: %v", c.dur, err)
 		}
 		wantEveryLine(t, b, c.dur)
-		if r.av.calls != c.chunks {
-			t.Errorf("%d ms: %d uploads, want %d", c.dur, r.av.calls, c.chunks)
+		// Chunks end in a pause near 90 s, so there may be some more or less.
+		if r.av.calls != len(r.av.reads) || r.av.calls < c.chunks-c.chunks/30 || r.av.calls > c.chunks+c.chunks/30 {
+			t.Errorf("%d ms: %d uploads, want about %d", c.dur, r.av.calls, c.chunks)
 		}
+		start := int64(0)
 		for i, rd := range r.av.reads {
-			start := int64(i) * chunkMs
+			if i > 0 {
+				next := rd.from + chunkPadMs
+				if own := next - start; own < chunkMs-cutPauseMs || own > chunkMs+cutPauseMs || next%speechEvery < speechLen {
+					t.Errorf("%d ms: chunk %d ends at %d, %d ms after it starts", c.dur, i-1, next, own)
+				}
+				start = next
+			}
 			if wantFrom := max(0, start-chunkPadMs); rd.from != wantFrom || rd.dur != start+chunkMs+chunkPadMs-wantFrom {
 				t.Errorf("%d ms: chunk %d read %+v", c.dur, i, rd)
 			}
@@ -198,8 +206,8 @@ func TestMakeCappedChunks(t *testing.T) {
 	if r.av.calls <= 3_600_000/chunkMs {
 		t.Errorf("%d uploads for 1 h in pieces capped at 100 s", r.av.calls)
 	}
-	if got := r.av.reads[1].from; got != 100_000-chunkPadMs-chunkPadMs {
-		t.Errorf("second chunk read from %d, want %d", got, 100_000-2*chunkPadMs)
+	if got := r.av.reads[1].from + chunkPadMs; got < 100_000-chunkPadMs-cutPauseMs || got > 100_000-chunkPadMs+cutPauseMs {
+		t.Errorf("second chunk starts at %d, want about %d", got, 100_000-chunkPadMs)
 	}
 }
 
@@ -317,6 +325,11 @@ func TestMakeCached(t *testing.T) {
 // A stop after chunk 3 resumes at chunk 4, and the result is whole.
 func TestMakeResumes(t *testing.T) {
 	r := newMakeRig(t, 2*3_600_000)
+	if _, err := r.run(); err != nil {
+		t.Fatal(err)
+	}
+	before := r.av.reads // of a make nothing stopped
+	r = newMakeRig(t, 2*3_600_000)
 	r.av.onCall = func(n int) error {
 		if n == 4 {
 			return fmt.Errorf("%w: server went away", ErrASR)
@@ -336,10 +349,10 @@ func TestMakeResumes(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantEveryLine(t, b, 2*3_600_000)
-	if want := int(2*3_600_000/chunkMs) - 3; len(r.av.reads) != want || r.av.reads[0].from != 3*chunkMs-chunkPadMs {
-		t.Errorf("resumed with %d reads from %+v, want %d from chunk 4", len(r.av.reads), r.av.reads[0], want)
+	if len(r.av.reads) != len(before)-3 || r.av.reads[0] != before[3] {
+		t.Errorf("resumed with %d reads from %+v, want %d from %+v", len(r.av.reads), r.av.reads[0], len(before)-3, before[3])
 	}
-	want := fmt.Sprintf("Film (2020).mkv, en: resuming at chunk 4 of about %d (00:04:30,000); 3 chunks reused from before\n", 2*3_600_000/chunkMs)
+	want := fmt.Sprintf("Film (2020).mkv, en: resuming at chunk 4 of about %d (%s); 3 chunks reused from before\n", 2*3_600_000/chunkMs, srtStamp(before[3].from+chunkPadMs))
 	if strings.Count(r.log.String(), "resuming") != 1 || !strings.Contains(r.log.String(), want) {
 		t.Errorf("log: %s\nwant %q", r.log, want)
 	}
@@ -402,20 +415,20 @@ func TestOwnSegmentsEcho(t *testing.T) {
 		{Start: sec(start + 8000), End: sec(start + 9000), Text: "   "},
 		{Start: sec(start + 700_000), End: sec(start + 701_000), Text: "next chunk's"},
 	}}
-	kept, dropped, _ := ownSegments(tr, base, start, start+chunkMs, start+4000)
+	kept, dropped, _ := ownSegments(tr, base, start, start+chunkMs, []tSeg{{StartMs: start - 3000, EndMs: start + 4000, Text: "before the cut, rest of the last line"}}, nil)
 	if len(kept) != 1 || kept[0].Text != "new line" || kept[0].StartMs != start+5000 || dropped != 0 {
 		t.Fatalf("kept %+v, dropped %d", kept, dropped)
 	}
 	// Past the overlap, a line starting inside the last one is kept: only
 	// the cut makes echoes.
 	tr = Transcript{Segments: []Segment{{Start: sec(start + 60_000), End: sec(start + 61_000), Text: "late"}}}
-	if kept, _, _ := ownSegments(tr, base, start, start+chunkMs, start+70_000); len(kept) != 1 {
+	if kept, _, _ := ownSegments(tr, base, start, start+chunkMs, []tSeg{{StartMs: start, EndMs: start + 70_000, Text: "long"}}, nil); len(kept) != 1 {
 		t.Errorf("kept %+v", kept)
 	}
 	// The first chunk has nothing before it: speech right at the start is
 	// kept.
 	tr = Transcript{Segments: []Segment{{Start: 0, End: 2.5, Text: "first"}, {Start: 4, End: 6.5, Text: "second"}}}
-	if kept, _, _ := ownSegments(tr, 0, 0, chunkMs, -1); len(kept) != 2 {
+	if kept, _, _ := ownSegments(tr, 0, 0, chunkMs, nil, nil); len(kept) != 2 {
 		t.Errorf("start of the film: kept %+v", kept)
 	}
 }
@@ -452,9 +465,9 @@ func TestOwnSegmentsEdgeFiller(t *testing.T) {
 		tr := Transcript{Segments: []Segment{{Start: c.at, End: c.at + 1, Text: c.text}}}
 		// The upload starts at 75 s and owns from 90 s; the times above are
 		// past its own start.
-		kept, _, fillers := ownSegments(tr, 75_000-15_000, 75_000, 75_000+chunkMs*2, -1)
+		kept, _, fillers := ownSegments(tr, 75_000-15_000, 75_000, 75_000+chunkMs*2, nil, nil)
 		if c.at*1000+60_000 < 75_000 {
-			kept, _, fillers = ownSegments(tr, 0, 0, chunkMs*2, -1)
+			kept, _, fillers = ownSegments(tr, 0, 0, chunkMs*2, nil, nil)
 		}
 		if got := len(kept) == 0; got != c.drop || len(fillers) != map[bool]int{true: 1}[c.drop] {
 			t.Errorf("%q at %.2f s: kept %v, fillers %v, want dropped %v", c.text, c.at, kept, fillers, c.drop)
@@ -689,7 +702,7 @@ func TestMakeWaitsOutBackoff(t *testing.T) {
 	if r.av.calls != 4 || time.Since(t0) < 100*time.Millisecond {
 		t.Errorf("%d uploads in %s; want 4, with the 100ms pause", r.av.calls, time.Since(t0))
 	}
-	if !strings.Contains(r.log.String(), "no uploads for 100ms, then the chunk at 00:01:30,000 is sent again") {
+	if !strings.Contains(r.log.String(), "no uploads for 100ms, then the chunk at 00:01:31,335 is sent again") {
 		t.Errorf("log: %s", r.log)
 	}
 
@@ -722,7 +735,7 @@ func TestMakeNamesUploads(t *testing.T) {
 	if _, err := r.run(); err != nil {
 		t.Fatal(err)
 	}
-	if len(r.av.names) != 3 || r.av.names[1] != "Film (2020).mkv, en, chunk 2 at 00:01:30,000" {
+	if len(r.av.names) != 3 || r.av.names[1] != "Film (2020).mkv, en, chunk 2 at 00:01:31,335" {
 		t.Errorf("names %q", r.av.names)
 	}
 }

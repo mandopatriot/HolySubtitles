@@ -95,6 +95,22 @@ func TestSearchOffers(t *testing.T) {
 	}
 }
 
+// A video that crashes the reading of its tracks gets no offer, now or on
+// the next search, and nobody waits for it.
+func TestSearchTracksCrash(t *testing.T) {
+	r := newSearchRig(t, track(1, "eng", "A_AAC", 0))
+	r.s.tracks = newTrackCache(func(string) (video, io.Closer, error) { r.opens.Add(1); panic("a broken header") })
+	for range 2 {
+		started := time.Now()
+		if got := r.langs(); len(got) != 0 || time.Since(started) > searchWait/2 {
+			t.Errorf("offers %v after %s", got, time.Since(started))
+		}
+	}
+	if l := r.log.String(); r.opens.Load() != 1 || strings.Count(l, "crash: a broken header") != 1 || !strings.Contains(l, "no offer: "+errCrashed.Error()) {
+		t.Errorf("read %d times; log:\n%s", r.opens.Load(), l)
+	}
+}
+
 // Only an untagged track: no offer, since nobody checked its language.
 func TestSearchUntaggedNoOffer(t *testing.T) {
 	for _, lang := range []string{"und", ""} {

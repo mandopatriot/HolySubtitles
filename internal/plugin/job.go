@@ -95,9 +95,13 @@ type checker struct {
 	synced func(SyncedRow)
 }
 
-// readSub reads a subtitle file (at most maxSubBytes) and its SHA-256.
+// readSub reads a subtitle file (at most maxSubBytes) and its SHA-256. One
+// that is gone since it was located is tried again: its title may be moving.
 func readSub(p string) ([]byte, [32]byte, error) {
 	f, err := os.Open(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, [32]byte{}, fmt.Errorf("%w: the subtitle's file is gone, though HolyArrs still lists it there, as while it moves the title", errCutOff)
+	}
 	if err != nil {
 		return nil, [32]byte{}, err
 	}
@@ -243,9 +247,11 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 			}
 		}
 		if r.TooFew && !c.Machine && repIG != nil && repIG.Judged && repIG.Match < dubLowMatch {
-			// Only words: HolyArrs failing just now leaves them out.
+			// No score by the few lines that match, and the reason. HolyArrs
+			// failing just now leaves both out.
 			if why, err := k.otherVersion(ctx, c, v.AllTracks()); err == nil && why != "" {
 				r.Reason += "; " + why
+				repIG.OtherVersion = fmt.Sprintf("only %.0f%% of the segments heard match one of its lines; %s", 100*repIG.Match, why)
 			}
 		}
 		return fmt.Errorf("%w: %s", errRule, r)
@@ -289,7 +295,12 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		out.CheckOnly = true
 		return nil
 	}
-	nr, err := k.ha.Sync(ctx, c.SubtitleID, fix)
+	// HolyArrs may have synced it by the time a stop or the job's time limit
+	// ends ctx, so the call gets a moment more to say so.
+	sctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	defer context.AfterFunc(ctx, func() { time.AfterFunc(syncGrace, cancel) })()
+	nr, err := k.ha.patient().Sync(sctx, c.SubtitleID, fix)
 	if err != nil {
 		return fmt.Errorf("sync %s: %w", fix, err)
 	}
@@ -327,11 +338,16 @@ func machineNote(r FitResult) string {
 	return "it needs " + need + ", but a machine translation isn't synced: HolyArrs would then keep it for good instead of one a person made. To keep it anyway, re-time it with HolyArrs's Sync fix"
 }
 
+// syncGrace is how long a Sync call may run on after its job was ended. A
+// stop leaves the plugin 5 seconds.
+const syncGrace = 3 * time.Second
+
 // misfit reports a subtitle the integrity check flagged, and turns it down
 // when turn_down_misfits is on, it doesn't match the speech or ends early,
 // and HolyArrs fetched it from a site on its own. Too sparse alone is only
 // reported: a forced subtitle HolyArrs didn't mark as forced reads the
-// same. The result is always errRule: the subtitle is left as it is here.
+// same. The result is errRule, as the subtitle is left as it is here, unless
+// HolyArrs failed just then: the check is tried again.
 func (k *checker) misfit(ctx context.Context, c Candidate, loc Located, sum [32]byte, ig integrity) error {
 	out := outcomeOf(ctx)
 	out.Misfit = true
@@ -354,7 +370,11 @@ func (k *checker) misfit(ctx context.Context, c Candidate, loc Located, sum [32]
 			out.Misfit = false // what was checked is gone: nothing to report of it
 			return err
 		}
-		if err := k.ha.TurnDown(ctx, c.SubtitleID, "Whisper Subtitles: "+why); err != nil {
+		err := k.ha.patient().TurnDown(ctx, c.SubtitleID, "Whisper Subtitles: "+why)
+		if holyArrsFailing(err) {
+			return fmt.Errorf("%s (turning it down failed: %w)", why, err)
+		}
+		if err != nil {
 			why += fmt.Sprintf(" (turning it down failed: %v)", err)
 			break
 		}
@@ -507,7 +527,7 @@ func (k *checker) window(ctx context.Context, who string, v video, t media.Track
 // unchanged checks, just before the sync, that the subtitle is still the one
 // that was fitted: the same present row, never synced, and the same bytes.
 func (k *checker) unchanged(ctx context.Context, c Candidate, loc Located, sum [32]byte) error {
-	files, err := k.ha.TitleSubtitles(ctx, c.TitleID)
+	files, err := k.ha.patient().TitleSubtitles(ctx, c.TitleID)
 	if err != nil {
 		return err
 	}

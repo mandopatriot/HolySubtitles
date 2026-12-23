@@ -75,11 +75,11 @@ func cleanTempFiles(dataDir string) {
 
 // madeID names a make in the cache: the video's id and the offer's key,
 // which holds the track, the language and the video's size and time, and
-// madeTiming. A change of madeTiming leaves the earlier finished subtitles
-// and chunks unused, to age out, so no subtitle mixes chunks timed two ways
-// or is served as it was timed before.
+// madeTiming and madeCuts. A change of these leaves the earlier finished
+// subtitles and chunks unused, to age out, so no subtitle mixes chunks timed
+// two ways or is served as it was made before.
 func madeID(fileID int64, key string) string {
-	h := sha256.Sum256([]byte(strconv.FormatInt(fileID, 10) + "\x00" + key + "\x00" + madeTiming))
+	h := sha256.Sum256([]byte(strconv.FormatInt(fileID, 10) + "\x00" + key + "\x00" + madeTiming + "\x00" + madeCuts))
 	return hex.EncodeToString(h[:16])
 }
 
@@ -88,6 +88,10 @@ func madeID(fileID int64, key string) string {
 // first chunk that can tell, and kept for the rest; since 1.4.3 aligned
 // words also move alignLeadSec earlier.
 const madeTiming = "word-timing-3"
+
+// madeCuts names how the chunks are joined: before "cuts-2" every chunk was
+// 90 s and lines at the cuts could be lost.
+const madeCuts = "cuts-2"
 
 // madeMeta is the sidecar of a finished subtitle.
 type madeMeta struct {
@@ -159,6 +163,9 @@ type chunkFile struct {
 	Next  int64    `json:"next"`
 	Segs  []tSeg   `json:"segs"`
 	Notes []string `json:"notes,omitempty"`
+	// Left is what Whisper heard past Next, for the next chunk's check that
+	// nothing is lost at the cut.
+	Left []tSeg `json:"left,omitempty"`
 	// How the chunk's word times were read (decideWordTiming): the reason
 	// for the log, the seconds added, and whether the make's decision was
 	// settled by then. Timing is "" only for a chunk without word times

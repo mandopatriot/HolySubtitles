@@ -225,3 +225,44 @@ func TestQueueRechecksBatches(t *testing.T) {
 		t.Errorf("done: next %d end %d queued %v", a.st.RecheckNext, a.st.RecheckEnd, a.st.RecheckQueued)
 	}
 }
+
+// A check_titles list longer than the queue is queued in batches as it
+// empties, also over a restart: every title is checked once, and what waited
+// before it is not pushed out.
+func TestQueueCheckTitlesBatches(t *testing.T) {
+	dir, set := t.TempDir(), readySettings()
+	for i := range int64(600) {
+		set.CheckTitles = append(set.CheckTitles, 100+i)
+	}
+	set.CheckTitlesRaw = "100 to 699"
+	a, _ := testApp(t, set, dir)
+	event := Job{EventID: 1, TitleID: 42, FileID: 311, Path: "x.srt"}
+	a.st.push(event)
+	a.queueCheckTitles()
+	if p := pendingOf(a); len(p) != recheckBatch || p[0] != event {
+		t.Fatalf("first batch: %d waiting, first %+v", len(p), p[0])
+	}
+	seen := map[int64]int{}
+	for n := 0; len(a.st.Pending) > 0; n++ {
+		if n == 300 {
+			a, _ = testApp(t, set, dir) // a restart halfway
+			a.queueCheckTitles()
+		}
+		j := a.st.Pending[0]
+		seen[j.TitleID]++
+		a.finish(j, false, nil)
+	}
+	if len(seen) != 601 {
+		t.Errorf("%d titles checked, want 601", len(seen))
+	}
+	for id, n := range seen {
+		if n != 1 {
+			t.Errorf("title %d checked %d times", id, n)
+		}
+	}
+	// A list an older version took up is done, and has no count left.
+	a.st = State{CheckTitlesDone: set.CheckTitlesRaw}
+	if a.queueCheckTitles(); len(a.st.Pending) != 0 {
+		t.Errorf("%d titles queued again after an update", len(a.st.Pending))
+	}
+}

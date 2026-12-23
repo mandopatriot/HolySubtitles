@@ -106,6 +106,27 @@ func TestMenuCheck(t *testing.T) {
 	}
 }
 
+// One subtitle of the title waiting, tried again later or being checked says
+// nothing of the others: Check now still queues them all.
+func TestMenuCheckOneSubtitleQueued(t *testing.T) {
+	one := Job{TitleID: 43, FileID: 70, Path: "Show/S01E01.en.srt", SubtitleID: 700, Manual: true}
+	later := one
+	later.Tries, later.NotBefore = 1, time.Now().Add(time.Hour).UnixMilli()
+	event := Job{EventID: 5, TitleID: 43, Kind: "episode", FileID: 71, Path: "Show/S01E02.en.srt"}
+	for _, j := range []Job{one, later, event} {
+		for _, runs := range []bool{false, true} {
+			a, _, _, _ := menuApp(t, readySettings())
+			a.st.Pending = []Job{j}
+			if runs {
+				a.inFlight[j] = true
+			}
+			if got := a.menuCheck(context.Background(), 43); got.State != "queued" || !slices.Contains(a.st.Pending, Job{TitleID: 43, Manual: true}) {
+				t.Errorf("%s, running %t: %+v, queue %v", j, runs, got, a.st.Pending)
+			}
+		}
+	}
+}
+
 // At most menuPerHour asks reach HolyArrs in an hour, unknown titles
 // included, so a looping page can't keep it or the queue busy.
 func TestMenuCheckLimit(t *testing.T) {
@@ -116,12 +137,35 @@ func TestMenuCheckLimit(t *testing.T) {
 			t.Fatalf("ask %d: %+v", i, got)
 		}
 	}
-	if got := a.menuCheck(ctx, 42); got.State != "limited" || lookups.Load() != menuPerHour || len(a.st.Pending) != 0 {
+	if got := a.menuCheck(ctx, 42); got.State != "limited" || !strings.Contains(got.Text, "10 checks were asked for") || lookups.Load() != menuPerHour || len(a.st.Pending) != 0 {
 		t.Errorf("over the limit: %+v, %d lookups", got, lookups.Load())
 	}
 	*now = now.Add(time.Hour)
 	if got := a.menuCheck(ctx, 42); got.State != "queued" {
 		t.Errorf("an hour later: %+v", got)
+	}
+}
+
+// Times left from before the clock was put back don't hold up a check until
+// they come round again.
+func TestMenuCheckClockPutBack(t *testing.T) {
+	ctx := context.Background()
+	a, _, _, now := menuApp(t, readySettings())
+	b, _, bNow := oneRig(t, siteRow())
+	for i := range menuPerHour {
+		a.st.MenuAsks = append(a.st.MenuAsks, now.Add(time.Duration(5+i)*time.Hour).UnixMilli())
+		b.st.MenuAsks = append(b.st.MenuAsks, bNow.Add(time.Duration(5+i)*time.Hour).UnixMilli())
+	}
+	a.st.MenuQueued = map[int64]int64{42: now.Add(5 * time.Hour).UnixMilli()}
+	b.st.MenuSubQueued = map[int64]int64{700: bNow.Add(5 * time.Hour).UnixMilli()}
+	if l := b.menuList(ctx, 7); len(l.Rows) != 1 || !l.Rows[0].OK {
+		t.Errorf("listed %+v", l)
+	}
+	if got := a.menuCheck(ctx, 42); got.State != "queued" || len(a.st.MenuAsks) != 1 {
+		t.Errorf("title: %+v, asks kept %v", got, a.st.MenuAsks)
+	}
+	if got := b.menuCheckOne(ctx, 7, 700); got.State != "queued" || len(b.st.MenuAsks) != 1 {
+		t.Errorf("one subtitle: %+v, asks kept %v", got, b.st.MenuAsks)
 	}
 }
 
