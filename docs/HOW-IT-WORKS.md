@@ -298,14 +298,19 @@ as one phrase, or one line as two. So for a line near a break, the plugin looks
 at when the line's own first words come. That tells its shift where the two are
 1.2 seconds or more apart and the words make it clear. Otherwise it goes by where
 the phrase starts and ends. If a line heard at one shift then falls on the
-other's side, the subtitle is left alone.
+other's side, the subtitle is left alone, unless it is a single misheard one
+(below).
 
 Whisper now and then gives a line's words the wrong time. One or two lines
 heard at the other shift among many at their own, never two in a row, are
 taken as misheard when the shifts are a second or more apart. The same goes
 for nearer shifts when both are larger than the distance between them, as in
 a subtitle 2.5 seconds late whose second half is half a second later still:
-either shift then brings such a line nearer its speech. The log names them,
+either shift then brings such a line nearer its speech. A line near a break
+that doesn't match well enough to be sure, and is found only by its own first
+words or its phrase, counts less: one of these can be taken as misheard, when
+two or more lines between it and the break were heard at the other shift. With
+a second line that disagrees, the subtitle is left alone. The log names them,
 and the report counts them as unsure.
 
 The usual pieces stop before the credits. In a subtitle with breaks where
