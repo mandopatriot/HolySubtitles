@@ -488,9 +488,24 @@ func (k *checker) confirmParts(ctx context.Context, who string, v video, t media
 		// part's own windows first.
 		// A window overlapping one already heard would hear the same
 		// lines again: it is no separate evidence.
-		var starts []int64
+		var maybe []int64
 		for w := lo; w < hi; w++ {
-			st := (wins[w].BaseMs + wins[w+1].BaseMs) / 2
+			maybe = append(maybe, (wins[w].BaseMs+wins[w+1].BaseMs)/2)
+		}
+		// The first part's stretch runs from the start of the video and the
+		// last part's to its end, past the usual windows.
+		if i == 0 {
+			for st := wins[0].BaseMs - durMs; st >= 0; st -= durMs {
+				maybe = append(maybe, st)
+			}
+		}
+		if i == len(segs)-1 {
+			for st := wins[len(wins)-1].endMs(durMs); st+durMs <= v.Duration(); st += durMs {
+				maybe = append(maybe, st)
+			}
+		}
+		var starts []int64
+		for _, st := range maybe {
 			clear := true
 			for _, x := range wins {
 				clear = clear && abs64(x.BaseMs-st) >= durMs
@@ -585,7 +600,7 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 	}
 	for s := 1; s < len(segs); s++ {
 		a, b := segs[s-1], segs[s]
-		lo, hi := float64(wins[a.LastWin].BaseMs), float64(wins[b.FirstWin].BaseMs+durMs)
+		lo, hi := float64(wins[a.LastWin].BaseMs), float64(wins[b.FirstWin].endMs(durMs))
 		type mark struct {
 			anchor
 			side int
@@ -631,16 +646,16 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 		for w := a.LastWin; w <= b.FirstWin; w++ {
 			switch {
 			case wins[w].Err == nil && heardIn(wins[w], subLang):
-				heardSpans = append(heardSpans, [2]float64{float64(wins[w].BaseMs), float64(wins[w].BaseMs + durMs)})
+				heardSpans = append(heardSpans, [2]float64{float64(wins[w].BaseMs), float64(wins[w].endMs(durMs))})
 				heardWins = append(heardWins, wins[w])
 			case r.unsureWithoutWords(wins[w]): // a probe may hear it with them
 			case r.heardUnsure(wins[w], a.raw, b.raw):
 				// The fit left this one out, so its lines aren't in r.anchors.
 				add(anchorsFor(r.cands, wins[w:w+1], []bool{true}, r.k, r.words))
-				heardSpans = append(heardSpans, [2]float64{float64(wins[w].BaseMs), float64(wins[w].BaseMs + durMs)})
+				heardSpans = append(heardSpans, [2]float64{float64(wins[w].BaseMs), float64(wins[w].endMs(durMs))})
 				heardWins = append(heardWins, wins[w])
 			case noSureSpeech(wins[w]):
-				heardSpans = append(heardSpans, [2]float64{float64(wins[w].BaseMs), float64(wins[w].BaseMs + durMs)})
+				heardSpans = append(heardSpans, [2]float64{float64(wins[w].BaseMs), float64(wins[w].endMs(durMs))})
 			}
 		}
 		covered := func(from, to float64) bool {
@@ -675,10 +690,29 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			return lo, hi, hi-lo > saidSlackMs
 		}
 		var lastA, firstB *mark
+		// stray holds the lines taken as misheard (strayLines): their
+		// cue order puts them among the other shift's lines.
+		var stray map[int]bool
 		bracket := func() error {
 			lastA, firstB = nil, nil
+			sides := make([]int, len(pool))
+			order := make([]int, len(pool))
+			for i, m := range pool {
+				sides[i], order[i] = m.side, int(cues[m.first].StartMs)
+			}
+			apart := math.Abs(a.raw - b.raw)
+			// Nearer shifts don't tell each line apart surely. But where both
+			// move their lines further than the two lie apart, a line on the
+			// wrong side still ends nearer its speech than it is now.
+			if r.k == 1 && min(math.Abs(a.raw), math.Abs(b.raw)) > apart {
+				apart = max(apart, fitTolMs)
+			}
+			stray = strayLines(sides, order, apart)
 			for i := range pool {
 				m := &pool[i]
+				if stray[i] {
+					continue
+				}
 				if m.side == 0 && (lastA == nil || m.at > lastA.at) {
 					lastA = m
 				}
@@ -711,8 +745,9 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 		// from beside the line.
 		alone := func() (from, to float64, start int64, side int) {
 			nextB, prevA := math.Inf(1), math.Inf(-1)
-			for _, m := range pool {
+			for i, m := range pool {
 				switch {
+				case stray[i]:
 				case m.side == 1 && m.first != firstB.first && m.at > firstB.at:
 					nextB = min(nextB, m.at)
 				case m.side == 0 && m.first != lastA.first && m.at < lastA.at:
@@ -789,10 +824,10 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 				return nil, fmt.Errorf("%w: break %d: the probe at %s came back without word timings; breaks are fixed only with word timings", errCutOff, s, srtStamp(start))
 			case w.Err == nil && heardIn(w, subLang), r.heardUnsure(w, a.raw, b.raw):
 				na, nb, other = add(anchorsFor(r.cands, []WindowText{w}, []bool{true}, r.k, r.words))
-				heardSpans = append(heardSpans, [2]float64{float64(w.BaseMs), float64(w.BaseMs + durMs)})
+				heardSpans = append(heardSpans, [2]float64{float64(w.BaseMs), float64(w.endMs(durMs))})
 				heardWins = append(heardWins, w)
 			case noSureSpeech(w):
-				heardSpans = append(heardSpans, [2]float64{float64(w.BaseMs), float64(w.BaseMs + durMs)})
+				heardSpans = append(heardSpans, [2]float64{float64(w.BaseMs), float64(w.endMs(durMs))})
 			}
 			switch {
 			case silent(w):
@@ -813,10 +848,22 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			}
 		}
 		heardA := map[int]bool{}
-		for _, m := range pool {
-			if m.side == 0 {
+		for i, m := range pool {
+			if m.side == 0 && !stray[i] {
 				heardA[m.first] = true
 			}
+		}
+		misheard := map[int]bool{} // by line: two windows can hear the same one
+		var at []string
+		for i, m := range pool {
+			if stray[i] && !misheard[m.first] {
+				misheard[m.first] = true
+				at = append(at, fmt.Sprintf("%s at %+d ms", srtStamp(cues[m.first].StartMs), int64(math.Round(m.d/10)*10)))
+			}
+		}
+		if len(at) > 0 {
+			sort.Strings(at)
+			k.logf("%s: break %d: %d lines heard at the other shift among the lines at their own, taken as misheard: %s", who, s, len(at), strings.Join(at, ", "))
 		}
 		// A match of two merged lines proves only its first line's shift.
 		// Lines between the last one heard at a's shift and the first at
@@ -854,8 +901,10 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 		}
 		breaks = append(breaks, SyncBreak{FromMS: from, OffsetMS: b.OffsetMs})
 		unconfirmed := unconfirmedBetween(lastA.first, firstB.first, saidA, saidB)
-		if o := outcomeOf(ctx); unconfirmed > o.Unconfirmed {
-			o.Unconfirmed = unconfirmed
+		// Lines taken as misheard move with a shift no window heard them
+		// at: they count as unconfirmed in the report too.
+		if o := outcomeOf(ctx); unconfirmed+len(misheard) > o.Unconfirmed {
+			o.Unconfirmed = unconfirmed + len(misheard)
 		}
 		k.logf("%s: break %d from %s: %+d ms to %+d ms (last line heard at %s, first at %s; %d lines between them unconfirmed)", who, s, srtStamp(from),
 			a.OffsetMs, b.OffsetMs, srtStamp(cues[lastA.first].StartMs), srtStamp(cues[firstB.first].StartMs), unconfirmed)
@@ -863,8 +912,10 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			k.logf("%s: break %d: %d lines from %s to %s were heard at neither shift, so where the shift changes among them is a guess; worth checking by eye", who, s,
 				unconfirmed, srtStamp(cues[lastA.first+1].StartMs), srtStamp(cues[firstB.first-1].StartMs))
 		}
-		for _, m := range pool {
-			heard[s-1+m.side][m.first] = true
+		for i, m := range pool {
+			if !stray[i] {
+				heard[s-1+m.side][m.first] = true
+			}
 		}
 		for c := range saidA {
 			heard[s-1][c] = true
@@ -918,6 +969,96 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 		k.logf("%s: HolyArrs will leave out %d lines and cut %d short where the shift shrinks, none of them heard", who, dropped, trimmed)
 	}
 	return breaks, nil
+}
+
+// Lines heard near a break at its two shifts change shift at one place in
+// the subtitle's order: every line at the first shift comes before every
+// line at the second. Real word timings misplace a line now and then (a
+// cue that starts with a sound tag, its words said a second or more after
+// it begins), so a line among the other shift's lines need not mean the
+// two are mixed. strayLines takes such lines as misheard when the place
+// the shift changes is still clear:
+//   - the two shifts are at least fitTolMs apart, so each line is told
+//     apart surely, or a line on the wrong side does no harm (placeBreaks);
+//   - one place in the order leaves the fewest lines on the wrong side,
+//     and no other ties it, so the misheard lines are known;
+//   - those are at most breakMaxStrays, and at most breakStrayShare of
+//     the lines;
+//   - no two of them are next to each other in the order: two or more in
+//     a row are a piece heard at the other shift, not a slip.
+//
+// Otherwise the lines are left as they are, and lines mixed together leave
+// the subtitle alone, as before.
+const (
+	breakMaxStrays  = 2
+	breakStrayShare = 0.10
+)
+
+// strayLines gives, for lines with side 0 or 1 at order[i] (when the cue
+// starts), the ones taken as misheard (by index), or none. A line two
+// windows heard at the same shift counts once. sep is how far apart the
+// two shifts are.
+func strayLines(side, order []int, sep float64) map[int]bool {
+	if sep < fitTolMs {
+		return nil
+	}
+	same := map[[2]int][]int{}
+	var idx []int
+	for i := range side {
+		l := [2]int{order[i], side[i]}
+		if same[l] == nil {
+			idx = append(idx, i)
+		}
+		same[l] = append(same[l], i)
+	}
+	n := len(idx)
+	sort.SliceStable(idx, func(a, b int) bool { return order[idx[a]] < order[idx[b]] })
+	// For each place p the shift could change (before idx[p]), the lines
+	// on the wrong side: at the second shift before it (ones), at the
+	// first from it on (zerosAfter).
+	ones, zerosAfter := 0, 0
+	for _, i := range idx {
+		if side[i] == 0 {
+			zerosAfter++
+		}
+	}
+	best, bestAt, ties := n+1, -1, 0
+	for p := 0; p <= n; p++ {
+		if p > 0 {
+			if side[idx[p-1]] == 1 {
+				ones++
+			} else {
+				zerosAfter--
+			}
+			if p < n && order[idx[p]] == order[idx[p-1]] {
+				continue // lines of one cue stay on one side
+			}
+		}
+		switch w := ones + zerosAfter; {
+		case w < best:
+			best, bestAt, ties = w, p, 0
+		case w == best:
+			ties++
+		}
+	}
+	if best == 0 || ties > 0 || best > breakMaxStrays || float64(best) > breakStrayShare*float64(n) {
+		return nil
+	}
+	out := map[int]bool{}
+	prev := false
+	for p, i := range idx {
+		wrong := p < bestAt && side[i] == 1 || p >= bestAt && side[i] == 0
+		if wrong && prev {
+			return nil
+		}
+		if wrong {
+			for _, j := range same[[2]int{order[i], side[i]}] {
+				out[j] = true
+			}
+		}
+		prev = wrong
+	}
+	return out
 }
 
 // breakUnconfirmedWarn is how many unconfirmed lines at a break get a log

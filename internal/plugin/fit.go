@@ -53,6 +53,16 @@ type WindowText struct {
 	BaseMs int64 // video time of the upload's first block
 	Tr     Transcript
 	Err    error // the window failed; it does not count
+	end    bool  // an end window (hearEnds)
+	cutMs  int64 // how much of it fitted the upload, when that wasn't all
+}
+
+// endMs is up to where the window was heard, when durMs were asked for.
+func (w WindowText) endMs(durMs int64) int64 {
+	if w.cutMs > 0 {
+		durMs = min(durMs, w.cutMs)
+	}
+	return w.BaseMs + durMs
 }
 
 // FitResult is the outcome. Sync is true only when every rule holds; Reason

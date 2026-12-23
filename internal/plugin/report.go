@@ -273,12 +273,12 @@ func buildReport(c Candidate, cues []Cue, wins []WindowText, durMs int64, r *Fit
 }
 
 // windowSpanMs is how much of the video a window's answer covers: the
-// audio Whisper decoded, or the window's length when it didn't say.
+// audio Whisper decoded, or what was sent when it didn't say.
 func windowSpanMs(w WindowText) int64 {
 	if w.Tr.Duration > 0 {
 		return int64(w.Tr.Duration * 1000)
 	}
-	return media.WindowMs
+	return w.endMs(media.WindowMs) - w.BaseMs
 }
 
 // heardSpan is the video covered by windows heard in the language, with

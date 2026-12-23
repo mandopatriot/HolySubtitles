@@ -223,8 +223,8 @@ enough to take the whole difference, as an ad break is: then the break goes
 after that gap and no line is left out. Either way, lines that are only sound notes,
 such as (SIGHS) or [door slams], just before the break move with the part
 they lead into, unless that would leave out a line heard in the audio. A line
-the plugin heard in the audio is never left out or moved by the wrong shift:
-if every place would do that, or a piece in between hears three or more
+the plugin heard in the audio is never left out or moved by the wrong shift
+(except one or two misheard ones, below): if every place would do that, or a piece in between hears three or more
 lines agreeing on a third shift, the subtitle is left alone. A line Whisper didn't
 make out can still be left out, if it falls inside a stretch where the
 subtitle has more than the video.
@@ -235,6 +235,22 @@ said at is read from when its own first words come, where shifts are 1.2
 seconds or more apart and the words make it clear, and otherwise from where
 the phrase starts and ends. If a line heard at one shift then falls on the
 other's side, the subtitle is left alone.
+
+Whisper now and then gives a line's words the wrong time. One or two lines
+heard at the other shift among many at their own, never two in a row, are
+taken as misheard when the shifts are a second or more apart. The same goes
+for nearer shifts when both are larger than the distance between them, as in
+a subtitle 2.5 seconds late whose second half is half a second later still:
+either shift then brings such a line nearer its speech. The log names them,
+and the report counts them as unsure.
+
+The usual pieces stop before the credits. In a subtitle with breaks where
+more than 5% of the lines come after the last line heard, up to three more
+pieces listen there. Two or more that agree on another shift are a part of
+their own. One alone at a shift a second or more away leaves the subtitle
+alone, and one 0.3 to 1 second off is left out, since closing songs read
+like that. Where Whisper fails on a piece there or gives no answer in time,
+the check goes on without it.
 
 The log line for each break says how many lines between the last one heard
 before it and the first one heard after it were unconfirmed at either

@@ -63,6 +63,8 @@ type fakeAV struct {
 	// baseOff puts each window's first block this many ms after the start
 	// asked for, as a real file's blocks do.
 	baseOff int64
+	// capMs, when set, is how much of a piece fits an upload.
+	capMs int64
 }
 
 func (f *fakeAV) Duration() int64          { return f.dur }
@@ -78,7 +80,11 @@ func (f *fakeAV) Extract(t media.Track, start, dur, max int64, w io.Writer) (med
 		}
 	}
 	n, err := w.Write(bytes.Repeat([]byte("a"), 1000))
-	return media.Window{BaseMs: start + f.baseOff, EndMs: start + dur, Blocks: 10, Bytes: int64(n)}, err
+	win := media.Window{BaseMs: start + f.baseOff, EndMs: start + dur, Blocks: 10, Bytes: int64(n)}
+	if f.capMs > 0 && f.capMs < dur {
+		win.EndMs, win.Capped = start+f.capMs, true
+	}
+	return win, err
 }
 
 func (f *fakeAV) Transcribe(ctx context.Context, path, lang string) (Transcript, error) {

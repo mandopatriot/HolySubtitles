@@ -223,6 +223,10 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 			return err
 		}
 		wins = more
+		// Its end windows count in the report whatever they decide.
+		if wins, err = k.hearEnds(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins); err != nil {
+			return err
+		}
 	}
 	r := fitSubtitle(cues, c.Language, wins)
 	repFit = &r
@@ -521,7 +525,11 @@ func (k *checker) window(ctx context.Context, who string, v video, t media.Track
 	if lead, ok := wordLeadFrom(ctx); ok && err == nil {
 		tr = moveWords(tr, lead)
 	}
-	return WindowText{BaseMs: win.BaseMs, Tr: latinHeard(tr), Err: err}
+	w := WindowText{BaseMs: win.BaseMs, Tr: latinHeard(tr), Err: err}
+	if win.Capped {
+		w.cutMs = win.DurationMs()
+	}
+	return w
 }
 
 // unchanged checks, just before the sync, that the subtitle is still the one
