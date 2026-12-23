@@ -714,3 +714,24 @@ func TestCrashAtTimeLimit(t *testing.T) {
 		t.Errorf("tried again: %v, status %+v", retry, s)
 	}
 }
+
+// A list runs once per saved text, and once more after it was cleared.
+func TestCheckTitlesClearedRunsAgain(t *testing.T) {
+	dir := t.TempDir()
+	got := ""
+	for _, list := range []string{"42", "42", "", "", "42"} {
+		set := readySettings()
+		set.CheckTitlesRaw = list
+		set.CheckTitles, _ = parseTitleIDs(list)
+		a, _ := testApp(t, set, dir) // HolyArrs starts the plugin again on each save
+		a.queueCheckTitles()
+		got += fmt.Sprintf(" %q:%d", list, len(a.st.Pending))
+		a.st.Pending = nil
+		if err := a.st.save(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := ` "42":1 "42":0 "":0 "":0 "42":1`; got != want {
+		t.Errorf("queued%s, want%s", got, want)
+	}
+}

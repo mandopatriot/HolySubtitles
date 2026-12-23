@@ -192,6 +192,22 @@ func (s *reportStore) setOutcome(key, outcome string) {
 	}
 }
 
+// has says whether a report of the subtitle is kept.
+func (s *reportStore) has(id int64) bool {
+	_, ok := s.entry(strconv.FormatInt(id, 10) + ".json")
+	return ok
+}
+
+// entry is what the index has of the report named key.
+func (s *reportStore) entry(key string) (indexEntry, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.loadIndex().Entries[key]; e != nil {
+		return *e, true
+	}
+	return indexEntry{}, false
+}
+
 // writeTitle is the title of the written subtitle of fileID in lang, from
 // the index: 0 until HolyArrs saved it (app.referenceWritten).
 func (s *reportStore) writeTitle(fileID int64, lang string) int64 {

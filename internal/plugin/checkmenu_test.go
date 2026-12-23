@@ -185,6 +185,29 @@ func TestMenuCheckOff(t *testing.T) {
 	}
 }
 
+// An address that can't be used isn't called missing: the owner did set one.
+func TestAddressNotUsable(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct{ url, state, says string }{
+		{"", "unset", "Set the Whisper server address"},
+		{"whisper.example.lan:9000", "bad", "can't be used"},
+	} {
+		set, _ := readSettings(env(map[string]string{"ASR_URL": c.url}))
+		a, _, _, _ := menuApp(t, set)
+		if d := a.statusData().(statusData); d.Server.State != c.state {
+			t.Errorf("%q: status page says %q, want %q", c.url, d.Server.State, c.state)
+		}
+		for _, got := range []checkAnswer{a.menuCheck(ctx, 42), a.menuCheckOne(ctx, 42, 700)} {
+			if got.State != "off" || !strings.Contains(got.Text, c.says) {
+				t.Errorf("%q: %+v", c.url, got)
+			}
+		}
+	}
+	if !strings.Contains(string(statusScript), "s.state === 'bad'") {
+		t.Error("status.js says nothing of an address that can't be used")
+	}
+}
+
 func TestCheckPageFiles(t *testing.T) {
 	var asked []int64
 	p := newPageServer(nil, func() any { return statusData{} }, t.Logf)

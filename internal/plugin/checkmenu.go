@@ -67,7 +67,7 @@ func (a *app) menuCheck(ctx context.Context, id int64) checkAnswer {
 	case !a.set.Sync:
 		return checkAnswer{"off", "Line up saved subtitles is off in this plugin's settings, so nothing is checked."}
 	case a.set.ASRURL == "":
-		return checkAnswer{"off", "Set the Whisper server address in this plugin's settings first."}
+		return checkAnswer{"off", a.set.noServer()}
 	}
 	now := a.clock()
 	a.mu.Lock()

@@ -86,6 +86,9 @@ func refreshRig(t *testing.T, set Settings, row SubRow, written bool) (*app, *fa
 	sum := fingerprint(t, filepath.Join(lib, "Film/Film.en.srt"))
 	a.clock = func() time.Time { return time.Unix(1_800_000_000, 0) }
 	a.queue.probe = func(context.Context) error { return nil } // the server answers
+	// Of equal scores the newest goes first, by the second: one time for all.
+	saved := time.Now()
+	a.reports.now = func() time.Time { return saved }
 	if written {
 		a.reports.putWrite(&writeReport{FileID: 70, TitleID: 7, SubtitleID: 700, SHA256: sum, File: "Film.mkv", Language: "en", DurationMs: 3_600_000,
 			Chunks: make([]writeChunk, 40), Counts: map[string]int{"run-on": 50, "lowercase": 50, "stretched": 50},
@@ -142,6 +145,30 @@ func TestRefreshTurnDown(t *testing.T) {
 	}
 }
 
+// HolyArrs waits 10 s for the answer: once it has been slow, no further
+// subtitle is started, and the page says so.
+func TestRefreshStopsInTime(t *testing.T) {
+	for _, c := range []struct {
+		perCall time.Duration
+		last    int64
+		want    string
+	}{{0, 702, ""}, {refreshStart, 702, "so 2 more weren't started; press again for them."}, {refreshStart, 701, "so 1 more wasn't started; press again for it."}} {
+		a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+		for id := int64(701); id <= c.last; id++ { // no longer there, so refused
+			rep := scoreRep("words", repeat(12, -2500)...)
+			rep.SubtitleID, rep.TitleID, rep.FileID, rep.File, rep.Language, rep.Kind, rep.Outcome = id, 7, id-630, "Film.en.srt", "en", "site", "left alone"
+			rep.LinesMeasured = 300
+			a.reports.put(rep)
+		}
+		at := a.clock()
+		a.clock = func() time.Time { at = at.Add(c.perCall); return at }
+		ans := a.refresh(context.Background(), "all")
+		if n := strings.Count(ans.Text, "Film.en.srt"); c.want == "" && n != 3 || c.want != "" && (n != 1 || !strings.Contains(ans.Text, c.want)) || len(ft.turnDowns) > 1 {
+			t.Errorf("%v a call: %+v", c.perCall, ans)
+		}
+	}
+}
+
 func TestRefreshRefusals(t *testing.T) {
 	ctx := context.Background()
 	on := Settings{RefreshList: true}
@@ -177,6 +204,43 @@ func TestRefreshRefusals(t *testing.T) {
 	ft.turnDownErr = 409
 	if ans := a.refresh(ctx, "700"); ans.State != "failed" || len(a.st.RefreshActs) != 0 {
 		t.Errorf("refused by HolyArrs: %+v", ans)
+	}
+}
+
+// A subtitle HolyArrs synced since has a new id, but its report is still
+// filed under the one it was checked by: the row links to that.
+func TestRefreshRowLinksReport(t *testing.T) {
+	a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+	rep, _ := a.reports.get(700)
+	rep.SubtitleID, rep.NowID = 690, 700
+	a.reports.put(rep)
+	a.reports.remove(700)
+	if ans := a.refresh(context.Background(), "690"); ans.State != "done" || len(ft.turnDowns) != 1 {
+		t.Fatalf("answer %+v", ans)
+	}
+	if d := a.statusData().(statusData); len(d.Syncs) != 1 || d.Syncs[0].SubtitleID != 690 {
+		t.Errorf("rows %+v, want one linking to 690", d.Syncs)
+	}
+}
+
+// The second press on a button, or one on a page opened before, says what
+// became of the subtitle, not that it couldn't be refreshed.
+func TestRefreshPressedTwice(t *testing.T) {
+	ctx := context.Background()
+	made, key := madeTranscribed, "v1:t2:en:1000:1700000000"
+	for _, c := range []struct {
+		key, want string
+		written   bool
+	}{{"700", "Film.en.srt (en) was already turned down", false}, {"w70-en", "Film.mkv (en) was already turned down to be written again", true}} {
+		row := siteRow()
+		if c.written {
+			row.Made, row.SiteKey = &made, &key
+		}
+		a, ft := refreshRig(t, Settings{RefreshList: true}, row, c.written)
+		first, second := a.refresh(ctx, c.key), a.refresh(ctx, c.key)
+		if first.State != "done" || second.State != "refused" || !strings.Contains(second.Text, c.want) || len(ft.turnDowns) != 1 {
+			t.Errorf("%s: %+v, then %+v", c.key, first, second)
+		}
 	}
 }
 

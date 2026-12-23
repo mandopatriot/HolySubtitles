@@ -173,6 +173,10 @@ func (a *app) poke() {
 func (a *app) queueCheckTitles() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.set.CheckTitlesRaw == "" && a.st.CheckTitlesDone != "" {
+		a.st.CheckTitlesDone = "" // cleared: the same list typed in again is a new one
+		a.saveLocked()
+	}
 	if a.set.CheckTitlesRaw != "" && a.set.CheckTitlesRaw != a.st.CheckTitlesDone {
 		if !a.set.Sync {
 			fmt.Fprintln(a.out, "check_titles: sync is off; nothing queued")

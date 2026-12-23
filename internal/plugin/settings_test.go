@@ -93,7 +93,10 @@ func TestSettingsOutOfRange(t *testing.T) {
 	} {
 		s, warn := readSettings(env(map[string]string{c.key: c.val}))
 		def := defaults()
-		if len(warn) != 1 || !reflect.DeepEqual(s, def) {
+		if c.key == "ASR_URL" { // none, and noted that what is set can't be used
+			def, _ = readSettings(env(map[string]string{"ASR_URL": "whisper"}))
+		}
+		if len(warn) != 1 || !reflect.DeepEqual(s, def) || s.ASRURL != "" {
 			t.Errorf("%s=%q: got %+v, warnings %v; want defaults and one warning", c.key, c.val, s, warn)
 		}
 	}

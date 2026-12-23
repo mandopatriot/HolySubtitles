@@ -592,8 +592,8 @@ page shows how each one went, and the log says
   the owner also lets kids in.
 - These limits are kept in the plugin's data folder, so a restart doesn't
   lift them.
-- With **Line up saved subtitles** off, or no Whisper server address, the
-  page says so and queues nothing.
+- With **Line up saved subtitles** off, or no Whisper server address that
+  can be used, the page says so and queues nothing.
 
 Under **One at a time**, the page also lists the title's subtitles, each
 it can check with its own **Check** button. For a show that is every
@@ -635,8 +635,12 @@ Downloads and History, and can be moved from there. It shows:
 - **The Whisper server:** up, busy (it didn't answer an upload in time, and
   uploads pause for a while) or away (it can't be reached or wants an API
   key, and the plugin checks again every 30 seconds while an upload
-  waits), and what it is doing now: writing a subtitle, syncing one or checking a language. The address
-  is not shown.
+  waits), and what it is doing now: writing a subtitle, syncing one or
+  checking a language. While nothing is uploaded, the open page asks the
+  server itself (`GET /asr`), at most every 30 seconds; no answer within 2
+  seconds shows as **No answer**, as some servers answer nothing while they
+  work for another program. Without a server address, or with one that
+  can't be used, it says so. The address is not shown.
 - **The queue:** syncs waiting and running, subtitles waiting to be written
   and the one being written, and language checks waiting. When more than
   500 syncs wait, the oldest are dropped, and for a week the page says how
@@ -651,7 +655,8 @@ Downloads and History, and can be moved from there. It shows:
   cut](#another-cut)). On HolyArrs
   1.4.0 and newer, selecting a subtitle's name opens its title in the
   Library, and **Report** opens the subtitle's newest report (see
-  [Reports](#reports)).
+  [Reports](#reports)). A check that ended before it heard anything has
+  none, so its row has no **Report**.
 - **Could do with a refresh:** the subtitles whose [fit score](#fit-score)
   is under 70, lowest first, leaving out checks that failed and subtitles
   turned down or written again since: the 20 lowest, and **Show all** for up to 100. Each
@@ -681,7 +686,9 @@ first. A message can still hold an approved folder's name, such as
 `movies`, or the server's bare host name, as in a certificate or name
 lookup error. The page loads its data
 again every 15 seconds while you look at it, for 9½ minutes; after that,
-open it again.
+open it again. On HolyArrs 1.4.0 and newer it says beside the time of its last
+update when the plugin doesn't answer, as during a restart. On older ones the
+whole page is reloaded, and can't say so.
 
 On HolyArrs 1.4.0 and newer the page wears the theme you picked in
 HolyArrs, light or dark, its colours and font, and changes with it. It
@@ -839,11 +846,15 @@ file must also still hold what it held then, so a subtitle you repaired or
 replaced by hand stays. A subtitle checked by an older version, which
 didn't note that, has to be checked again first; one the plugin wrote goes
 by the file's time instead, as those are never checked.
-Otherwise it says why and leaves the subtitle as it is. **Write again**
+Otherwise it says why and leaves the subtitle as it is. Pressed once more
+for the same subtitle, such as on a page opened before, it says that it was
+already turned down. **Write again**
 also leaves it while the Whisper server can't be reached, since no new one
 could be written.
 
 Limits: at most 3 a press and 10 in any 24 hours, kept across restarts.
+When HolyArrs is slow, a press starts no further subtitle after 6 seconds
+and says so, since HolyArrs waits 10 seconds for the page.
 Subtitles chosen by hand, machine translations and forced ones are never
 changed. With **Check only** on, a button says what it would do. Each
 action shows under recent syncs, and History names the plugin, the score

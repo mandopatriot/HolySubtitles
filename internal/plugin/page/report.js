@@ -48,7 +48,13 @@
   function timingFix(s) { return String(s).replace(/\b(word|phrase)s timings\b/g, '$1 timings'); }
   // quoted puts a subtitle line in quotes, without the line's own outer
   // quotes first, so “"Is the tide out” reads “Is the tide out”.
-  function quoted(text) { return '“' + String(text).replace(/^\s*["“”„]+|["“”]+\s*$/g, '') + '”'; }
+  // Its direction is its own text's: in Hebrew or Arabic the line's full stop
+  // is on the left.
+  function quoted(text) {
+    var q = el('span', 'muted quote', '“' + String(text).replace(/^\s*["“”„]+|["“”]+\s*$/g, '') + '”');
+    q.setAttribute('dir', 'auto');
+    return q;
+  }
   // compactName shortens a long file name when the plugin has no better
   // name for it: "Night Ferry (2023) - S01E01 - Slipway
   // [WEBRip-1080p][AAC 5.1][x265]-GRP.en.hi.srt" reads "Night Ferry
@@ -228,7 +234,7 @@
         var li = el('li');
         li.appendChild(el('span', 'pill ' + k.cls, clock(sp.at_ms)));
         li.appendChild(el('span', '', k.words(sp)));
-        if (sp.text) li.appendChild(el('span', 'muted quote', quoted(sp.text)));
+        if (sp.text) li.appendChild(quoted(sp.text));
         ul.appendChild(li);
       });
       box.appendChild(ul);
@@ -297,7 +303,7 @@
         var li = el('li');
         li.appendChild(el('span', 'pill ' + s.cls, clock(s.at)));
         li.appendChild(el('span', '', s.what));
-        if (s.text) li.appendChild(el('span', 'muted quote', quoted(s.text)));
+        if (s.text) li.appendChild(quoted(s.text));
         ul.appendChild(li);
       });
       box.appendChild(ul);

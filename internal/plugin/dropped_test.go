@@ -21,6 +21,7 @@ func TestQueueFullCounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, _ = testApp(t, readySettings(), dir)
+	a.queue.probe = nil
 	d := a.statusData().(statusData)
 	if d.Queue.Dropped != 3 || time.Now().Unix()-d.Queue.DroppedAt > 60 || len(d.Syncs) != 0 {
 		t.Errorf("status shows %+v, %d rows", d.Queue, len(d.Syncs))

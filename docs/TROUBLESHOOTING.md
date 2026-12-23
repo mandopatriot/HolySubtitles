@@ -9,6 +9,7 @@ Below, `...` stands for the parts that vary.
 | Log line | What it means | What to do |
 | --- | --- | --- |
 | `set the Whisper server address before subtitles can be checked or written` | **Whisper server address** is empty. | Set it (see [Settings](SETTINGS.md#whisper-server-address)). |
+| `setting asr_url=... is not an http or https address ...`, and **Not usable** on the status page | What is set as **Whisper server address** isn't one the plugin can use, often because `http://` is missing. | Write it like `http://whisper.example.lan:9000`, with no user name, `?` or `#`. |
 | `setting ... is not ...; using ...` | A setting is out of range or unreadable, so its default is used. | Fix the value on the settings sheet. |
 | `setting threshold_movies is 101 (check every subtitle) and threshold_movies_v14 is at its default 97, so 101 is used for HolyArrs 1.4 scores too ...` | Checking every movie subtitle carries over to HolyArrs 1.4's scores (see [Score thresholds](SETTINGS.md#score-thresholds)). | Nothing, if that's what you want. Otherwise set **Movies: trust at or above** to any value but 97. |
 | `state.json is damaged ...; kept as state.json.bad, and the plugin starts with an empty queue` | The file that holds the waiting jobs couldn't be read. The waiting checks are lost, and so is which subtitles the plugin synced. Which ones it wrote again is read back from its reports. The subtitles themselves are untouched. | Check the disk. Queue a title again with **Check this title's subtitles** if you miss a check. |

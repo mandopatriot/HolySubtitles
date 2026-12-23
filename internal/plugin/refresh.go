@@ -27,6 +27,9 @@ const (
 	refreshActBelow = 40
 	refreshPerRun   = 3  // subtitles one "Refresh the lowest" press acts on
 	refreshPerDay   = 10 // actions in any 24 hours, kept across restarts
+	// refreshStart is how long one press may start subtitles: HolyArrs waits
+	// 10 s for the page's answer, and one subtitle is two or three calls.
+	refreshStart = 6 * time.Second
 )
 
 // refreshAsk is the file a page loads to act: refresh-<report>.js for one
@@ -148,13 +151,30 @@ func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
 		n = min(n, 1)
 	}
 	if len(todo) == 0 {
+		if e, ok := a.reports.entry(key + ".json"); ok && (e.Outcome == "turned down" || e.Outcome == "written again") {
+			ans.State, ans.Text = "refused", fmt.Sprintf("%s (%s) was already turned down", e.File, e.Language)
+			if e.Outcome == "written again" {
+				ans.Text += " to be written again"
+			}
+			ans.Text += "; HolyArrs looks for another."
+			return ans
+		}
 		ans.State, ans.Text = "refused", fmt.Sprintf("Nothing to refresh: only subtitles the plugin is sure score under %d are, and only ones from a site or written from the audio.", refreshActBelow)
 		return ans
 	}
 	todo = todo[:min(len(todo), n)]
 	var lines []string
 	done, refused := 0, 0
-	for _, e := range todo {
+	for i, e := range todo {
+		if i > 0 && a.clock().Sub(now) >= refreshStart {
+			rest := fmt.Sprintf("%d more weren't started; press again for them.", len(todo)-i)
+			if len(todo)-i == 1 {
+				rest = "1 more wasn't started; press again for it."
+			}
+			lines = append(lines, "HolyArrs was slow to answer, so "+rest)
+			todo = todo[:i]
+			break
+		}
 		text, err := a.refreshOne(ctx, e)
 		switch {
 		case errors.Is(err, errRefreshRefused):
@@ -327,7 +347,7 @@ func (a *app) refreshed(e indexEntry, id int64, outcome, note string) {
 	a.saveLocked()
 	a.mu.Unlock()
 	a.reports.setOutcome(e.Key, outcome)
-	a.status.addSync(syncEntry{At: now.Unix(), TitleID: e.TitleID, FileID: e.FileID, SubtitleID: id, Language: e.Language, File: e.File, Outcome: outcome, Note: note})
+	a.status.addSync(syncEntry{At: now.Unix(), TitleID: e.TitleID, FileID: e.FileID, SubtitleID: e.SubtitleID, Language: e.Language, File: e.File, Outcome: outcome, Note: note})
 	a.logf("refresh list: %s (%s), subtitle %d: %s", e.File, e.Language, id, note)
 }
 

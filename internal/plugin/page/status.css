@@ -43,6 +43,8 @@ h2 { font-size: 17px; font-weight: 600; margin: 0 0 12px; }
 .card { background: var(--surface-2); border-radius: var(--radius); padding: 18px 20px; min-width: 0; }
 /* Cards stacked straight in main (the title-check page) keep the grid's gap. */
 main > .card + .card { margin-top: 16px; }
+/* A file name, a title or a subtitle's line can be one long word. */
+h2, .card p, .report-head, ul.spots li { overflow-wrap: anywhere; }
 .wide { grid-column: 1 / -1; }
 .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--surface-3); white-space: nowrap; }

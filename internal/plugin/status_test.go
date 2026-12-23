@@ -530,6 +530,7 @@ func TestStatusDataNoSecrets(t *testing.T) {
 	set := readySettings()
 	set.Transcribe = true
 	a, _ := testApp(t, set, dir)
+	a.queue.probe = nil
 	lib := a.folders[0].Path
 	a.status.addSync(syncEntry{TitleID: 42, File: "Tin Harbor (2016)/Tin Harbor (2016).en.srt", Outcome: "failed",
 		Note: "can't read " + lib + "/Tin Harbor (2016)/Tin Harbor (2016).mkv via " + set.ASRURL + " with tok"})
@@ -551,6 +552,61 @@ func TestStatusDataNoSecrets(t *testing.T) {
 	a.set.ASRURL = ""
 	if d := a.statusData().(statusData); d.Server.State != "unset" {
 		t.Errorf("no address: %+v", d.Server)
+	}
+}
+
+// While nothing is uploaded, the page itself finds out that the server isn't
+// there, as with a wrong address or key, and that it is back.
+func TestStatusServerIdle(t *testing.T) {
+	a, _ := testApp(t, readySettings(), t.TempDir())
+	answer, asked := error(errASRDown), 0
+	a.queue.probe = func(context.Context) error { asked++; return answer }
+	server := func() statusServer { return a.statusData().(statusData).Server }
+	if s := server(); s.State != "away" || s.Since == 0 || s.Key {
+		t.Errorf("not there: %+v", s)
+	}
+	if s := server(); s.State != "away" || asked != 1 {
+		t.Errorf("a moment later: %+v, asked %d times", s, asked)
+	}
+	a.queue.probeEvery = 0
+	answer = errASRKey
+	if s := server(); s.State != "away" || !s.Key {
+		t.Errorf("wants a key: %+v", s)
+	}
+	a.queue.wentDown(errASRDown) // noticed by an upload that has since given up
+	answer = nil
+	if s := server(); s.State != "up" || s.Key {
+		t.Errorf("back: %+v", s)
+	}
+	// No answer in time may be a server at work for another program: it isn't
+	// called away, and one that is away already still is.
+	a.queue.probe = func(ctx context.Context) error { <-ctx.Done(); return errASRDown }
+	if s := server(); s.State != "silent" || s.Since == 0 {
+		t.Errorf("slow: %+v", s)
+	}
+	a.queue.wentDown(errASRKey)
+	if s := server(); s.State != "away" || !s.Key {
+		t.Errorf("slow, wanting a key: %+v", s)
+	}
+	a.queue.probe = func(context.Context) error { asked++; return answer }
+	server()
+	// An upload's answer says more than the last look, and one under way is
+	// not disturbed.
+	answer = errASRDown
+	server()
+	a.queue.probeEvery = time.Hour
+	a.queue.answered()
+	if s := server(); s.State != "up" {
+		t.Errorf("after an upload was answered: %+v", s)
+	}
+	release, err := a.queue.acquire(context.Background(), prioSync)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	a.queue.probeEvery, asked = 0, 0
+	if s := server(); s.State != "up" || s.Doing != "syncing" || asked != 0 {
+		t.Errorf("while uploading: %+v, asked %d times", s, asked)
 	}
 }
 

@@ -34,7 +34,8 @@ type statusSet struct {
 }
 
 type statusServer struct {
-	// State is "unset" with no address, else "up", "busy" or "away".
+	// State is "unset" with no address, "bad" with one that can't be used,
+	// else "up", "busy", "away" or "silent".
 	State string `json:"state"`
 	Since int64  `json:"since,omitempty"` // Unix seconds, for busy and away
 	Until int64  `json:"until,omitempty"` // when a busy pause ends
@@ -80,8 +81,11 @@ func (a *app) statusData() any {
 	}
 	if a.set.ASRURL == "" {
 		d.Server.State = "unset"
+		if a.set.ASRURLBad {
+			d.Server.State = "bad"
+		}
 	} else {
-		q := a.queue.state()
+		q := a.queue.look(context.Background())
 		d.Server.State, d.Server.Key = q.State, q.WantsKey
 		if !q.Since.IsZero() {
 			d.Server.Since = q.Since.Unix()
@@ -115,6 +119,13 @@ func (a *app) statusData() any {
 		d.Queue.ChecksWaiting = a.detect.waiting()
 	}
 	d.Syncs, d.Makes = a.status.recent()
+	// The page links a row to its report by this id: a check that ended
+	// before it heard anything left none.
+	for i := range d.Syncs {
+		if a.reports == nil || !a.reports.has(d.Syncs[i].SubtitleID) {
+			d.Syncs[i].SubtitleID = 0
+		}
+	}
 	// Each row's video by name; HolyArrs is asked once per title a while
 	// (titlelabel.go), and a slow answer leaves the rest unnamed.
 	ctx, cancel := context.WithTimeout(context.Background(), labelWait)

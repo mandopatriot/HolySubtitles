@@ -98,11 +98,11 @@ doesn't count. A sync stopped at the limit is tried again later (see
 `check_titles`. Title ids, separated by commas (spaces and semicolons work
 too). Saving runs each listed title once, skipping the score threshold;
 every other rule still applies. A list is run once per saved text, so
-saving the same list again doesn't run it again. A long list is queued in
-parts, so new subtitles still get their turn. On HolyArrs 1.4.0 and
-newer, a title's menu also has **Check this title's subtitles**, which
-does the same for one title (see
-[How it works](HOW-IT-WORKS.md#check-a-title-from-its-menu)).
+saving the same list again doesn't run it again; to do that, clear it,
+save, and type it in once more. A long list is queued in parts, so new
+subtitles still get their turn. On HolyArrs 1.4.0 and newer, a title's
+menu also has **Check this title's subtitles**, which does the same for
+one title (see [How it works](HOW-IT-WORKS.md#check-a-title-from-its-menu)).
 
 ## Check only
 

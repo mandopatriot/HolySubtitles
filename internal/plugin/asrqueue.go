@@ -62,6 +62,11 @@ type asrQueue struct {
 	wantsKey   bool // down, as it answers 401
 	probing    bool
 	changed    chan struct{}
+
+	// What the status page's own GET /asr found last (look): when, the error,
+	// and since when it was one.
+	lookedAt, lookSince time.Time
+	lookErr             error
 }
 
 func newASRQueue() *asrQueue { return newASRQueueWith(backoffFirst, backoffMax) }
@@ -148,6 +153,7 @@ func (q *asrQueue) wentDown(err error) {
 	defer q.mu.Unlock()
 	if !q.down {
 		q.down, q.downSince, q.wantsKey = true, time.Now(), errors.Is(err, errASRKey)
+		q.lookErr = nil // older than this
 		hint := ""
 		if q.wantsKey {
 			hint = ", which this version can't send"
@@ -378,13 +384,62 @@ func (q *asrQueue) timedOut() time.Duration {
 func (q *asrQueue) answered() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.pause = 0
+	q.pause, q.lookErr = 0, nil
+}
+
+// errASRSilent: GET /asr got no answer in the time a page has. Some servers
+// answer nothing while they work for another program.
+var errASRSilent = errors.New("no answer yet")
+
+// look is state for the status page. Only uploads notice that the server went
+// away or came back, so while none runs GET /asr is asked too, at most once
+// every probeEvery. That it is away is only shown: an upload finds out itself.
+func (q *asrQueue) look(ctx context.Context) asrState {
+	s := q.state()
+	if q.probe == nil || s.Uploading || s.State == "busy" {
+		return s
+	}
+	q.mu.Lock()
+	due := time.Since(q.lookedAt) >= q.probeEvery
+	q.mu.Unlock()
+	if due {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		err := q.probe(ctx)
+		if err == nil {
+			q.cameBack()
+		} else if ctx.Err() != nil {
+			err = errASRSilent
+		}
+		q.mu.Lock()
+		if err != nil && q.lookErr == nil {
+			q.lookSince = time.Now()
+		}
+		q.lookedAt, q.lookErr = time.Now(), err
+		q.mu.Unlock()
+		s = q.state()
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	switch {
+	case q.lookErr == errASRSilent:
+		if s.State == "up" {
+			s.State, s.Since = "silent", q.lookSince
+		}
+	case q.lookErr != nil:
+		if s.State == "up" {
+			s.State, s.Since = "away", q.lookSince
+		}
+		s.WantsKey = errors.Is(q.lookErr, errASRKey)
+	}
+	return s
 }
 
 // asrState is what the status page shows of the Whisper server.
 type asrState struct {
 	// State is "away" while uploads wait for the server to come back, "busy"
-	// while they wait out a pause after a timeout, else "up".
+	// while they wait out a pause after a timeout, else "up". look also says
+	// "silent": no upload has failed, but the server didn't answer the page.
 	State string
 	Since time.Time // when away or busy started; zero for up
 	Until time.Time // when a busy pause ends

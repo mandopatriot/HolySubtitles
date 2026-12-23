@@ -132,6 +132,7 @@ func TestVersionCount(t *testing.T) {
 func TestStatusAndReportLabels(t *testing.T) {
 	ctx := context.Background()
 	a, ft, _ := oneRig(t, siteRow())
+	a.queue.probe = nil
 	ft.kind, ft.episodes = "show", []EpisodeInfo{{ID: 77, Season: 1, Episode: 4, Name: "Undertow"}}
 	a.status.addSync(syncEntry{At: 1, TitleID: 7, FileID: 70, SubtitleID: 700, Language: "en", File: "Film.en.srt", Outcome: "left alone"})
 	d := a.statusData().(statusData)
