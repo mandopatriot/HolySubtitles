@@ -133,7 +133,7 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 		if set.Transcribe {
 			a.detect = newLangDetector(dataDir, w, q, openVideo, a.logf)
 			s := &searcher{set: set, folders: folders, tracks: newTrackCache(openVideo), wait: searchWait, logf: a.logf, detect: a.detect, gen: a.gen}
-			mk := &maker{dataDir: dataDir, folders: folders, open: openVideo, asr: w, queue: q, cache: newMadeCache(dataDir), logf: a.logf, detect: a.detect, reports: a.reports}
+			mk := &maker{dataDir: dataDir, folders: folders, open: openVideo, asr: w, server: set.ASRURL, queue: q, cache: newMadeCache(dataDir), logf: a.logf, detect: a.detect, reports: a.reports}
 			a.site = newSiteServer(ha, s, mk, a.logf, a.jobTimeout)
 			a.site.done = func(e makeEntry) { a.status.addMake(e) }
 		}
@@ -525,6 +525,7 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 		}
 		return retry
 	}
+	a.reports.noteGone(j.TitleID, files)
 	var cands []Candidate
 	if j.wholeTitle() {
 		var skipped []string

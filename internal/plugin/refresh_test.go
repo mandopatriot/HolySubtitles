@@ -152,9 +152,9 @@ func TestRefreshStopsInTime(t *testing.T) {
 		perCall time.Duration
 		last    int64
 		want    string
-	}{{0, 702, ""}, {refreshStart, 702, "so 2 more weren't started; press again for them."}, {refreshStart, 701, "so 1 more wasn't started; press again for it."}} {
+	}{{0, 702, "2 subtitles were replaced or removed since the check and left the list."}, {refreshStart, 702, "so 2 more weren't started; press again for them."}, {refreshStart, 701, "so 1 more wasn't started; press again for it."}} {
 		a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
-		for id := int64(701); id <= c.last; id++ { // no longer there, so refused
+		for id := int64(701); id <= c.last; id++ { // no longer there
 			rep := scoreRep("words", repeat(12, -2500)...)
 			rep.SubtitleID, rep.TitleID, rep.FileID, rep.File, rep.Language, rep.Kind, rep.Outcome = id, 7, id-630, "Film.en.srt", "en", "site", "left alone"
 			rep.LinesMeasured = 300
@@ -163,9 +163,76 @@ func TestRefreshStopsInTime(t *testing.T) {
 		at := a.clock()
 		a.clock = func() time.Time { at = at.Add(c.perCall); return at }
 		ans := a.refresh(context.Background(), "all")
-		if n := strings.Count(ans.Text, "Film.en.srt"); c.want == "" && n != 3 || c.want != "" && (n != 1 || !strings.Contains(ans.Text, c.want)) || len(ft.turnDowns) > 1 {
+		if strings.Count(ans.Text, "Film.en.srt") != 1 || !strings.Contains(ans.Text, c.want) || len(ft.turnDowns) > 1 {
 			t.Errorf("%v a call: %+v", c.perCall, ans)
 		}
+	}
+}
+
+// goneReport is a report scoring 0 of a subtitle of title that HolyArrs no
+// longer has.
+func goneReport(a *app, id, title int64) {
+	rep := scoreRep("words", repeat(12, -4000)...)
+	rep.SubtitleID, rep.TitleID, rep.FileID, rep.File, rep.Language, rep.Kind, rep.Outcome = id, title, id-630, fmt.Sprintf("Old %d.en.srt", id), "en", "site", "left alone"
+	rep.Fit = &reportFit{Judged: true, Flags: []string{integNoMatch}, Speech: 20}
+	a.reports.put(rep)
+}
+
+// Subtitles that are gone since their check don't keep a press from the
+// lowest that is still there, and leave the list, also after a restart. A
+// title that is gone takes its subtitles with it.
+func TestRefreshPastGone(t *testing.T) {
+	a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+	for id := int64(801); id <= 804; id++ {
+		goneReport(a, id, 7)
+	}
+	goneReport(a, 805, 404)
+	ans := a.refresh(context.Background(), "all")
+	if ans.State != "done" || len(ft.turnDowns) != 1 || !strings.Contains(ans.Text, "Turned down Film.en.srt") || !strings.Contains(ans.Text, "5 subtitles were replaced or removed") {
+		t.Errorf("%+v, turned down %v", ans, ft.turnDowns)
+	}
+	for _, s := range []*reportStore{a.reports, newReportStore(a.dataDir, t.Logf)} {
+		if l, n := s.refreshList(10); n != 0 {
+			t.Errorf("still listed: %+v", l)
+		}
+	}
+	// Only gone ones left: refused, and said why.
+	goneReport(a, 806, 7)
+	if ans := a.refresh(context.Background(), "all"); ans.State != "refused" || !strings.Contains(ans.Text, "1 subtitle was replaced or removed") {
+		t.Errorf("only gone ones: %+v", ans)
+	}
+	// HolyArrs failing says nothing about what is there.
+	goneReport(a, 807, 7)
+	ft.filesFail = true
+	if ans := a.refresh(context.Background(), "all"); ans.State != "failed" {
+		t.Errorf("HolyArrs failing: %+v", ans)
+	}
+	if _, n := a.reports.refreshList(10); n != 1 {
+		t.Errorf("%d listed after HolyArrs failed, want 1", n)
+	}
+}
+
+// Whatever HolyArrs does next with the title takes a replaced subtitle off
+// the list, though the new one is trusted and not checked. One that is back,
+// as after an undone sync, is listed again.
+func TestReplacedLeavesList(t *testing.T) {
+	score := 99
+	row := siteRow()
+	row.ID, row.Score = 705, &score
+	a, ft := refreshRig(t, Settings{RefreshList: true, ThresholdMovies: 86, ThresholdMovies14: 97}, row, false)
+	a.check = func(context.Context, Candidate, Located) error { t.Error("checked"); return nil }
+	job := Job{EventID: 5, TitleID: 7, Kind: "movie", FileID: 70, Path: "Film/Film.en.srt"}
+	if _, n := a.reports.refreshList(10); n != 1 {
+		t.Fatalf("%d listed at first", n)
+	}
+	a.runJob(context.Background(), job)
+	if l, n := a.reports.refreshList(10); n != 0 {
+		t.Errorf("still listed: %+v", l)
+	}
+	ft.row.ID = 700
+	a.runJob(context.Background(), job)
+	if _, n := a.reports.refreshList(10); n != 1 {
+		t.Errorf("%d listed with the subtitle back, want 1", n)
 	}
 }
 

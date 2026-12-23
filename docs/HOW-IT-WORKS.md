@@ -58,7 +58,9 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   track in the same file already has is never taken for an untagged one,
   since that is most likely another mix of the same dialogue. A check that
   named no language is tried again after 7 days, and one the server was too
-  busy for at the next search; checks are kept in the plugin's data folder.
+  busy for at the next search. A server that can't say it is busy only gives no
+  answer: then the check is tried again after 6 hours once, and after that
+  every 7 days. Checks are kept in the plugin's data folder.
 - **How it is written.** When HolyArrs picks an offer, the plugin sends the
   track to Whisper in pieces of about 90 seconds (with 15 seconds more on each
   side, so speech across a cut is heard whole), always with the track's
@@ -111,10 +113,20 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   a person's subtitle turns up later. The plugin never writes into your
   Library.
 - **Restarts.** Each finished piece and each finished subtitle is kept in the
-  plugin's data folder (subtitles for 7 days, at most 200 and 100 MB
-  together; the pieces of an unfinished one for 2 days after it was last
-  worked on), so a restart of the plugin or of HolyArrs picks up where it
-  stopped.
+  plugin's data folder (subtitles for 15 days, at most 200 and 100 MB
+  together; the pieces of an unfinished one for 15 days after it was last
+  worked on, at most 50 of them), so a restart of the plugin or of HolyArrs
+  picks up where it stopped. So does HolyArrs's next try after one that failed,
+  which can come a day or a week later. Pieces in which the server heard
+  nothing at all are asked for again after 2 days.
+- **Films with almost no speech.** They get no subtitle, and the plugin
+  remembers that for 15 days as long as the video and the Whisper server's
+  address stay the same.
+- **What can still go wrong.** Whisper now and then writes a scene twice, the
+  first time some seconds too early. With a server that sends no word times, a
+  short line where two pieces meet can appear twice. When parts of the audio
+  track are missing, without the file being damaged, what comes after the hole
+  is heard, and written, too early.
 
 ## Sync
 
@@ -664,8 +676,10 @@ Downloads and History, and can be moved from there. It shows:
   [Reports](#reports)). A check that ended before it heard anything has
   none, so its row has no **Report**.
 - **Could do with a refresh:** the subtitles whose [fit score](#fit-score)
-  is under 70, lowest first, leaving out checks that failed and subtitles
-  turned down or written again since: the 20 lowest, and **Show all** for up to 100. Each
+  is under 70, lowest first: the 20 lowest, and **Show all** for up to 100.
+  It leaves out checks that failed and subtitles turned down or written again
+  since. One that HolyArrs replaced or removed leaves the list the next time
+  the plugin reads its title, such as when HolyArrs saves another. Each
   shows its language, who made it (from a site, machine-made, chosen by
   hand, or written from the audio), HolyArrs's own score when it has one,
   how sure the fit score is, what took off the most points, and, on
@@ -845,7 +859,7 @@ button, if it is one of these two kinds (others stay without one):
   which names are used up.
 
 Each asks first, in place. **Refresh the lowest** does the 3 lowest that
-have a button. Before acting the plugin asks HolyArrs for the title's
+have a button, passing over any that are gone since. Before acting the plugin asks HolyArrs for the title's
 subtitles. It goes ahead only if the subtitle is still there, is the one
 it checked (or that check's sync), and is the kind the button is for. The
 file must also still hold what it held then, so a subtitle you repaired or

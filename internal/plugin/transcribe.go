@@ -182,6 +182,7 @@ type maker struct {
 	folders []Folder
 	open    func(path string) (video, io.Closer, error)
 	asr     chunkTranscriber
+	server  string // asr's address
 	queue   *asrQueue
 	cache   *madeCache
 	logf    func(format string, args ...any)
@@ -321,9 +322,13 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 		return nil, err
 	}
 	name := filepath.Base(r.Path)
+	if at, ok := m.cache.quiet(id, m.server); ok {
+		return nil, fmt.Errorf("%w in %s on %s, and the video is the same", errNoSpeech, k.Lang, at.Local().Format("2 January"))
+	}
 	var segs, left []tSeg
 	var chunks []writeChunk // for the written report
 	var dropped, fillers int
+	heard := false // anything at all, in any chunk
 	start, i, reused := int64(0), 0, 0
 	// The make's word timing, settled by the first chunk that can tell
 	// (decideWordTiming's sure) and kept from then on, a resumed make
@@ -367,6 +372,7 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 				settled = &wordTiming{lead: ch.Lead, why: ch.Timing, sure: true}
 			}
 		}
+		heard = heard || !ch.nothing()
 		dropped += countNote(ch.Notes, droppedNote)
 		fillers += countNote(ch.Notes, fillerNote)
 		chunks = append(chunks, writeChunk{StartMs: ch.Start, EndMs: ch.Next, Dropped: countNote(ch.Notes, droppedNote), Fillers: countNote(ch.Notes, fillerNote)})
@@ -379,6 +385,13 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 	body, n, lines, err := buildSRTLines(segs, dur)
 	if err != nil {
 		if errors.Is(err, errNoSpeech) {
+			// A server that heard nothing at all may be the one at fault, so
+			// only a video it heard something in is known to be quiet.
+			if heard {
+				if err := m.cache.putQuiet(id, m.server); err != nil {
+					m.logf("could not note that %s has almost no speech: %v", name, err)
+				}
+			}
 			return nil, fmt.Errorf("%w in %s (%d lines)", err, k.Lang, n)
 		}
 		return nil, err
@@ -429,7 +442,7 @@ func (m *maker) chunk(ctx context.Context, v video, t media.Track, lang string, 
 	ownEnd := start + m.piece()
 	if win.Blocks == 0 {
 		// No audio here (a gap in the track): nothing to hear.
-		return chunkFile{Start: start, Next: min(ownEnd, dur), Notes: []string{"no audio"}}, nil
+		return chunkFile{Start: start, Next: min(ownEnd, dur), Notes: []string{noAudioNote}}, nil
 	}
 	if win.Capped {
 		ownEnd = win.EndMs - chunkPadMs

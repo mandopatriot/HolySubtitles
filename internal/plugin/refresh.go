@@ -162,20 +162,27 @@ func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
 		ans.State, ans.Text = "refused", fmt.Sprintf("Nothing to refresh: only subtitles the plugin is sure score under %d are, and only ones from a site or written from the audio.", refreshActBelow)
 		return ans
 	}
-	todo = todo[:min(len(todo), n)]
 	var lines []string
-	done, refused := 0, 0
+	done, refused, gone, tried := 0, 0, 0, 0
 	for i, e := range todo {
+		if tried == n {
+			break
+		}
 		if i > 0 && a.clock().Sub(now) >= refreshStart {
-			rest := fmt.Sprintf("%d more weren't started; press again for them.", len(todo)-i)
-			if len(todo)-i == 1 {
+			waiting := min(len(todo)-i, n-tried)
+			rest := fmt.Sprintf("%d more weren't started; press again for them.", waiting)
+			if waiting == 1 {
 				rest = "1 more wasn't started; press again for it."
 			}
 			lines = append(lines, "HolyArrs was slow to answer, so "+rest)
-			todo = todo[:i]
 			break
 		}
 		text, err := a.refreshOne(ctx, e)
+		if errors.Is(err, errRefreshGone) && key == "all" {
+			gone++ // the next one takes its turn
+			continue
+		}
+		tried++
 		switch {
 		case errors.Is(err, errRefreshRefused):
 			refused++
@@ -187,13 +194,20 @@ func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
 			lines = append(lines, text)
 		}
 	}
+	if gone > 0 {
+		was := "subtitles were"
+		if gone == 1 {
+			was = "subtitle was"
+		}
+		lines = append(lines, fmt.Sprintf("%d %s replaced or removed since the check and left the list.", gone, was))
+	}
 	ans.Text = a.scrub(strings.Join(lines, " ")) // an error can hold HolyArrs's address
 	switch {
 	case a.set.CheckOnly && done > 0:
 		ans.State = "would"
 	case done > 0:
 		ans.State = "done"
-	case refused == len(todo):
+	case refused == tried:
 		ans.State = "refused"
 	default:
 		ans.State = "failed"
@@ -205,6 +219,9 @@ func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
 // that may be refreshed. Nothing was done.
 var errRefreshRefused = errors.New("left as it is")
 
+// errRefreshGone: HolyArrs doesn't have the subtitle any more.
+var errRefreshGone = fmt.Errorf("%w: it was replaced or removed since its check", errRefreshRefused)
+
 // refreshOne turns down, or writes again, the subtitle of e, after
 // checking with HolyArrs that it is still the one checked.
 func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
@@ -212,9 +229,13 @@ func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 		return "", fmt.Errorf("%w: the plugin didn't see HolyArrs save it (it notes that while Line up saved subtitles is on)", errRefreshRefused)
 	}
 	files, err := a.ha.TitleSubtitles(ctx, e.TitleID)
+	if ae := (*APIError)(nil); errors.As(err, &ae) && ae.Status == http.StatusNotFound {
+		files, err = nil, nil // the title is gone, and its subtitles with it
+	}
 	if err != nil {
 		return "", fmt.Errorf("reading the title's subtitles: %w", err)
 	}
+	a.reports.noteGone(e.TitleID, files)
 	var row *SubRow
 	video := ""
 	for _, f := range files {
@@ -226,7 +247,7 @@ func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 		}
 	}
 	if row == nil {
-		return "", fmt.Errorf("%w: it was replaced or removed since its check", errRefreshRefused)
+		return "", errRefreshGone
 	}
 	if err := a.asChecked(e, files, video, row); err != nil {
 		return "", err

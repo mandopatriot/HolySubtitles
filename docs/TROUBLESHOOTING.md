@@ -126,10 +126,13 @@ HolyArrs to have it written afresh.
 | `N words heard in both chunks around T are in neither one's lines` | Whisper heard the speech at a cut between two pieces so differently the second time that some of it wasn't written. Look at the lines around that time. |
 | `answered from a subtitle written before` | A finished subtitle was kept and served again. |
 | `no subtitle written: heard almost no speech` | No lines were heard, or a video over 20 minutes gave fewer than 10. |
+| `no subtitle written: heard almost no speech in ... on ..., and the video is the same` | The video was heard in full on that day. It is heard again 15 days after it, when HolyArrs asks, or before that once the plugin has another Whisper server address. A new model on the same server isn't noticed. |
 | `no offer: the ... container is not supported yet (MKV and WebM are)` | Only MKV, MK3D and WebM are read. |
 | `no ... offer yet from untagged track N: ...; it is being checked` | An untagged track is offered once a language check hears it. |
 | `no ... offer: the ... track runs at N kb/s, too large to send` | The track is too large per second for a 64 MiB piece. |
 | `language check of ..., track N: no language was sure enough ...; checked again after 168h0m0s` | The language check heard no clear language. It is tried again after 7 days, when a search asks for that track. |
+| `language check of ..., track N: Whisper gave no answer in time ...; checked again after ...` | The server is stuck on it, or at work for another program and can't say so. It is tried again after 6 hours, and after a second time every 7 days. |
+| `language check of ..., track N: ... the server is busy with a long job` | Another program's film came first. The next search asks again. |
 
 ## Still stuck
 

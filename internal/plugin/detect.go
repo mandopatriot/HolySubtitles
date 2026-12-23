@@ -43,7 +43,11 @@ const (
 	// Russian. Such a window counts as one that agrees or doesn't.
 	detectSureConfidence = 0.9
 	// detectRetry is when a track no check could name is checked again.
-	detectRetry     = 7 * 24 * time.Hour
+	detectRetry = 7 * 24 * time.Hour
+	// detectLateRetry is the same for a first check that got no answer in
+	// time: a server without /status may have been at work for another
+	// program. A second one in a row waits detectRetry.
+	detectLateRetry = 6 * time.Hour
 	detectMaxTracks = 4  // untagged tracks checked in one file
 	detectMaxQueued = 64 // checks waiting; more are asked again later
 	detectMaxKept   = 2000
@@ -74,6 +78,16 @@ type detection struct {
 	Lang       string  `json:"lang,omitempty"`
 	Confidence float64 `json:"confidence"`
 	At         int64   `json:"at"` // Unix seconds
+	// Late is how many checks in a row got no answer in time.
+	Late int `json:"late,omitempty"`
+}
+
+// again is when a check that named no language is made again.
+func (r detection) again() time.Duration {
+	if r.Late == 1 {
+		return detectLateRetry
+	}
+	return detectRetry
 }
 
 type detectJob struct {
@@ -116,12 +130,12 @@ func newLangDetector(dataDir string, asr detectASR, q *asrQueue, open func(strin
 }
 
 // result gives what is known of k: ok is false while no check has answered,
-// or a check that named no language is older than detectRetry.
+// or a check that named no language is due again.
 func (d *langDetector) result(k detectKey) (detection, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	r, ok := d.known[k.String()]
-	if ok && r.Lang == "" && d.now().Sub(time.Unix(r.At, 0)) > detectRetry {
+	if ok && r.Lang == "" && d.now().Sub(time.Unix(r.At, 0)) > r.again() {
 		return detection{}, false
 	}
 	return r, ok
@@ -180,6 +194,9 @@ func (d *langDetector) run(ctx context.Context) {
 			d.mu.Lock()
 			delete(d.pending, j.key.String())
 			if err == nil {
+				if r.Late > 0 {
+					r.Late += d.known[j.key.String()].Late
+				}
 				d.known[j.key.String()] = r
 				d.saveLocked()
 			}
@@ -190,6 +207,9 @@ func (d *langDetector) run(ctx context.Context) {
 			case err != nil:
 				// Not kept: the next search asks again.
 				d.logf("language check of %s, track %d: %v", j.key.Path, j.key.Track, err)
+			case r.Late > 0:
+				d.logf("language check of %s, track %d: Whisper gave no answer in time; no more windows sent, and checked again after %s",
+					j.key.Path, j.key.Track, r.again())
 			case r.Lang == "":
 				d.logf("language check of %s, track %d: no language was sure enough (%d of %d windows at %.2f or more needed); checked again after %s",
 					j.key.Path, j.key.Track, detectAgree, detectWindows, detectMinConfidence, detectRetry)
@@ -251,10 +271,8 @@ func (d *langDetector) check(ctx context.Context, j detectJob) (detection, error
 		}
 		if errors.Is(err, errASRTimeout) {
 			// The server is stuck on it: send it nothing more, and don't
-			// ask again before detectRetry, or every search would.
-			d.logf("language check of %s, track %d: Whisper gave no answer in time (%v); no more windows sent, and checked again after %s",
-				j.key.Path, j.key.Track, err, detectRetry)
-			return detection{At: d.now().Unix()}, nil
+			// ask again at once, or every search would.
+			return detection{At: d.now().Unix(), Late: 1}, nil
 		}
 		if err != nil {
 			lastErr = err
@@ -321,7 +339,10 @@ func (d *langDetector) window(ctx context.Context, name string, v video, t media
 		lang, conf, err = d.asr.DetectLanguage(withUploadName(ctx, name), f.Name())
 		return err
 	})
-	if errors.Is(err, errASRTimeout) {
+	switch {
+	case err == nil:
+		d.queue.answered()
+	case errors.Is(err, errASRTimeout) && !errors.Is(err, errASRQueued):
 		d.logf("Whisper gave no answer in time; no uploads for %s: %v", d.queue.timedOut(), err)
 	}
 	return lang, conf, err

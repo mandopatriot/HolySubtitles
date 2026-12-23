@@ -259,6 +259,10 @@ var errASRBusy = fmt.Errorf("%w", errASRTimeout)
 // failing.
 var errASRDown = fmt.Errorf("%w: the server can't be reached", ErrASR)
 
+// errASRQueued is errASRBusy for a server whose /status shows it at work for
+// another program. The next upload may go out at once, to stand in its queue.
+var errASRQueued = fmt.Errorf("%w", errASRBusy)
+
 // errASRGateway is a 429, 502, 503 or 504 from a proxy in front of the server.
 // It is errASRDown, unless GET /asr answers at once: then the server is up
 // but busy, and the upload counts as errASRBusy (asrQueue.send).
@@ -1017,7 +1021,11 @@ func (w *Whisper) DetectLanguage(ctx context.Context, path string) (string, floa
 	if w.detectLimit > 0 {
 		c.Timeout = w.detectLimit
 	}
-	body, _, err := w.postFile(ctx, &c, "/detect-language", path, false)
+	var end uploadEnd
+	body, _, err := w.postOnce(ctx, &c, "/detect-language", path, true, &end)
+	if why := end.busy.Load(); errors.Is(err, errASRTimeout) && why != nil {
+		return "", 0, fmt.Errorf("%w (%s): the server is busy with a long job (%s)", errASRQueued, c.Timeout, *why)
+	}
 	if err != nil {
 		return "", 0, err
 	}
