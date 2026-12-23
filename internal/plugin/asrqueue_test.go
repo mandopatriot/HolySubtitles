@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -443,6 +445,56 @@ func TestASRQueueCrashFreesSlot(t *testing.T) {
 	}
 }
 
+// A crash while asking whether the server is back leaves the asking to the
+// next upload, or nobody would ask again.
+func TestASRQueueCrashInProbe(t *testing.T) {
+	q := newASRQueue()
+	q.logf, q.probeEvery = t.Logf, time.Millisecond
+	q.probe = func(context.Context) error { panic("reading the answer") }
+	q.wentDown(errASRDown)
+	func() {
+		defer func() { recover() }()
+		q.waitUp(context.Background(), nil)
+	}()
+	q.probe = func(context.Context) error { return nil }
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := q.waitUp(ctx, nil); err != nil {
+		t.Errorf("the next upload: %v", err)
+	}
+}
+
+// An upload that crashes the server each time is given up after a few, as
+// one the server failed on, and the next upload goes out once it is back.
+func TestASRQueueUploadThatCrashesServer(t *testing.T) {
+	d, log := &downServer{}, &syncBuf{}
+	d.up.Store(true)
+	q := downQueue(d, log)
+	crashes := 0
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := q.send(ctx, prioDetect, nil, nil, func() error {
+		crashes++
+		d.up.Store(false)
+		time.AfterFunc(50*time.Millisecond, func() { d.up.Store(true) }) // the container starts again
+		return fmt.Errorf("%w: reading the answer: EOF", errASRLost)
+	})
+	if !errors.Is(err, errASRFailed) || errors.Is(err, errASRDown) || crashes != asrAwayMax {
+		t.Errorf("%v after %d crashes, want it given up after %d", err, crashes, asrAwayMax)
+	}
+	if n, _ := lostWindows([]WindowText{{Err: err}}); n != 1 {
+		t.Error("the window doesn't count as lost")
+	}
+	if err := q.send(ctx, prioSync, nil, nil, func() error {
+		if !d.up.Load() {
+			return errASRDown
+		}
+		return nil
+	}); err != nil {
+		t.Errorf("the next upload: %v; log %s", err, log)
+	}
+}
+
 // End to end through HolyArrs's proxy: Whisper stops mid-run, the upload
 // gets the proxy's empty 403 (or a reset), GET /asr gets it too, and the
 // upload waits and goes out when Whisper is back.
@@ -467,5 +519,64 @@ func TestASRQueueThroughStoppedProxy(t *testing.T) {
 	}
 	if l := log.String(); strings.Count(l, "went away") != 1 || strings.Count(l, "is back after") != 1 {
 		t.Errorf("log: %s", l)
+	}
+}
+
+// A server that stops cleanly (docker stop) closes its connections without
+// an answer and refuses new ones, whether it was still reading the upload
+// or working on it. The upload waits, on its job's clock standing still, and
+// goes out again when the server is back at the same address.
+func TestASRQueueThroughCleanStop(t *testing.T) {
+	for name, read := range map[string]int64{"during the upload": 1000, "during the work": 1 << 30} {
+		t.Run(name, func(t *testing.T) {
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			addr := l.Addr().String()
+			posted := make(chan struct{}, 9)
+			first := &http.Server{Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				io.CopyN(io.Discard, r.Body, read)
+				posted <- struct{}{}
+				<-r.Context().Done()
+			})}
+			go first.Serve(l)
+			fw := &fakeWhisper{t: t}
+			again := &http.Server{Handler: fw}
+			defer again.Close()
+			const limit, away = time.Second, 1300 * time.Millisecond
+			go func() {
+				<-posted
+				first.Close()
+				time.Sleep(away)
+				l, err := net.Listen("tcp", addr)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				again.Serve(l)
+			}()
+			w := newWhisper("http://" + addr)
+			w.RetryWait = 10 * time.Millisecond
+			log := &syncBuf{}
+			q := newASRQueue()
+			q.watchDown(w.Ready, func(f string, a ...any) { fmt.Fprintf(log, f+"\n", a...) })
+			q.probeEvery = 20 * time.Millisecond
+			path := windowFile(t, bytes.Repeat([]byte("mka!"), 2_000_000))
+			ctx, stop := withJobClock(context.Background(), limit)
+			defer stop()
+			var tr Transcript
+			err = q.send(ctx, prioSync, nil, nil, func() error {
+				var err error
+				tr, err = w.Transcribe(ctx, path, "")
+				return err
+			})
+			if err != nil || len(tr.Segments) == 0 {
+				t.Fatalf("%v, %d segments; log %s", err, len(tr.Segments), log)
+			}
+			if l := log.String(); strings.Count(l, "went away") != 1 || strings.Count(l, "is back after") != 1 {
+				t.Errorf("log: %s", l)
+			}
+		})
 	}
 }

@@ -413,15 +413,17 @@ func (p *pageServer) run(ctx context.Context) {
 		}
 		ans := pageFile{Status: http.StatusNotFound}
 		if j.Op == "file" && json.Unmarshal(j.Payload, &ask) == nil {
-			ans = p.ask(ctx, ask.Path)
+			if guarded(p.logf, func() error { ans = p.ask(ctx, ask.Path); return nil }) != nil {
+				ans = pageFile{Status: http.StatusInternalServerError}
+			}
 		}
 		p.answer(ctx, j.ID, ans)
 	}
 }
 
 // answer sends one file, trying again on a network or server error: HolyArrs
-// waits 10 seconds for it. A 4xx (the ask is gone, or refused) is only
-// logged.
+// waits 10 seconds for it. A 4xx (the ask is gone, or refused) but a 429 is
+// only logged.
 func (p *pageServer) answer(ctx context.Context, jobID string, f pageFile) {
 	for try := 1; ; try++ {
 		err := p.ha.answerHookJob(ctx, pagesHookPath, jobID, f, "")
@@ -429,7 +431,7 @@ func (p *pageServer) answer(ctx context.Context, jobID string, f pageFile) {
 			return
 		}
 		var ae *APIError
-		if try >= answerTries || errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 {
+		if try >= answerTries || errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 && ae.Status != http.StatusTooManyRequests {
 			p.logf("answering a status page ask: %v", err)
 			return
 		}

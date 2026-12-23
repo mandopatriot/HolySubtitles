@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -203,6 +204,39 @@ func TestDetectRunKeepRetry(t *testing.T) {
 	again.known[k.String()] = detection{Lang: "en", Confidence: 0.9, At: time.Now().Add(-detectRetry - time.Hour).Unix()}
 	if r, ok := again.result(k); !ok || r.Lang != "en" {
 		t.Errorf("found language: %+v %v", r, ok)
+	}
+}
+
+// crashDetect crashes on its first call and hears English on the others.
+type crashDetect struct{ calls atomic.Int32 }
+
+func (c *crashDetect) DetectLanguage(context.Context, string) (string, float64, error) {
+	if c.calls.Add(1) == 1 {
+		panic("in the language check")
+	}
+	return "en", 0.95, nil
+}
+
+// A crash in a language check costs that check: it names nothing, isn't
+// asked again before detectRetry, and the next one runs.
+func TestDetectCrash(t *testing.T) {
+	d, log := newTestDetector(t, &crashDetect{})
+	bad, good := detectKey{Path: "Bad.mkv", Track: 1}, detectKey{Path: "Good.mkv", Track: 1}
+	d.ask(bad, "x", engTrack())
+	d.ask(good, "x", engTrack())
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { d.run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, "both checks", func() bool { return d.waiting() == 0 })
+	if r, ok := d.result(bad); !ok || r.Lang != "" {
+		t.Errorf("the check that crashed: %+v, known %t", r, ok)
+	}
+	if r, ok := d.result(good); !ok || r.Lang != "en" {
+		t.Errorf("the next check: %+v, known %t", r, ok)
+	}
+	if !strings.Contains(log.String(), "crash: in the language check") {
+		t.Errorf("log:\n%s", log)
 	}
 }
 

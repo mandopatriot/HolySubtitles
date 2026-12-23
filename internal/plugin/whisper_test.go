@@ -74,7 +74,7 @@ func TestParseOpenSegments(t *testing.T) {
 			t.Fatalf("segment %d ends at %v, want %v", i, s.End, want)
 		}
 	}
-	kept, _, _ := ownSegments(tr, 0, 0, 90_000, -1)
+	kept, _, _ := ownSegments(tr, 0, 0, 90_000, nil)
 	srt, _, err := buildSRT(kept, 90_000)
 	for _, line := range []string{"Whole.", "Up to the next one.", "No longer than a line stays.", "By its words.", "Up to the end of the audio."} {
 		if err != nil || !strings.Contains(string(srt), line) {

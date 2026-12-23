@@ -138,8 +138,8 @@ func (a *app) menuList(ctx context.Context, id int64) checkList {
 	}
 	recent := map[int64]time.Duration{}
 	for sub, t := range a.st.MenuSubQueued {
-		if d := now.Sub(time.UnixMilli(t)); d < menuTitleGap {
-			recent[sub] = d
+		if agedUnder(menuTitleGap, t, now) {
+			recent[sub] = now.Sub(time.UnixMilli(t))
 		}
 	}
 	a.mu.Unlock()
@@ -213,7 +213,7 @@ func (a *app) menuCheckOne(ctx context.Context, title, sub int64) checkAnswer {
 	}
 	now := a.clock()
 	a.mu.Lock()
-	if t, ok := a.st.MenuSubQueued[sub]; ok && now.Sub(time.UnixMilli(t)) < menuTitleGap {
+	if t, ok := a.st.MenuSubQueued[sub]; ok && agedUnder(menuTitleGap, t, now) {
 		a.mu.Unlock()
 		return checkAnswer{"already", fmt.Sprintf("Already queued %s. The status page shows how it went.", agoWords(now.Sub(time.UnixMilli(t))))}
 	}
@@ -274,7 +274,7 @@ func (a *app) menuCheckOne(ctx context.Context, title, sub int64) checkAnswer {
 		a.st.MenuSubQueued = map[int64]int64{}
 	}
 	for k, t := range a.st.MenuSubQueued {
-		if now.Sub(time.UnixMilli(t)) >= menuTitleGap {
+		if !agedUnder(menuTitleGap, t, now) {
 			delete(a.st.MenuSubQueued, k)
 		}
 	}
@@ -291,7 +291,7 @@ func (a *app) menuCheckOne(ctx context.Context, title, sub int64) checkAnswer {
 func (a *app) menuHourLocked(now time.Time) (checkAnswer, bool) {
 	kept := a.st.MenuAsks[:0]
 	for _, t := range a.st.MenuAsks {
-		if now.Sub(time.UnixMilli(t)) < time.Hour {
+		if agedUnder(time.Hour, t, now) {
 			kept = append(kept, t)
 		}
 	}

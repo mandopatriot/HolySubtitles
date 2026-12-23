@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func touch(t *testing.T, p string) {
@@ -210,6 +211,33 @@ func TestFolderAwayTriedAgain(t *testing.T) {
 	for _, j := range []Job{one, title} {
 		if again := a.runJob(context.Background(), j); len(again) != 0 {
 			t.Errorf("in no approved folder: %s: tried again %+v", j, again)
+		}
+	}
+}
+
+// A folder that comes back just as a file is looked for in it, such as a NAS
+// that is mounted again, is never taken for one without the file.
+func TestFolderBackWhileLooking(t *testing.T) {
+	lib := filepath.Join(t.TempDir(), "movies")
+	touch(t, filepath.Join(lib, "Film/Film.mkv"))
+	touch(t, filepath.Join(lib, "Film/Film.en.srt"))
+	for i := range 3000 {
+		if err := os.Rename(lib, lib+".away"); err != nil {
+			t.Fatal(err)
+		}
+		back := make(chan error)
+		go func() { time.Sleep(time.Duration(i%50) * time.Microsecond); back <- os.Rename(lib+".away", lib) }()
+		for {
+			_, err := locate([]Folder{{"movies", lib}}, "Film/Film.mkv", "Film/Film.en.srt")
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, errFolderAway) {
+				t.Fatalf("round %d: %v", i+1, err)
+			}
+		}
+		if err := <-back; err != nil {
+			t.Fatal(err)
 		}
 	}
 }

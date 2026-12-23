@@ -56,15 +56,21 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   named no language is tried again after 7 days, and one the server was too
   busy for at the next search; checks are kept in the plugin's data folder.
 - **How it is written.** When HolyArrs picks an offer, the plugin sends the
-  track to Whisper in 90-second pieces (with 15 seconds more on each side, so
-  speech across a cut is heard whole), always with the track's language. The
-  smallest track in that language is used: by stated bitrate when every
+  track to Whisper in pieces of about 90 seconds (with 15 seconds more on each
+  side, so speech across a cut is heard whole), always with the track's
+  language. A piece ends in the widest pause Whisper heard within 7 seconds of
+  its 90-second mark. Whisper hears the speech around a cut twice and can
+  split it into other segments the second time, so one that reaches across the
+  cut adds only the words the piece before didn't have. When two or more words
+  that both pieces heard still end up in neither one's lines, the log says how
+  many and where. The smallest track in that language is used: by stated bitrate when every
   such track states one, else by codec, the usually smaller first (a lossy
-  one before a lossless one), then
-  fewer channels. When the only one the file marks as default is surround,
-  mono and stereo ones are left out first, since they are often commentaries
-  nothing else gives away. Pieces stop at 64 MiB, so a track over about 4.5 Mb/s, as
-  some lossless ones are, is sent in shorter pieces. The SRT is built from Whisper's timed segments: each line at most
+  one before a lossless one), then fewer channels. Mono and stereo ones
+  other than the only one the file marks as default are left out first, since
+  they are often commentaries nothing else gives away; when that one is mono
+  or stereo itself, it is the one used. Pieces
+  stop at 64 MiB, so a track over about 4.5 Mb/s, as some lossless ones are,
+  is sent in shorter pieces. The SRT is built from Whisper's timed segments: each line at most
   two rows of 42 characters and 7 seconds on screen, split at word timings when the
   server gives them. A line's text is always the segment's own, since
   some servers strip the words' spaces, and WhisperX leaves out one it can't
@@ -234,13 +240,16 @@ them up again (the results of language checks are kept too, for at most
 180 days, but a check still waiting isn't: the next search asks for it
 again); one cut off by the restart runs again from its start. A sync
 stopped by the time limit, by the Whisper server or HolyArrs failing (a full
-disk there, too), by a video that stopped being readable partway, or by a
-Library folder that is away or empty as it starts (a NAS that is off, say) is
-tried again by itself, after 30 minutes and then after 2 hours, and then given
+disk there, too), by a video that stopped being readable partway, by a
+Library folder that is away or empty as it starts (a NAS that is off, say), or
+while HolyArrs moves its title to another Library folder, is tried again by
+itself, after 30 minutes and then after 2 hours, and then given
 up. So is each subtitle of a long show that its check didn't reach within the
 time limit; when that leaves hundreds, they are queued 250 at a time, and none
 is dropped. A subtitle that was checked and left alone is not tried again. A video
 renamed in HolyArrs while its sync waits is still checked, under its new name.
+HolyArrs takes 600 calls a minute from a plugin; a sync that meets that limit
+waits for the next minute and goes on.
 
 ### Timing: words or phrases
 
@@ -331,9 +340,10 @@ heard in its language, and it is left alone as for sync.
 A subtitle doesn't fit the speech when:
 
 - **it ends early:** no line covers 2 or more pieces after its last line,
-  or 1 piece there that heard 60 or more words. A piece counts as covered
-  when the subtitle's words within 3 s of what was heard are at least a
-  fifth as many as the words heard.
+  or 1 piece there that heard 60 or more words. One doesn't count when
+  another piece there heard nobody: a song in long credits looks like that.
+  A piece counts as covered when the subtitle's words within 3 s of what was
+  heard are at least a fifth as many as the words heard.
 - **it is too sparse:** all its lines hold under a quarter as many words
   as were heard. A subtitle HolyArrs marks as forced is never checked this
   way, or any other way here.
@@ -350,6 +360,8 @@ A subtitle doesn't fit the speech when:
   The plugin asks HolyArrs which language the title was made in: when that
   isn't the language heard, or HolyArrs doesn't know and the video has audio
   in another language, the subtitle is left as it is, without a fit score.
+  The same goes for one that matches a little more, up to a third of the
+  segments, when too few pieces agree on a shift.
 
 Such a subtitle is not synced. The log and the status page say why, with
 the numbers. With **Turn down subtitles that don't fit the speech** on, a
@@ -436,7 +448,10 @@ refused.) Then uploads stop, the plugin tries `GET /asr` every 30 seconds
 while an upload waits, and both writing and syncing carry on as soon as it answers. The log says
 once when it went away and once when it is back. A subtitle being written
 keeps its finished pieces, and fails only if the server is still away when
-HolyArrs stops waiting for it (an hour after it asked). A server that took
+HolyArrs stops waiting for it (an hour after it asked). An upload that went
+out three times and left the server away each time is not sent again, since
+it may be what crashes it: a sync counts it as a lost window, and a subtitle
+being written fails. A server that took
 an upload and never answered is different, and so is a 429, 502, 503 or 504
 while `GET /asr` answers at once (the server is up but busy): uploads then
 pause for 5 minutes, doubling up to an hour. A subtitle being written
@@ -453,28 +468,36 @@ stops the fix in the same places. Another try would hear no more, so the
 subtitle is then left alone. A piece without any audio in it, such as after
 the end of the audio track, doesn't count.
 
-An upload gets 10 minutes to be answered (a language check's gets 3, and
-the pause follows without a look at `/status`). When that runs out, the plugin
-first reads the server's `GET /status` (Whisper Pro ASR has it) to see
-why. If the server is busy with another client's work, the upload keeps
-waiting instead of timing out, with no pause while it waits. That is when
-this upload is listed as queued behind another client's task, or when
-another client's task of at least 10 minutes of audio is running (a whole
-film sent by Bazarr, say), beside this upload or ahead of it. `/status` is
-read again every 2 minutes. The log names the other task by file name and
-length only: `Whisper server busy with a long job (Old Mill Road
-(1999).mkv, 1h44m10s of audio), waiting; this upload has waited 10m0s, at
-most 1h15m0s`.
+An upload gets 9 minutes and 40 seconds to be sent and answered, since
+HolyArrs ends a plugin's connection after 10 minutes (a language check gets 3
+minutes, and the pause follows without a look at `/status`). When that runs
+out, the plugin first reads the server's `GET /status` (Whisper Pro ASR has
+it) to see why. If the server is busy with another client's work, the plugin
+closes the connection and sends the upload again at once, with no pause in
+between. That is when this upload is listed as queued behind another client's
+task, or when another client's task of at least 10 minutes of audio is running
+(a whole film sent by Bazarr, say), beside this upload or ahead of it. The
+upload has to stand in the server's queue when that film ends: a program with a
+list sends its next one seconds later. The log names the other task by file
+name and length only: `Whisper server busy with a long job (Old Mill Road
+(1999).mkv, 1h44m10s of audio), sending it again to stay in its queue; this
+upload has waited 9m40s, at most 1h15m0s`.
 
 The wait has limits. An upload waits 75 minutes at most in all, counting
-every time it is sent. If it is still unanswered then, or the server stops
-looking busy while it still has no answer, it times out, and the usual
-pause follows. HolyArrs's hour for a subtitle being written and the
-plugin's job limit still apply. An upload is never kept waiting just for
-being slow: one the server is working on alone, an idle server, and a
-server with no `/status` (other Whisper servers) all time out at 10
-minutes as before. Only the task list at the start of `/status` is read;
-the history of finished tasks after it is never downloaded.
+every time it is sent. If it is still unanswered then, it times out, and the
+usual pause follows. Waiting can't help when more than 10 minutes of other
+clients' work is always ahead of it, such as two programs that each send film
+after film: every upload then joins the end of the queue and is ended before
+its turn. HolyArrs's hour for a subtitle being written and the plugin's job
+limit still apply.
+
+An upload is never kept waiting just for being slow. An idle server, and one
+with no `/status` (other Whisper servers), time out at 9 minutes and 40
+seconds. One that by then had nothing but this upload gets it once more, since
+the other work may just have ended, and times out if that happens again: a
+server that needs longer for one piece of two minutes is too slow for this
+plugin. Only the task list at the start of `/status` is read; the history of
+finished tasks after it is never downloaded.
 
 ## Check a title from its menu
 
@@ -488,7 +511,8 @@ page shows how each one went, and the log says
 
 - Only the button queues anything; opening or reloading the page doesn't.
 - A title already waiting or being checked isn't queued again, and one
-  queued in the last 10 minutes answers that it already was.
+  queued in the last 10 minutes answers that it already was. A check of one
+  of its subtitles alone doesn't count: **Check now** still queues them all.
 - At most 10 presses of **Check now** or **Check** an hour are taken,
   across all titles, so a page left looping can't fill the queue or keep
   the Whisper server busy. Opening the page isn't counted: it only reads

@@ -10,9 +10,10 @@ import (
 )
 
 // dubLowMatch: a subtitle that matches less of the speech than this may
-// follow another version, which its reason then says; only text. Good ones
-// matched 0.40 to 0.82, one that translates the original beside a dub 0.13.
-const dubLowMatch = 0.25
+// follow another version. Its reason then says so, and it gets no score.
+// Right ones in the language heard matched 0.36 and more, of nine that
+// translate the original beside a dub four matched 0.13 to 0.30.
+const dubLowMatch = 1.0 / 3
 
 // otherVersion says why a subtitle that matches little or none of the speech
 // may be right all the same: it may follow another version of the title than

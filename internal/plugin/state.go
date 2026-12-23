@@ -7,10 +7,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
-// maxPending is how many jobs may wait; the oldest is dropped past it.
+// maxPending is how many jobs may wait or run; the oldest waiting is dropped
+// past it.
 const maxPending = 500
 
 // Job is one piece of work: a subtitle from an event, or every subtitle of a
@@ -28,7 +30,7 @@ type Job struct {
 	SubtitleID int64 `json:"subtitle_id,omitempty"`
 	Manual     bool  `json:"manual,omitempty"`
 	// Tries is how many times this subtitle was tried before and cut off
-	// (stoppedByLimit, errFolderAway); NotBefore (Unix ms) is when it may
+	// (stoppedByLimit, errFolderAway, errMoving); NotBefore (Unix ms) is when it may
 	// run again.
 	Tries     int   `json:"tries,omitempty"`
 	NotBefore int64 `json:"not_before_ms,omitempty"`
@@ -59,10 +61,22 @@ func (j Job) String() string {
 
 // State is what the plugin keeps in its data folder between starts.
 type State struct {
-	// Highest is the highest event id handled. Lines at or below it are skipped.
-	Highest int64 `json:"highest"`
-	// CheckTitlesDone is the check_titles text that was already queued.
+	// Highest is the highest event id handled, and HighestAt when the newest
+	// one was stored, in Unix ms (readEvent).
+	Highest   int64 `json:"highest"`
+	HighestAt int64 `json:"highest_at_ms,omitempty"`
+	// seen are the ids handled in this run, and before is Highest at its
+	// start.
+	seen   map[int64]bool
+	before int64
+	// running is the app's inFlight. Running jobs stay in Pending, so a stop
+	// keeps them.
+	running map[Job]bool
+	// CheckTitlesDone is the check_titles text that was already taken up.
 	CheckTitlesDone string `json:"check_titles_done,omitempty"`
+	// CheckTitlesLeft is how many of that list's last titles still have to
+	// be queued: a long one goes in batches (recheckBatch).
+	CheckTitlesLeft int `json:"check_titles_left,omitempty"`
 	// Pending are queued jobs not finished yet, oldest first.
 	Pending []Job `json:"pending,omitempty"`
 	// Left are retries by hand that Pending had no room for, oldest first: a
@@ -100,8 +114,9 @@ type State struct {
 	RefreshActs []int64 `json:"refresh_acts,omitempty"`
 }
 
-// recheckBatch is how full the queue may get with re-checks and what is left
-// of a long title: half of it, so events still have room.
+// recheckBatch is how full the queue may get with re-checks, the
+// check_titles list and what is left of a long title: half of it, so events
+// still have room.
 const recheckBatch = maxPending / 2
 
 // maxSynced is how many synced subtitles are remembered.
@@ -167,6 +182,13 @@ func loadState(dir string) (State, error) {
 	if err := json.Unmarshal(b, &s); err != nil {
 		return State{}, fmt.Errorf("%w: %v", errBadState, err)
 	}
+	if s.HighestAt == 0 {
+		// Not kept by older versions, but the file was saved after every
+		// event it knows.
+		if fi, err := os.Stat(filepath.Join(dir, stateFile)); err == nil {
+			s.HighestAt = fi.ModTime().UnixMilli()
+		}
+	}
 	if s.SyncedBefore == 0 {
 		if fi, err := os.Stat(filepath.Join(dir, stateFile)); err == nil {
 			s.SyncedBefore = fi.ModTime().UnixMilli()
@@ -185,7 +207,8 @@ func (s State) save(dir string) error {
 	return writeFileAtomic(dir, stateFile, b)
 }
 
-// push queues j. It returns the job dropped to make room, if any.
+// push queues j. It returns the job dropped to make room, if any: the
+// oldest one that isn't running.
 func (s *State) push(j Job) (dropped *Job) {
 	for _, p := range s.Pending {
 		if p == j {
@@ -194,8 +217,9 @@ func (s *State) push(j Job) (dropped *Job) {
 	}
 	s.Pending = append(s.Pending, j)
 	if len(s.Pending) > maxPending {
-		d := s.Pending[0]
-		s.Pending = s.Pending[1:]
+		i := max(slices.IndexFunc(s.Pending, func(p Job) bool { return !s.running[p] }), 0)
+		d := s.Pending[i]
+		s.Pending = append(s.Pending[:i:i], s.Pending[i+1:]...)
 		return &d
 	}
 	return nil

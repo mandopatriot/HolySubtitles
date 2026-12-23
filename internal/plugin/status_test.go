@@ -373,6 +373,51 @@ func TestPageServerHook(t *testing.T) {
 	}
 }
 
+// A crash while a page file is made is answered as an error, and the next
+// file as usual.
+func TestPageServerCrash(t *testing.T) {
+	f := newFakePages(t)
+	ha, _ := newHolyArrs(f.srv.URL, "tok")
+	log := &syncBuf{}
+	p := newPageServer(ha, func() any { panic("in the status") }, func(format string, a ...any) { fmt.Fprintf(log, format+"\n", a...) })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); p.run(ctx) }()
+	defer func() { cancel(); <-done }()
+	if got := f.ask("j1", statusHTML); got.Status != http.StatusInternalServerError {
+		t.Errorf("status.html answered %d", got.Status)
+	}
+	if got := f.ask("j2", statusJS); got.Status != http.StatusOK {
+		t.Errorf("status.js answered %d", got.Status)
+	}
+	if !strings.Contains(log.String(), "crash: in the status") {
+		t.Errorf("log:\n%s", log)
+	}
+}
+
+// A page file's answer is sent again after a 429, as after a 5xx, and not
+// after another 4xx.
+func TestPageAnswerTries(t *testing.T) {
+	for status, want := range map[int]int32{http.StatusTooManyRequests: 2, http.StatusBadGateway: 2, http.StatusNotFound: 1} {
+		var posts atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if posts.Add(1) == 1 {
+				w.WriteHeader(status)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		ha, _ := newHolyArrs(srv.URL, "tok")
+		p := newPageServer(ha, nil, t.Logf)
+		p.answerWait = time.Millisecond
+		p.answer(context.Background(), "j1", pageFile{Status: http.StatusOK})
+		if posts.Load() != want {
+			t.Errorf("after a %d it was sent %d times, want %d", status, posts.Load(), want)
+		}
+		srv.Close()
+	}
+}
+
 func TestASRState(t *testing.T) {
 	q := newASRQueueWith(time.Minute, time.Hour)
 	if s := q.state(); s.State != "up" || s.Uploading || !s.Since.IsZero() {

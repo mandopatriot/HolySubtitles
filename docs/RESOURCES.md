@@ -26,7 +26,10 @@ windows, up to 12 more where pieces disagree, and the probes that place a
 break. A 90-second window of real speech is a few hundred words, about
 20 KB, so even 4 syncs at once (**Sync jobs at once**) keep a few MB. Only a
 broken server answering with thousands of words per window could go past
-the cap; HolyArrs then stops the plugin and starts it again. The plugin
+the cap; HolyArrs then stops the plugin and starts it again. HolyArrs's
+list of a title's subtitles is read whole, usually well under 1 MB; a show
+of over a thousand episodes with dozens of subtitle tracks in each takes
+about 20 MB, and one over 64 MiB is refused. The plugin
 keeps its own memory target at 256 MiB, below the cap, so it collects
 garbage well before reaching it.
 

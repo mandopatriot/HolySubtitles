@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -118,12 +119,37 @@ func TestBusyWith(t *testing.T) {
 
 // busyServer answers /asr after answerAfter, and /status with what
 // status(ours) gives (404 when it is nil). ours is the uploaded file's name.
+// With films, it is busy with someone else's film at those times, counted from
+// its first upload: an upload is answered once none runs, and /status lists
+// both. Like HolyArrs's proxy, it ends a connection cutAfter it began.
 type busyServer struct {
-	answerAfter time.Duration
-	status      func(ours string) (string, bool)
-	statusCalls atomic.Int32
-	mu          sync.Mutex
-	ours        string
+	answerAfter, cutAfter time.Duration
+	status                func(ours string) (string, bool)
+	films                 [][2]time.Duration
+	statusCalls           atomic.Int32
+	mu                    sync.Mutex
+	ours                  string
+	began                 time.Time
+	uploads, open         int
+}
+
+func (s *busyServer) filmRuns() bool {
+	at := time.Since(s.began)
+	return slices.ContainsFunc(s.films, func(f [2]time.Duration) bool { return at >= f[0] && at < f[1] })
+}
+
+func (s *busyServer) listed(ours string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ts []map[string]any
+	mine := "active"
+	if s.filmRuns() {
+		ts, mine = append(ts, task("Old Mill Road (1999).mkv", "active", 6250)), "queued"
+	}
+	if s.open > 0 {
+		ts = append(ts, task(ours, mine, 120))
+	}
+	return statusBody(ts, 1<<10), true
 }
 
 func (s *busyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -134,14 +160,42 @@ func (s *busyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if p, err := mr.NextPart(); err == nil {
 				s.mu.Lock()
 				s.ours = p.FileName()
+				if s.uploads++; s.uploads == 1 {
+					s.began = time.Now()
+				}
+				s.open++
 				s.mu.Unlock()
+				defer func() {
+					s.mu.Lock()
+					s.open--
+					s.mu.Unlock()
+				}()
 				io.Copy(io.Discard, p)
 			}
 		}
-		select {
-		case <-time.After(s.answerAfter):
-			io.WriteString(w, busyOK)
-		case <-r.Context().Done():
+		answer := time.After(s.answerAfter)
+		var cut <-chan time.Time
+		if s.cutAfter > 0 {
+			cut = time.After(s.cutAfter)
+		}
+		for {
+			select {
+			case <-answer:
+				s.mu.Lock()
+				waits := s.filmRuns()
+				s.mu.Unlock()
+				if waits {
+					answer = time.After(5 * time.Millisecond)
+					continue
+				}
+				io.WriteString(w, busyOK)
+			case <-cut:
+				if c, _, err := w.(http.Hijacker).Hijack(); err == nil {
+					c.Close()
+				}
+			case <-r.Context().Done():
+			}
+			return
 		}
 	case "/status":
 		s.statusCalls.Add(1)
@@ -163,15 +217,15 @@ func (s *busyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// busyWhisper is a Whisper for srv with a 100 ms upload limit, /status read
-// again every 50 ms, and at most max of waiting; logs gathers its log.
+// busyWhisper is a Whisper for srv with a 100 ms upload limit and at most max
+// of waiting; logs gathers its log.
 func busyWhisper(t *testing.T, srv *busyServer, max time.Duration) (*Whisper, *[]string, *sync.Mutex) {
 	hs := httptest.NewServer(srv)
 	t.Cleanup(hs.Close)
 	w := newWhisper(hs.URL)
 	w.HTTP.Timeout = 100 * time.Millisecond
 	w.RetryWait = time.Millisecond
-	w.busyMax, w.busyEvery = max, 50*time.Millisecond
+	w.busyMax = max
 	var mu sync.Mutex
 	var logs []string
 	w.Logf = func(f string, a ...any) {
@@ -186,10 +240,17 @@ func queuedBehindFilm(ours string) (string, bool) {
 	return statusBody([]map[string]any{task("Old Mill Road (1999).mkv", "active", 6250), task(ours, "queued", 120)}, 200<<10), true
 }
 
-// Queued behind another client's film, the upload waits past its limit
-// and is answered, with one log line naming the film by name and length.
+// ms2 is from..to in ms.
+func ms2(from, to int) [2]time.Duration {
+	return [2]time.Duration{time.Duration(from) * time.Millisecond, time.Duration(to) * time.Millisecond}
+}
+
+// Behind another client's film, the plugin hangs up before HolyArrs's proxy
+// does and sends the upload again at once, until the film is done, with a log
+// line each time naming it by name and length.
 func TestUploadWaitsWhileServerBusy(t *testing.T) {
-	srv := &busyServer{answerAfter: 400 * time.Millisecond, status: queuedBehindFilm}
+	srv := &busyServer{answerAfter: 10 * time.Millisecond, cutAfter: 180 * time.Millisecond, films: [][2]time.Duration{ms2(0, 250)}}
+	srv.status = srv.listed
 	w, logs, mu := busyWhisper(t, srv, 5*time.Second)
 	tr, err := w.Transcribe(withUploadName(context.Background(), "window at 01:33:00"), windowFile(t, []byte("mka")), "en")
 	if err != nil || len(tr.Segments) != 1 {
@@ -197,16 +258,30 @@ func TestUploadWaitsWhileServerBusy(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(*logs) != 1 || !strings.Contains((*logs)[0], "window at 01:33:00: Whisper server busy with a long job (Old Mill Road (1999).mkv, 1h44m10s of audio), waiting") {
-		t.Errorf("log %q", *logs)
+	if srv.uploads != 3 || len(*logs) != 2 || srv.statusCalls.Load() != 2 {
+		t.Errorf("%d uploads, %d reads of /status, log %q; want 3, 2 and 2 lines", srv.uploads, srv.statusCalls.Load(), *logs)
 	}
 	for _, l := range *logs {
+		if !strings.Contains(l, "window at 01:33:00: Whisper server busy with a long job (Old Mill Road (1999).mkv, 1h44m10s of audio), sending it again") {
+			t.Errorf("log %q", l)
+		}
 		if strings.Contains(l, "10.1.1.9") || strings.Contains(l, "python") {
 			t.Errorf("log names the other client: %q", l)
 		}
 	}
-	if n := srv.statusCalls.Load(); n < 2 {
-		t.Errorf("/status read %d times; want it read again while waiting", n)
+}
+
+// A server that can't finish an upload on its own in time, twice, is named as
+// such.
+func TestUploadTooSlow(t *testing.T) {
+	srv := &busyServer{answerAfter: time.Minute, cutAfter: 180 * time.Millisecond}
+	srv.status = srv.listed
+	w, logs, mu := busyWhisper(t, srv, 5*time.Second)
+	_, err := w.Transcribe(withUploadName(context.Background(), "window at 01:33:00"), windowFile(t, []byte("mka")), "en")
+	mu.Lock()
+	defer mu.Unlock()
+	if !errors.Is(err, errASRTimeout) || srv.uploads != 2 || len(*logs) != 1 || !strings.Contains((*logs)[0], "window at 01:33:00: the Whisper server had nothing else to do and didn't finish this upload within 100ms, twice") {
+		t.Errorf("%v after %d uploads, log %q", err, srv.uploads, *logs)
 	}
 }
 
@@ -342,5 +417,30 @@ func TestDetectLanguageDoesNotWait(t *testing.T) {
 	_, _, err := w.DetectLanguage(context.Background(), windowFile(t, []byte("mka")))
 	if !errors.Is(err, errASRTimeout) || time.Since(start) > 2*time.Second || srv.statusCalls.Load() != 0 {
 		t.Errorf("%v after %s, /status read %d times", err, time.Since(start), srv.statusCalls.Load())
+	}
+}
+
+type crashing struct{}
+
+func (crashing) RoundTrip(*http.Request) (*http.Response, error) { panic("reading the status") }
+
+// A crash while reading /status, in the timer's goroutine, ends the upload at
+// its limit and not the plugin.
+func TestWatchUploadCrash(t *testing.T) {
+	log := &syncBuf{}
+	w := newWhisper("http://whisper.test")
+	w.HTTP = &http.Client{Transport: crashing{}}
+	w.Logf = func(f string, a ...any) { fmt.Fprintf(log, f+"\n", a...) }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var end uploadEnd
+	defer w.watchUpload(ctx, cancel, &end, time.Millisecond, "a.wav")()
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the upload goes on")
+	}
+	if !end.expired.Load() || end.busy.Load() != nil || !strings.Contains(log.String(), "crash: reading the status") {
+		t.Errorf("expired %v, busy %v, log %q", end.expired.Load(), end.busy.Load(), log)
 	}
 }

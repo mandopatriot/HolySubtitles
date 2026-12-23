@@ -20,6 +20,23 @@ type HolyArrs struct {
 	Base  string // HOLYARRS_PLUGIN_TARGET, e.g. http://127.0.0.1:6262
 	Token string // HOLYARRS_PLUGIN_TOKEN, new at each start
 	HTTP  *http.Client
+	// waits: a call over HolyArrs's limit waits for its turn (patient).
+	waits bool
+}
+
+// HolyArrs takes 600 calls a minute from a plugin and answers any more with
+// a 429 before it does anything, so such a call can be sent again: every
+// limitWait, for a little over the minute.
+var limitWait = 5 * time.Second
+
+const limitTries = 14
+
+// patient is h for the work in the queue. Pages go without it: HolyArrs
+// waits 10 seconds for one.
+func (h *HolyArrs) patient() *HolyArrs {
+	p := *h
+	p.waits = true
+	return &p
 }
 
 // newHolyArrs checks the target address. HolyArrs is reached directly: the
@@ -108,17 +125,41 @@ func (e *APIError) Error() string { return fmt.Sprintf("HolyArrs answered %d: %s
 var errHolyArrsAway = errors.New("HolyArrs can't be reached")
 
 // holyArrsFailing says whether err is HolyArrs failing for now (no answer, a
-// 429 or a 5xx, as while it restarts), so the same call may work later. Any
-// other 4xx is its answer, and final, but for some 400s of Sync.
+// 429 or a 5xx, as while it restarts), so the same call may work later. A 401
+// too: HolyArrs ends the plugin's token just before it stops the plugin, and
+// the next start has a new one. Any other 4xx is its answer, and final, but
+// for some 400s of Sync.
 func holyArrsFailing(err error) bool {
 	var ae *APIError
 	if errors.As(err, &ae) {
-		return ae.passing || ae.Status == http.StatusTooManyRequests || ae.Status >= 500
+		return ae.passing || ae.Status == http.StatusUnauthorized || ae.Status == http.StatusTooManyRequests || ae.Status >= 500
 	}
 	return errors.Is(err, errHolyArrsAway)
 }
 
-func (h *HolyArrs) do(ctx context.Context, method, path string, body io.Reader, out any) error {
+// answerMax is the longest answer read. The subtitles of a title come in one
+// answer, with every track inside its videos: a long show with dozens of
+// tracks in each episode takes 20 MiB.
+const answerMax = 64 << 20
+
+func (h *HolyArrs) do(ctx context.Context, method, path string, body io.ReadSeeker, out any) error {
+	for try := 1; ; try++ {
+		err := h.send(ctx, method, path, body, out)
+		var ae *APIError
+		if !h.waits || try == limitTries || !errors.As(err, &ae) || ae.Status != http.StatusTooManyRequests {
+			return err
+		}
+		sleepCtx(ctx, limitWait)
+		if ctx.Err() != nil {
+			return err
+		}
+		if body != nil {
+			_, _ = body.Seek(0, io.SeekStart)
+		}
+	}
+}
+
+func (h *HolyArrs) send(ctx context.Context, method, path string, body io.ReadSeeker, out any) error {
 	req, err := http.NewRequestWithContext(ctx, method, h.Base+path, body)
 	if err != nil {
 		return err
@@ -133,9 +174,12 @@ func (h *HolyArrs) do(ctx context.Context, method, path string, body io.Reader, 
 		return fmt.Errorf("%w: %w", errHolyArrsAway, err)
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, answerMax+1))
 	if err != nil {
 		return fmt.Errorf("%w: %w", errHolyArrsAway, err)
+	}
+	if len(b) > answerMax {
+		return fmt.Errorf("the answer to %s %s is over %d MiB", method, path, answerMax>>20)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		var e struct {

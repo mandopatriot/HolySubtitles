@@ -166,6 +166,38 @@ func TestRunStopKeepsJobQueued(t *testing.T) {
 	}
 }
 
+// A stop right after a start, or while events come in: the ones HolyArrs
+// already sent are queued for the next start.
+func TestRunStopKeepsEventsSent(t *testing.T) {
+	dir := t.TempDir()
+	a, _ := testApp(t, readySettings(), dir)
+	a.check = func(context.Context, Candidate, Located) error { t.Error("checked while stopping"); return nil }
+	ctx, stop := context.WithCancel(context.Background())
+	stop() // SIGTERM, while Main still asked whether Whisper is ready
+	if err := a.run(ctx, strings.NewReader(movieLine+strings.Replace(movieLine, "5120", "5121", 1))); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := loadState(dir); len(st.Pending) != 2 || st.Highest != 5121 {
+		t.Errorf("after the stop: %+v; want both events queued", st)
+	}
+}
+
+// A sync that went through while the plugin stopped is on the status page.
+func TestRunStopShowsSynced(t *testing.T) {
+	a, _ := testApp(t, readySettings(), t.TempDir())
+	ctx, stop := context.WithCancel(context.Background())
+	a.check = func(ctx context.Context, _ Candidate, _ Located) error {
+		stop()
+		out := outcomeOf(ctx)
+		out.Synced, out.NowID = true, 9002
+		return nil
+	}
+	a.runJob(ctx, Job{EventID: 5120, TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).en.srt"})
+	if s, _ := a.status.recent(); len(s) != 1 || s[0].Outcome != "synced" {
+		t.Errorf("syncs: %+v", s)
+	}
+}
+
 // TestStopEndsWorkers guards the 2026-11-25 OOM: after a stop, a worker took
 // the same queued job again and again, logging each try, until the test
 // process held 7 GB. A stop must end run promptly with one try only.
@@ -326,6 +358,45 @@ func TestRunJobTimeoutRetries(t *testing.T) {
 		t.Errorf("%d tries, want 3", len(at))
 	}
 	mu.Unlock()
+}
+
+// The time a sync waits for a server that is away doesn't count toward its
+// time limit: it carries on once the server is back, on its first try, with
+// the rest of its time. The limit still ends it after that.
+func TestRunJobClockStopsWhileAway(t *testing.T) {
+	a, log := testApp(t, readySettings(), t.TempDir())
+	a.jobTimeout = 300 * time.Millisecond
+	a.retryWaits = []time.Duration{time.Hour, time.Hour}
+	d := &downServer{}
+	q := downQueue(d, log)
+	const away = 900 * time.Millisecond
+	time.AfterFunc(away, func() { d.up.Store(true) })
+	started := time.Now()
+	sent := make(chan error, 1)
+	ended := make(chan time.Duration, 1)
+	a.check = func(ctx context.Context, c Candidate, loc Located) error {
+		sent <- q.send(ctx, prioSync, nil, nil, func() error {
+			if !d.up.Load() {
+				return fmt.Errorf("%w (dial tcp: connection refused)", errASRDown)
+			}
+			return nil
+		})
+		<-ctx.Done() // stuck from here on
+		ended <- time.Since(started)
+		return ctx.Err()
+	}
+	stop := startApp(t, a, movieLine)
+	defer stop()
+	if err := <-sent; err != nil {
+		t.Fatalf("the upload after the outage: %v\n%s", err, log)
+	}
+	if after := <-ended; after < away+200*time.Millisecond || after > away+2*time.Second {
+		t.Errorf("stopped after %s, want its 300 ms on top of the %s the server was away\n%s", after, away, log)
+	}
+	waitFor(t, "the time limit to be logged", func() bool { return strings.Contains(log.String(), "stopped at the time limit of 300ms") })
+	if n := strings.Count(log.String(), "stopped at the time limit of 300ms"); n != 1 {
+		t.Errorf("stopped %d times, want once\n%s", n, log)
+	}
 }
 
 // A Whisper timeout queues a retry in state.json; it survives a restart

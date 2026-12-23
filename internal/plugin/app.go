@@ -101,6 +101,7 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 	a := &app{dataDir: dataDir, set: set, ha: ha, folders: folders, out: out,
 		st: st, inFlight: map[Job]bool{}, wake: make(chan struct{}, 1), retryWaits: retryWaits, clock: time.Now,
 		jobTimeout: time.Duration(set.JobTimeoutMinutes) * time.Minute}
+	a.st.running = a.inFlight
 	// One queue for every upload: sync and transcription never reach the
 	// server at once.
 	q := newASRQueue()
@@ -171,20 +172,30 @@ func (a *app) poke() {
 func (a *app) queueCheckTitles() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.set.CheckTitlesRaw == "" || a.set.CheckTitlesRaw == a.st.CheckTitlesDone {
-		return
-	}
-	if !a.set.Sync {
-		fmt.Fprintln(a.out, "check_titles: sync is off; nothing queued")
-		return
-	}
-	for _, id := range a.set.CheckTitles {
-		if d := a.st.push(Job{TitleID: id, Manual: true}); d != nil {
-			fmt.Fprintf(a.out, "queue full: dropped %s\n", d)
+	if a.set.CheckTitlesRaw != "" && a.set.CheckTitlesRaw != a.st.CheckTitlesDone {
+		if !a.set.Sync {
+			fmt.Fprintln(a.out, "check_titles: sync is off; nothing queued")
+			return
 		}
+		a.st.CheckTitlesDone, a.st.CheckTitlesLeft = a.set.CheckTitlesRaw, len(a.set.CheckTitles)
+		fmt.Fprintf(a.out, "check_titles: queued %d titles\n", len(a.set.CheckTitles))
+		a.saveLocked()
 	}
-	a.st.CheckTitlesDone = a.set.CheckTitlesRaw
-	fmt.Fprintf(a.out, "check_titles: queued %d titles\n", len(a.set.CheckTitles))
+	a.queueTitlesLeftLocked()
+}
+
+// queueTitlesLeftLocked queues what is left of the check_titles list while
+// the queue is under recheckBatch; finish calls it again as jobs end. a.mu
+// must be held.
+func (a *app) queueTitlesLeftLocked() {
+	left := min(a.st.CheckTitlesLeft, len(a.set.CheckTitles))
+	if left == 0 || !a.set.Sync {
+		return
+	}
+	for ; left > 0 && len(a.st.Pending) < recheckBatch; left-- {
+		a.st.push(Job{TitleID: a.set.CheckTitles[len(a.set.CheckTitles)-left], Manual: true})
+	}
+	a.st.CheckTitlesLeft = left
 	a.saveLocked()
 }
 
@@ -294,7 +305,7 @@ func (a *app) handleLine(raw []byte) {
 }
 
 // A sync that was cut off (stoppedByLimit), or whose Library folder was away
-// (errFolderAway), is tried again by itself, at most maxRetries times, after
+// or title being moved (errFolderAway, errMoving), is tried again by itself, at most maxRetries times, after
 // each wait in retryWaits.
 const maxRetries = 2
 
@@ -310,7 +321,8 @@ func (a *app) next() (j Job, ok bool, wait time.Duration) {
 		if a.inFlight[j] || a.fileRunning(j) {
 			continue
 		}
-		if d := j.NotBefore - now; d > 0 {
+		// Longer than any retry waits: the clock was put back.
+		if d := j.NotBefore - now; d > 0 && d <= retryWaits[maxRetries-1].Milliseconds() {
 			if wait == 0 || time.Duration(d)*time.Millisecond < wait {
 				wait = time.Duration(d) * time.Millisecond
 			}
@@ -345,10 +357,12 @@ func (a *app) finish(j Job, stopped bool, retries []Job) {
 	}
 	a.st.done(j)
 	a.queueLeftLocked()
+	a.queueTitlesLeftLocked()
 	a.queueRechecksLocked()
 	for _, r := range retries {
-		r.Tries = j.Tries + 1
-		if a.lastTry(j) {
+		last := a.lastTry(r)
+		r.Tries++
+		if last {
 			fmt.Fprintf(a.out, "%s: not tried again, after %d retries\n", r, maxRetries)
 			continue
 		}
@@ -409,7 +423,7 @@ func (a *app) worker(ctx context.Context) {
 			}
 			continue
 		}
-		jctx, cancel := context.WithTimeout(ctx, a.jobTimeout)
+		jctx, cancel := withJobClock(ctx, a.jobTimeout)
 		var retries []Job
 		if err := a.guarded(func() error { retries = a.runJob(jctx, j); return nil }); err != nil {
 			a.logf("%s: %v", j, err)
@@ -438,9 +452,14 @@ func stoppedByLimit(ctx context.Context, err error) bool {
 	return errors.Is(err, errASRTimeout) || errors.Is(err, errCutOff) || holyArrsFailing(err) || diskError(err) || errors.Is(ctx.Err(), context.DeadlineExceeded)
 }
 
-// retryOf is the job that tries c again by itself.
+// retryOf is the job that tries c again by itself. The tries of a whole title
+// were at reading it, not at c.
 func retryOf(j Job, c Candidate) Job {
-	return Job{EventID: j.EventID, TitleID: j.TitleID, Kind: j.Kind, FileID: c.FileID, Path: c.SubRel, SubtitleID: c.SubtitleID, Manual: j.Manual, Tries: j.Tries, Again: j.Again}
+	r := Job{EventID: j.EventID, TitleID: j.TitleID, Kind: j.Kind, FileID: c.FileID, Path: c.SubRel, SubtitleID: c.SubtitleID, Manual: j.Manual, Tries: j.Tries, Again: j.Again}
+	if j.wholeTitle() {
+		r.Tries = 0
+	}
+	return r
 }
 
 var errCrashed = errors.New("dropped after a crash in the plugin; the log has the cause, please report it")
@@ -448,10 +467,13 @@ var errCrashed = errors.New("dropped after a crash in the plugin; the log has th
 // guarded runs do, and turns a crash in it into errCrashed: it costs one job,
 // not the plugin. HolyArrs turns a crashed plugin off, and the job, still in
 // the queue, would crash the next start as well.
-func (a *app) guarded(do func() error) (err error) {
+func (a *app) guarded(do func() error) error { return guarded(a.logf, do) }
+
+// guarded is app.guarded for work outside the sync queue.
+func guarded(logf func(string, ...any), do func() error) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			a.logf("crash: %v\n%s", p, debug.Stack())
+			logf("crash: %v\n%s", p, debug.Stack())
 			err = errCrashed
 		}
 	}()
@@ -461,7 +483,7 @@ func (a *app) guarded(do func() error) (err error) {
 // runJob picks, locates and checks the subtitles of one job. It returns the
 // jobs to try again: subtitles that were cut off or whose folder is away.
 func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
-	files, err := a.ha.TitleSubtitles(ctx, j.TitleID)
+	files, err := a.ha.patient().TitleSubtitles(ctx, j.TitleID)
 	if err != nil {
 		a.logf("%s: %v", j, err)
 		if stoppedByLimit(ctx, err) {
@@ -485,7 +507,8 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 		}
 		cands = []Candidate{c}
 	}
-	var away []Job // retries of subtitles in a folder that is away
+	var away []Job      // retries of subtitles in a folder that is away, or being moved
+	var awayGave func() // the row for when it isn't tried again
 	found := false
 	for _, c := range cands {
 		if ctx.Err() != nil {
@@ -504,12 +527,14 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 				e.Outcome, e.Note = "left alone", scrubPaths(e.Note, c.SubRel, c.VideoRel)
 				a.status.addSync(e)
 				a.reports.remove(c.SubtitleID) // it may be of the other copy
-			case errors.Is(err, errFolderAway):
-				away = append(away, retryOf(j, c))
-				if a.lastTry(j) && len(away) == 1 { // one row is enough for a title
-					e.Note = a.giveUp(j, scrubPaths(e.Note, c.SubRel, c.VideoRel))
-					a.status.addSync(e)
+			case errors.Is(err, errFolderAway), errors.Is(err, errMoving):
+				if len(away) == 0 { // one row is enough for a title
+					awayGave = func() {
+						e.Note = a.giveUp(j, scrubPaths(e.Note, c.SubRel, c.VideoRel))
+						a.status.addSync(e)
+					}
 				}
+				away = append(away, retryOf(j, c))
 			}
 			continue
 		}
@@ -524,11 +549,15 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 			out = &syncOutcome{} // half filled
 		}
 		// A check cut off by the plugin stopping stays queued and isn't
-		// recorded; one stopped by the time limit is, as failed.
-		if !errors.Is(ctx.Err(), context.Canceled) {
+		// recorded, unless its sync still went through; one stopped by the
+		// time limit is, as failed.
+		if !errors.Is(ctx.Err(), context.Canceled) || out.Synced {
 			e := syncEntryFor(c, out, err, time.Now())
 			if err != nil && !errors.Is(err, errCrashed) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				e.Outcome, e.Note = "failed", fmt.Sprintf("stopped at the time limit of %s; tried again later unless it was the last try", a.jobTimeout)
+				e.Outcome, e.Note = "failed", fmt.Sprintf("stopped at the time limit of %s", a.jobTimeout)
+			}
+			if err != nil && stoppedByLimit(ctx, err) {
+				e.Note = a.giveUp(retryOf(j, c), e.Note)
 			}
 			e.Note = scrubPaths(e.Note, c.SubRel, c.VideoRel)
 			a.status.addSync(e)
@@ -547,12 +576,22 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 		}
 	}
 	if len(away) > 0 && !found {
+		if a.lastTry(j) {
+			awayGave()
+		}
 		return []Job{j} // a title stays one job in the queue
 	}
 	return append(retry, away...)
 }
 
-// run reads events from r and runs jobs until r ends or ctx is done.
+// stopRead is how long a stop goes on reading events, within the 5 seconds
+// HolyArrs gives the plugin to end. It closes the stream before it sends the
+// stop, so what is left there ends sooner.
+const stopRead = time.Second
+
+// run reads events from r and runs jobs until r ends or ctx is done. The
+// events already sent are still read and queued then: HolyArrs counts them
+// as delivered and doesn't send them again.
 func (a *app) run(ctx context.Context, r io.Reader) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -588,13 +627,15 @@ func (a *app) run(ctx context.Context, r io.Reader) error {
 		err  error
 	}
 	lines := make(chan read)
+	ended := make(chan struct{})
+	defer close(ended)
 	go func() {
 		br := bufio.NewReader(r)
 		for {
 			b, err := br.ReadBytes('\n')
 			select {
 			case lines <- read{b, err}:
-			case <-ctx.Done():
+			case <-ended:
 				return
 			}
 			if err != nil {
@@ -603,10 +644,13 @@ func (a *app) run(ctx context.Context, r io.Reader) error {
 		}
 	}()
 	var readErr error
+	stopped, over := ctx.Done(), (<-chan time.Time)(nil)
 loop:
 	for {
 		select {
-		case <-ctx.Done():
+		case <-stopped:
+			stopped, over = nil, time.After(stopRead)
+		case <-over:
 			break loop
 		case rd := <-lines:
 			if len(rd.line) > 0 {
