@@ -683,7 +683,8 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 		}
 		if len(segs) > 1 {
 			f := fitWithBreaks(r, segs, none.anchors, none.anchors, cands, words, minShift, cues, at)
-			// Too few windows for one shift are told as that.
+			// Too few windows for one shift are told as that, and looked
+			// for (hearQuiet).
 			if len(noneSegs) > 1 || !f.TooFew {
 				return f
 			}
@@ -691,7 +692,7 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 	}
 
 	r.Usable, r.Inliers, r.Anchors = best.usable, len(best.inlierWins), len(best.anchors)
-	r.anchors, r.before = best.anchors, none.anchors
+	r.cands, r.anchors, r.before, r.words = cands, best.anchors, none.anchors, words
 	r.SpreadMs = int64(math.Round(best.spread))
 	r.OffsetMs = int64(math.Round(best.b/10) * 10)
 	if best.k != 1 {

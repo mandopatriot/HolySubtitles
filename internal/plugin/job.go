@@ -223,6 +223,9 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 			return err
 		}
 		wins = more
+		if wins, err = k.hearQuiet(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins); err != nil {
+			return err
+		}
 		// Its end windows count in the report whatever they decide.
 		if wins, err = k.hearEnds(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins); err != nil {
 			return err

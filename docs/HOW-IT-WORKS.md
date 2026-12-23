@@ -11,6 +11,7 @@ subtitle made for another cut needs.
 
 - [Subtitles written from the audio](#subtitles-written-from-the-audio)
 - [Sync](#sync)
+  - [Little speech](#little-speech)
   - [Another cut](#another-cut)
   - [Timing: words or phrases](#timing-words-or-phrases)
   - [What it checks](#what-it-checks)
@@ -119,7 +120,8 @@ pieces of the video's sound (away from the end credits; fewer for a short
 video, see below), asks your Whisper
 server what is said and when, and matches that against the subtitle's lines.
 Where neighbouring pieces disagree and one side has too few pieces to tell,
-it listens to more (see below).
+it listens to more (see [Another cut](#another-cut)). It also does in a film
+with [little speech](#little-speech).
 If the subtitle is early, late, or made for another frame rate, and the
 pieces agree, it uses HolyArrs's own Sync fix. The old file goes to the
 holding folder and History shows the change. If it is not sure, it leaves
@@ -143,6 +145,22 @@ roughly three times slower. Subtitles written from the audio don't send
 it, so they follow the server's own setting. A server that refuses the
 option gets the upload again without it, and sync sends no `clean_audio`
 from then on, until the plugin restarts.
+
+### Little speech
+
+A fix needs five pieces that hear the same shift (six for a frame-rate
+change), and three quarters of the pieces that count, those with three or
+more matched lines. In a film with little speech too few pieces may count,
+even when they agree. Where at least three agree, with that share, and only
+the number falls short, the plugin listens to one more piece at a time, at
+most four. Each goes where the subtitle has the most lines, in a stretch of
+the film where no piece has backed the shift yet, and the lines are looked
+for at the shift the others heard. It stops once enough pieces agree. If a
+new piece hears another shift, or four aren't enough, the subtitle is left
+alone.
+
+That is rare: of 47 films and episodes in testing it concerned one film.
+Such a check takes up to a third longer.
 
 ### Another cut
 
@@ -196,8 +214,8 @@ rounds at most. A part
 needs about 4½ minutes for three separate pieces, so a shorter one (such as
 a short recap) still can't be one, and its subtitle is left alone. A
 subtitle with a recap the video doesn't have is left alone too, since its
-lines would go before the start. A video whose pieces all agree is heard in
-the usual twelve.
+lines would go before the start. A video where enough pieces
+agree is heard in the usual twelve.
 
 Breaks also work together with a frame-rate change, such as a 25 fps
 subtitle of another cut: the shifts are measured after the frame-rate

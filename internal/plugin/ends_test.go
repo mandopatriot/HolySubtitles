@@ -228,7 +228,7 @@ func TestCheckSmallStepAtAnEnd(t *testing.T) {
 }
 
 // A window kept as it is backs no shift: with four others agreeing there is
-// one too few, told as for one shift.
+// one too few, told as for one shift, so that more are heard (hearQuiet).
 func TestFitKeptEndBacksNothing(t *testing.T) {
 	cues := film(43, filmMs)
 	for _, agree := range []int{4, 5} {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 
 	"whisper-subtitles/internal/media"
@@ -19,7 +20,7 @@ import (
 // heard, and again, until every run is long enough, no stretch is left that
 // holds a window without overlapping another (overlapping windows hear the
 // same lines, so they would not be separate evidence), a round's windows all
-// heard too few lines, or refineMaxWindows were added. A video whose windows agree is heard in the usual 12 only.
+// heard too few lines, or refineMaxWindows were added. A video where enough windows agree is heard in the usual 12 only.
 const (
 	refineMaxWindows = 12 // extra windows for one subtitle
 	refineMaxRounds  = 6
@@ -141,6 +142,108 @@ func (k *checker) refine(ctx context.Context, who string, v video, t media.Track
 			// nothing either.
 			return wins, nil
 		}
+	}
+	return wins, nil
+}
+
+// Windows for a film with little speech. Too few of the usual windows match
+// enough lines there, even when all that do agree. Where only their number
+// falls short, hearQuiet hears up to quietMaxWindows more, one at a time,
+// where the subtitle has many lines (quietStart), until enough agree or one
+// of them disagrees. What a fix needs stays the same.
+const (
+	quietMaxWindows = 4
+	// A window must hold this many lines with enough words to match. In
+	// testing 89% of such windows heard enough of them to count, and 27% of
+	// those with fewer; of the first, 2% heard another shift than the rest.
+	quietMinLines = 9
+)
+
+// quietStart gives where to hear one more window for r, or none unless the
+// windows heard point to one shift and only too few of them do: at least
+// breakMinWindows, with the shares a fix needs. Of the stretches between two
+// that agree (or before the first, or from the last to the end of the usual
+// windows) it takes the one with the most lines, and there the place that
+// holds the most of them, clear of every window heard. The lines are looked
+// for where the agreeing windows say they are spoken.
+func quietStart(r FitResult, cues []Cue, wins []WindowText, durMs int64) (start int64, ok bool) {
+	if !r.TooFew || len(r.Segments) > 1 || r.Inliers < breakMinWindows ||
+		float64(r.Inliers) < fitMinInlierShare*float64(r.Usable) || r.FitAfter < fitMinFitShare {
+		return 0, false
+	}
+	var ts []int64
+	for _, c := range cues {
+		if len(tokens(c.Text)) >= fitMinTokens {
+			ts = append(ts, r.scale(c.StartMs)+r.OffsetMs)
+		}
+	}
+	lines := func(lo, hi int64) (n int) {
+		for _, t := range ts {
+			if t >= lo && t < hi {
+				n++
+			}
+		}
+		return n
+	}
+	heard := windowShifts(r.anchors)
+	lo, most := int64(0), 0
+	for i, w := range wins {
+		hi := w.BaseMs
+		if m, usable := heard[i]; !usable || math.Abs(m-float64(r.OffsetMs)) > fitInlierTolMs {
+			if i < len(wins)-1 {
+				continue
+			}
+			hi += durMs
+		}
+		if n := lines(lo, hi); n > most {
+			best := quietMinLines - 1
+			for _, t := range ts {
+				st := t - saidSlackMs
+				if st < lo || st+durMs > hi || slices.ContainsFunc(wins, func(w WindowText) bool { return abs64(w.BaseMs-st) < durMs }) {
+					continue
+				}
+				if in := lines(st, st+durMs); in > best {
+					start, ok, best, most = st, true, in, n
+				}
+			}
+		}
+		lo = w.endMs(durMs)
+	}
+	return start, ok
+}
+
+// hearQuiet hears the windows quietStart gives and returns wins with them, in
+// order. It stops at one that hears another shift, since that part of the
+// video may be right as it is, and at a lost one, since the check is then
+// tried again later. One that got no answer in time ends the check. The
+// windows heard are returned with any error, for the report.
+func (k *checker) hearQuiet(ctx context.Context, who string, v video, t media.Track, lang, subLang string, durMs int64, cues []Cue, wins []WindowText) ([]WindowText, error) {
+	odd := 0 // the usual windows that disagree
+	for n := 1; n <= quietMaxWindows; n++ {
+		if lost, _ := lostWindows(wins); lost > 0 {
+			break
+		}
+		r := fitSubtitle(cues, subLang, wins)
+		if n == 1 {
+			odd = r.Usable - r.Inliers
+		}
+		st, ok := quietStart(r, cues, wins, durMs)
+		if !ok || r.Usable-r.Inliers > odd {
+			break
+		}
+		k.logf("%s: %s; further window %d where the subtitle has many lines, at %s", who, r.Reason, n, srtStamp(st))
+		w := k.window(ctx, fmt.Sprintf("%s, further window %d", who, n), v, t, st, durMs, lang)
+		if err := ctx.Err(); err != nil {
+			return wins, err
+		}
+		if errors.Is(w.Err, errASRTimeout) {
+			return wins, w.Err
+		}
+		if withoutWords(w, subLang, r.words) {
+			w.Err = errNoWords // lost, as in loseWordless
+		}
+		wins = append(wins, w)
+		sort.SliceStable(wins, func(a, b int) bool { return wins[a].BaseMs < wins[b].BaseMs })
 	}
 	return wins, nil
 }
