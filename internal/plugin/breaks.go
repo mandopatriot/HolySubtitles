@@ -768,7 +768,11 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 		// heardWins those windows, for the lines no anchor settles.
 		var heardSpans [][2]float64
 		var heardWins []WindowText
+		var quiet []WindowText // those nobody spoke in
 		for w := a.LastWin; w <= b.FirstWin; w++ {
+			if silent(wins[w]) {
+				quiet = append(quiet, wins[w])
+			}
 			switch {
 			case wins[w].Err == nil && heardIn(wins[w], subLang):
 				heardSpans = append(heardSpans, [2]float64{float64(wins[w].BaseMs), float64(wins[w].endMs(durMs))})
@@ -956,6 +960,7 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			}
 			switch {
 			case silent(w):
+				quiet = append(quiet, w)
 				k.logf("%s: heard no speech", name)
 			case noSureSpeech(w) && na+nb+len(other) == 0:
 				k.logf("%s: heard no speech in a language Whisper is sure of (%s %.2f)", name, w.Tr.Language, w.Tr.Probability)
@@ -1011,6 +1016,11 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 					firstSaidB = c
 				}
 			}
+		}
+		if n := r.unsaid(cues[lastSaidA+1:firstSaidB], quiet, a.OffsetMs, b.OffsetMs, durMs); n >= breakUnconfirmedWarn {
+			part = -1 // no fix without this break goes out instead
+			return nil, rule("break %d: no speech was heard where %d of the lines between %s and %s should be said, so nothing tells where the shift changes", s, n,
+				srtStamp(cues[lastSaidA].StartMs), srtStamp(cues[firstSaidB].StartMs))
 		}
 		from, ok := cutBetween(cues, lastSaidA, firstSaidB, a.OffsetMs, b.OffsetMs, heardA, r.scale)
 		if !ok && (lastSaidA != lastA.first || firstSaidB != firstB.first) {
@@ -1189,7 +1199,8 @@ func strayLines(side, order []int, sep float64) map[int]bool {
 }
 
 // breakUnconfirmedWarn is how many unconfirmed lines at a break get a log
-// line of their own, to check by eye.
+// line of their own, to check by eye. With as many where nobody spoke
+// (unsaid), no break is placed.
 const breakUnconfirmedWarn = 5
 
 // unconfirmedBetween counts the lines after last and before first (the last
@@ -1200,6 +1211,24 @@ func unconfirmedBetween(last, first int, saidA, saidB map[int]bool) int {
 	n := 0
 	for c := last + 1; c < first; c++ {
 		if !saidA[c] && !saidB[c] {
+			n++
+		}
+	}
+	return n
+}
+
+// unsaid counts the lines with words that lie, at shift a and at shift b, in
+// a window nobody spoke in (quiet). The server missed them, or nobody says
+// them: either way the break could go anywhere among them. Sung lines don't
+// count, since a song can come back as silence from a server that works.
+func (r FitResult) unsaid(lines []Cue, quiet []WindowText, a, b, durMs int64) (n int) {
+	in := func(c Cue, off int64) bool {
+		return slices.ContainsFunc(quiet, func(w WindowText) bool {
+			return r.scale(c.StartMs)+off >= w.BaseMs && r.scale(c.EndMs)+off <= w.endMs(durMs)
+		})
+	}
+	for _, c := range lines {
+		if len(tokenList(c.Text)) > 0 && !strings.ContainsAny(c.Text, refNotes) && in(c, a) && in(c, b) {
 			n++
 		}
 	}

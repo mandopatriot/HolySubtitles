@@ -285,7 +285,9 @@ they lead into, unless that would leave out a line heard in the audio. A line
 the plugin heard in the audio is never left out or moved by the wrong shift
 (except one or two misheard ones, below). If every place would do that, or if a
 piece in between hears three or more
-lines agreeing on a third shift, the subtitle is left alone. A line Whisper didn't
+lines agreeing on a third shift, the subtitle is left alone. It is also left alone
+when five or more lines there, songs and sound notes aside, lie where the pieces
+heard no speech at all: the shift could change anywhere among them. A line Whisper didn't
 make out can still be left out, if it falls inside a stretch where the
 subtitle has more than the video.
 

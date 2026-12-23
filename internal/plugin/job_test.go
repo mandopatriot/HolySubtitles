@@ -975,6 +975,7 @@ func TestCheckOddEnd(t *testing.T) {
 		r := newRig(t, newFakeAV(cues, c.k, c.b), cues)
 		w := hearWords(cues, filmMs, 1, c.off, "en", 31)[c.window]
 		r.av.heard[w.BaseMs] = w.Tr
+		r.av.hearAt = din // around it no line is made out
 		out := &syncOutcome{}
 		err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc)
 		if c.sync {
