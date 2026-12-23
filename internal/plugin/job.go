@@ -319,6 +319,10 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	return nil
 }
 
+// syncGrace is how long a Sync call may run on after its job was ended. A
+// stop leaves the plugin 5 seconds.
+const syncGrace = 3 * time.Second
+
 // machineNote says how far off a machine translation is and why it stays so.
 // HolyArrs replaces one as soon as it finds a subtitle a person made, but its
 // search leaves out every subtitle with a Sync fix, so a sync would keep the
@@ -337,10 +341,6 @@ func machineNote(r FitResult) string {
 	}
 	return "it needs " + need + ", but a machine translation isn't synced: HolyArrs would then keep it for good instead of one a person made. To keep it anyway, re-time it with HolyArrs's Sync fix"
 }
-
-// syncGrace is how long a Sync call may run on after its job was ended. A
-// stop leaves the plugin 5 seconds.
-const syncGrace = 3 * time.Second
 
 // misfit reports a subtitle the integrity check flagged, and turns it down
 // when turn_down_misfits is on, it doesn't match the speech or ends early,

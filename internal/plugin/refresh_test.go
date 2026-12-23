@@ -261,7 +261,7 @@ func TestReportFingerprint(t *testing.T) {
 	before := fingerprint(t, r.loc.Sub)
 	for _, only := range []bool{true, false} {
 		r.k.checkOnly = only
-		r.ft.onSync = func() { writeSRT(t, r.loc.Sub, film(4, filmMs)) }
+		r.ft.syncing = func() { writeSRT(t, r.loc.Sub, film(4, filmMs)) }
 		out := &syncOutcome{}
 		if err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc); err != nil {
 			t.Fatal(err)

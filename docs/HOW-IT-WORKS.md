@@ -63,7 +63,8 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   split it into other segments the second time, so one that reaches across the
   cut adds only the words the piece before didn't have. When two or more words
   that both pieces heard still end up in neither one's lines, the log says how
-  many and where. The smallest track in that language is used: by stated bitrate when every
+  many and where. The
+  smallest track in that language is used: by stated bitrate when every
   such track states one, else by codec, the usually smaller first (a lossy
   one before a lossless one), then fewer channels. Mono and stereo ones
   other than the only one the file marks as default are left out first, since
@@ -243,10 +244,10 @@ stopped by the time limit, by the Whisper server or HolyArrs failing (a full
 disk there, too), by a video that stopped being readable partway, by a
 Library folder that is away or empty as it starts (a NAS that is off, say), or
 while HolyArrs moves its title to another Library folder, is tried again by
-itself, after 30 minutes and then after 2 hours, and then given
-up. So is each subtitle of a long show that its check didn't reach within the
-time limit; when that leaves hundreds, they are queued 250 at a time, and none
-is dropped. A subtitle that was checked and left alone is not tried again. A video
+itself, after 30 minutes and then after 2 hours, and then given up. So is
+each subtitle of a long show that its check didn't reach within the time
+limit; when that leaves hundreds, they are queued 250 at a time, and none is
+dropped. A subtitle that was checked and left alone is not tried again. A video
 renamed in HolyArrs while its sync waits is still checked, under its new name.
 HolyArrs takes 600 calls a minute from a plugin; a sync that meets that limit
 waits for the next minute and goes on.

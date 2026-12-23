@@ -29,7 +29,8 @@ func failWith(w http.ResponseWriter, r *http.Request, status int) {
 
 // What each failure of HolyArrs does, on reading the title and on the Sync
 // call: a passing one is tried again, a 4xx is final. A 401 is a stop: the
-// token is ended first.
+// token is ended first. A 400 of Sync with an unknown reason may be a full
+// disk (TestSyncDiskErrorTriedAgain).
 func TestHolyArrsFailures(t *testing.T) {
 	for _, c := range []struct {
 		status int

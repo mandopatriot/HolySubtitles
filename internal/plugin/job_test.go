@@ -124,10 +124,8 @@ type fakeTitle struct {
 	row   SubRow
 	gets  atomic.Int32
 	syncs []string
-	// syncErr, when set, is a sync's 400 answer; onSync, when set, writes
-	// the synced file.
+	// syncErr, when set, is a sync's 400 answer.
 	syncErr string
-	onSync  func()
 	// turnDowns are the turn-down bodies; turnDownErr, when set, is
 	// answered instead.
 	turnDowns   []string
@@ -186,8 +184,8 @@ func (ft *fakeTitle) server(t *testing.T) *HolyArrs {
 				return
 			}
 			ft.syncs = append(ft.syncs, string(b))
-			if ft.onSync != nil {
-				ft.onSync()
+			if ft.syncing != nil {
+				ft.syncing()
 			}
 			nr := ft.row
 			nr.ID = 701
@@ -319,6 +317,24 @@ func TestCheckSyncsOffset(t *testing.T) {
 	}
 }
 
+// A stop or the time limit during the Sync call doesn't lose what HolyArrs
+// did: the sync is recorded as this plugin's.
+func TestCheckStoppedWhileSyncing(t *testing.T) {
+	cues := film(21, filmMs)
+	r := newRig(t, newFakeAV(cues, 1, 2500), cues)
+	var got []SyncedRow
+	r.k.synced = func(s SyncedRow) { got = append(got, s) }
+	out := &syncOutcome{}
+	ctx, stop := context.WithCancel(withOutcome(context.Background(), out))
+	r.ft.syncing = func() { stop(); time.Sleep(100 * time.Millisecond) }
+	if err := r.k.check(ctx, r.c, r.loc); err != nil || !out.Synced || out.NowID != 701 {
+		t.Errorf("%v, outcome %+v", err, out)
+	}
+	if len(got) != 1 || got[0].SubtitleID != 701 {
+		t.Errorf("recorded %+v", got)
+	}
+}
+
 // A machine translation is checked and reported, never synced: HolyArrs would
 // not replace it with a person's any more. One an earlier version synced isn't
 // synced once more either.
@@ -410,24 +426,6 @@ func TestSyncDiskErrorTriedAgain(t *testing.T) {
 		if _, err := r.k.ha.Sync(context.Background(), 700, SyncFix{OffsetMS: 1500}); err == nil || stoppedByLimit(context.Background(), err) != again {
 			t.Errorf("%q: %v; tried again should be %v", msg, err, again)
 		}
-	}
-}
-
-// A stop or the time limit during the Sync call doesn't lose what HolyArrs
-// did: the sync is recorded as this plugin's.
-func TestCheckStoppedWhileSyncing(t *testing.T) {
-	cues := film(21, filmMs)
-	r := newRig(t, newFakeAV(cues, 1, 2500), cues)
-	var got []SyncedRow
-	r.k.synced = func(s SyncedRow) { got = append(got, s) }
-	out := &syncOutcome{}
-	ctx, stop := context.WithCancel(withOutcome(context.Background(), out))
-	r.ft.onSync = func() { stop(); time.Sleep(100 * time.Millisecond) }
-	if err := r.k.check(ctx, r.c, r.loc); err != nil || !out.Synced || out.NowID != 701 {
-		t.Errorf("%v, outcome %+v", err, out)
-	}
-	if len(got) != 1 || got[0].SubtitleID != 701 {
-		t.Errorf("recorded %+v", got)
 	}
 }
 

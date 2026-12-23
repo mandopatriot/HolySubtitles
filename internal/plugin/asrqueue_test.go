@@ -411,6 +411,37 @@ func TestASRQueueLostOrForbidden(t *testing.T) {
 	}
 }
 
+// An upload that crashes the server each time is given up after a few, as
+// one the server failed on, and the next upload goes out once it is back.
+func TestASRQueueUploadThatCrashesServer(t *testing.T) {
+	d, log := &downServer{}, &syncBuf{}
+	d.up.Store(true)
+	q := downQueue(d, log)
+	crashes := 0
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := q.send(ctx, prioDetect, nil, nil, func() error {
+		crashes++
+		d.up.Store(false)
+		time.AfterFunc(50*time.Millisecond, func() { d.up.Store(true) }) // the container starts again
+		return fmt.Errorf("%w: reading the answer: EOF", errASRLost)
+	})
+	if !errors.Is(err, errASRFailed) || errors.Is(err, errASRDown) || crashes != asrAwayMax {
+		t.Errorf("%v after %d crashes, want it given up after %d", err, crashes, asrAwayMax)
+	}
+	if n, _ := lostWindows([]WindowText{{Err: err}}); n != 1 {
+		t.Error("the window doesn't count as lost")
+	}
+	if err := q.send(ctx, prioSync, nil, nil, func() error {
+		if !d.up.Load() {
+			return errASRDown
+		}
+		return nil
+	}); err != nil {
+		t.Errorf("the next upload: %v; log %s", err, log)
+	}
+}
+
 // An upload the server refuses, or fails on, says nothing about GET /asr: it
 // is returned at once, also while GET /asr fails.
 func TestASRQueueRefusedUpload(t *testing.T) {
@@ -461,37 +492,6 @@ func TestASRQueueCrashInProbe(t *testing.T) {
 	defer cancel()
 	if err := q.waitUp(ctx, nil); err != nil {
 		t.Errorf("the next upload: %v", err)
-	}
-}
-
-// An upload that crashes the server each time is given up after a few, as
-// one the server failed on, and the next upload goes out once it is back.
-func TestASRQueueUploadThatCrashesServer(t *testing.T) {
-	d, log := &downServer{}, &syncBuf{}
-	d.up.Store(true)
-	q := downQueue(d, log)
-	crashes := 0
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	err := q.send(ctx, prioDetect, nil, nil, func() error {
-		crashes++
-		d.up.Store(false)
-		time.AfterFunc(50*time.Millisecond, func() { d.up.Store(true) }) // the container starts again
-		return fmt.Errorf("%w: reading the answer: EOF", errASRLost)
-	})
-	if !errors.Is(err, errASRFailed) || errors.Is(err, errASRDown) || crashes != asrAwayMax {
-		t.Errorf("%v after %d crashes, want it given up after %d", err, crashes, asrAwayMax)
-	}
-	if n, _ := lostWindows([]WindowText{{Err: err}}); n != 1 {
-		t.Error("the window doesn't count as lost")
-	}
-	if err := q.send(ctx, prioSync, nil, nil, func() error {
-		if !d.up.Load() {
-			return errASRDown
-		}
-		return nil
-	}); err != nil {
-		t.Errorf("the next upload: %v; log %s", err, log)
 	}
 }
 
