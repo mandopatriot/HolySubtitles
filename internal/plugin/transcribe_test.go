@@ -415,20 +415,20 @@ func TestOwnSegmentsEcho(t *testing.T) {
 		{Start: sec(start + 8000), End: sec(start + 9000), Text: "   "},
 		{Start: sec(start + 700_000), End: sec(start + 701_000), Text: "next chunk's"},
 	}}
-	kept, dropped, _ := ownSegments(tr, base, start, start+chunkMs, []tSeg{{StartMs: start - 3000, EndMs: start + 4000, Text: "before the cut, rest of the last line"}})
+	kept, dropped, _ := ownSegments(tr, base, start, start+chunkMs, []tSeg{{StartMs: start - 3000, EndMs: start + 4000, Text: "before the cut, rest of the last line"}}, nil)
 	if len(kept) != 1 || kept[0].Text != "new line" || kept[0].StartMs != start+5000 || dropped != 0 {
 		t.Fatalf("kept %+v, dropped %d", kept, dropped)
 	}
 	// Past the overlap, a line starting inside the last one is kept: only
 	// the cut makes echoes.
 	tr = Transcript{Segments: []Segment{{Start: sec(start + 60_000), End: sec(start + 61_000), Text: "late"}}}
-	if kept, _, _ := ownSegments(tr, base, start, start+chunkMs, []tSeg{{StartMs: start, EndMs: start + 70_000, Text: "long"}}); len(kept) != 1 {
+	if kept, _, _ := ownSegments(tr, base, start, start+chunkMs, []tSeg{{StartMs: start, EndMs: start + 70_000, Text: "long"}}, nil); len(kept) != 1 {
 		t.Errorf("kept %+v", kept)
 	}
 	// The first chunk has nothing before it: speech right at the start is
 	// kept.
 	tr = Transcript{Segments: []Segment{{Start: 0, End: 2.5, Text: "first"}, {Start: 4, End: 6.5, Text: "second"}}}
-	if kept, _, _ := ownSegments(tr, 0, 0, chunkMs, nil); len(kept) != 2 {
+	if kept, _, _ := ownSegments(tr, 0, 0, chunkMs, nil, nil); len(kept) != 2 {
 		t.Errorf("start of the film: kept %+v", kept)
 	}
 }
@@ -465,9 +465,9 @@ func TestOwnSegmentsEdgeFiller(t *testing.T) {
 		tr := Transcript{Segments: []Segment{{Start: c.at, End: c.at + 1, Text: c.text}}}
 		// The upload starts at 75 s and owns from 90 s; the times above are
 		// past its own start.
-		kept, _, fillers := ownSegments(tr, 75_000-15_000, 75_000, 75_000+chunkMs*2, nil)
+		kept, _, fillers := ownSegments(tr, 75_000-15_000, 75_000, 75_000+chunkMs*2, nil, nil)
 		if c.at*1000+60_000 < 75_000 {
-			kept, _, fillers = ownSegments(tr, 0, 0, chunkMs*2, nil)
+			kept, _, fillers = ownSegments(tr, 0, 0, chunkMs*2, nil, nil)
 		}
 		if got := len(kept) == 0; got != c.drop || len(fillers) != map[bool]int{true: 1}[c.drop] {
 			t.Errorf("%q at %.2f s: kept %v, fillers %v, want dropped %v", c.text, c.at, kept, fillers, c.drop)

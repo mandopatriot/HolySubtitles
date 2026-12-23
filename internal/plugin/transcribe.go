@@ -491,10 +491,10 @@ func (m *maker) chunk(ctx context.Context, v video, t media.Track, lang string, 
 		ownEnd = cutInPause(tr, win.BaseMs, ownEnd, win.EndMs)
 		next = ownEnd
 	}
-	kept, dropped, fillers := ownSegments(tr, win.BaseMs, start, ownEnd, prev)
+	kept, dropped, fillers := ownSegments(tr, win.BaseMs, start, ownEnd, prev, left)
 	ch := chunkFile{Start: start, Next: next, Segs: kept, Timing: timing, Lead: lead, Settled: sure}
 	var heard []tSeg
-	for _, s := range tr.Segments {
+	for _, s := range byStart(tr.Segments) {
 		if seg := segAt(s, win.BaseMs); !notSpeech(s) && seg.Text != "" {
 			heard = append(heard, seg)
 			if seg.StartMs >= ownEnd {
@@ -575,17 +575,31 @@ func saidTo(s tSeg) int64 {
 }
 
 // ownSegments keeps the speech of one chunk: segments Whisper did not mark
-// as not speech, with text, starting in [start, ownEnd), and what is left of
-// those across the cut at start (restOf). prev is the speech kept before.
+// as not speech, with text, starting in [start, ownEnd), what is left of those
+// across the cut at start (restOf), and what the chunk before left to this one
+// though it is said before the cut (leftBehind). prev is the speech kept
+// before, and left what that chunk heard after the cut.
 // Times move from the upload's to the video's by baseMs. dropped counts the
 // not-speech segments; fillers describes each filler line dropped at a piece
 // edge.
-func ownSegments(tr Transcript, baseMs, start, ownEnd int64, prev []tSeg) (kept []tSeg, dropped int, fillers []string) {
-	before := endOf(prev)
-	for _, s := range byStart(tr.Segments) {
+func ownSegments(tr Transcript, baseMs, start, ownEnd int64, prev, left []tSeg) (kept []tSeg, dropped int, fillers []string) {
+	before, theirs := endOf(prev), wordsOfAll(left[:min(3, len(left))])
+	segs := byStart(tr.Segments)
+	for i, s := range segs {
 		seg := segAt(s, baseMs)
-		if seg.StartMs >= ownEnd || seg.StartMs < start && saidTo(seg) <= start {
-			continue // another chunk's
+		if seg.StartMs < start && saidTo(seg) <= start {
+			var next []tWord
+			for j := i + 1; j < len(segs) && len(next) == 0; j++ {
+				if !notSpeech(segs[j]) {
+					next, _ = wordsIn(segAt(segs[j], baseMs))
+				}
+			}
+			if seg, theirs = before.leftBehind(seg, next, theirs); seg.Text == "" {
+				continue // the chunk before has it
+			}
+		}
+		if seg.StartMs >= ownEnd {
+			continue // the next chunk's
 		}
 		if notSpeech(s) {
 			dropped++
@@ -660,6 +674,48 @@ func (e keptEnd) restOf(s tSeg) tSeg {
 			run, near, from = n, d, i+1
 		}
 	}
+	return s.from(words, from)
+}
+
+// leftBehind is the end of a segment before the cut that the chunk before
+// heard too, but as the first words after it: theirs, what that chunk left to
+// this one. A word that stands alone in a pause can be put at either end of
+// it. It is "" when that chunk has the segment, or didn't hear it at all. next
+// is what this chunk heard next: when that starts with the same words, they
+// are said there. The second result is what remains of theirs.
+func (e keptEnd) leftBehind(s tSeg, next, theirs []tWord) (tSeg, []tWord) {
+	same := func(a, b tWord) bool { return sameWord(a.Text, b.Text) }
+	words, _ := wordsIn(s)
+	for from, w := range words {
+		rest := words[from:]
+		n := len(rest)
+		if n > len(theirs) || !slices.EqualFunc(rest, theirs[:n], same) {
+			continue
+		}
+		if (w.StartMs+w.EndMs)/2 < e.end || theirs[0].StartMs-w.StartMs > sameWordsMs ||
+			n <= len(e.words) && slices.EqualFunc(rest, e.words[len(e.words)-n:], same) {
+			break // the last words that chunk kept, or others
+		}
+		if len(next) > 0 && same(next[0], theirs[0]) && (n == len(theirs) || !same(next[0], theirs[n])) {
+			break
+		}
+		return s.from(words, from), theirs[n:]
+	}
+	return tSeg{}, theirs
+}
+
+// wordsOfAll is the words of several segments in a row.
+func wordsOfAll(segs []tSeg) (out []tWord) {
+	for _, s := range segs {
+		ws, _ := wordsIn(s)
+		out = append(out, ws...)
+	}
+	return out
+}
+
+// from is what is left of a segment, whose words are words, from one of them
+// on. Its Text is "" when that has no word in it.
+func (s tSeg) from(words []tWord, from int) tSeg {
 	if from == 0 {
 		return s
 	}

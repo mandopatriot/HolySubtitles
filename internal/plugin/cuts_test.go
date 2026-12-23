@@ -137,8 +137,8 @@ func TestCutKeepsEveryWord(t *testing.T) {
 			}
 			a, b := hear(0, 105_000), hear(75_000, 180_000)
 			cut := cutInPause(a, 0, chunkMs, 105_000)
-			first, _, _ := ownSegments(a, 0, 0, cut, nil)
-			second, _, _ := ownSegments(b, 75_000, cut, math.MaxInt64, first)
+			first, _, _ := ownSegments(a, 0, 0, cut, nil, nil)
+			second, _, _ := ownSegments(b, 75_000, cut, math.MaxInt64, first, nil)
 			var got, want []string
 			for _, s := range append(first, second...) {
 				got = append(got, s.Text)
@@ -223,5 +223,70 @@ func TestLostWords(t *testing.T) {
 	}
 	if got := lostWords(nil, heard, nil); got != 0 {
 		t.Errorf("%d words lost, none were left", got)
+	}
+}
+
+// A word alone in a pause can be put at either end of it. When the chunk
+// before heard it after the cut and this one before it, it is this one's.
+func TestLeftBehind(t *testing.T) {
+	const cut = 90_000
+	line := func(at float64, text string) Segment {
+		s := Segment{Start: at, End: at, Text: text}
+		for _, w := range strings.Fields(text) {
+			s.End += 0.3
+			s.Words = append(s.Words, Word{Start: s.End - 0.3, End: s.End, Word: " " + w})
+		}
+		return s
+	}
+	noise := line(88, "Rain.")
+	noise.NoSpeechProb, noise.AvgLogprob = ptr(0.99), ptr(-3.0)
+	for _, c := range []struct {
+		name          string
+		before, after []Segment // the chunk before, up to the cut and after it
+		heard         []Segment
+		want          string
+	}{
+		{"alone in the pause", []Segment{line(86, "a roof of straw.")}, []Segment{line(91, "Rain. He waits by the well.")},
+			[]Segment{line(86, "a roof of straw."), line(88.4, "Rain."), line(91.4, "He waits by the well.")}, "Rain. | He waits by the well."},
+		{"two of them", []Segment{line(84, "a roof of straw.")}, []Segment{line(91, "Rain. Wind. He waits by the well.")},
+			[]Segment{line(86.5, "Rain."), line(88.4, "Wind."), line(91.4, "He waits by the well.")}, "Rain. | Wind. | He waits by the well."},
+		{"in one line with the words before", []Segment{line(86, "a roof of straw.")}, []Segment{line(91, "Rain. He waits by the well.")},
+			[]Segment{line(86.1, "a roof of straw. Rain."), line(91.4, "He waits by the well.")}, "Rain. | He waits by the well."},
+		{"nothing said after it", []Segment{line(86, "a roof of straw.")}, []Segment{line(91, "Rain.")}, []Segment{line(88.4, "Rain.")}, "Rain."},
+		{"said twice", []Segment{line(86, "a roof of straw.")}, []Segment{line(91, "Rain. Rain on the well.")},
+			[]Segment{line(88.4, "Rain."), line(91.4, "Rain on the well.")}, "Rain. | Rain on the well."},
+		{"the last word before the cut", []Segment{line(86, "It was the rain.")}, []Segment{line(91, "Rain on the well.")},
+			[]Segment{line(86.4, "It was the rain."), line(91.4, "on the well.")}, "on the well."},
+		{"both hear it after the cut", []Segment{line(86, "a roof of straw.")}, []Segment{line(91, "Rain on the well.")},
+			[]Segment{line(88.4, "Rain."), line(91.4, "Rain on the well.")}, "Rain on the well."},
+		{"only this one hears it", []Segment{line(86, "a roof of straw.")}, []Segment{line(91, "He waits by the well.")},
+			[]Segment{line(88.4, "Rain."), line(91.4, "He waits by the well.")}, "He waits by the well."},
+		{"too far apart", []Segment{line(80, "a roof of straw.")}, []Segment{line(91, "Rain. He waits by the well.")},
+			[]Segment{line(85, "Rain."), line(91.4, "He waits by the well.")}, "He waits by the well."},
+		{"not speech", []Segment{line(86, "a roof of straw.")}, []Segment{line(91, "Rain. He waits by the well.")},
+			[]Segment{noise, line(91.4, "He waits by the well.")}, "He waits by the well."},
+	} {
+		for _, timed := range []bool{true, false} {
+			segs := func(in []Segment) (out []tSeg, tr Transcript) {
+				for _, s := range in {
+					if !timed {
+						s.Words = nil
+					}
+					out, tr.Segments = append(out, segAt(s, 0)), append(tr.Segments, s)
+				}
+				return out, tr
+			}
+			prev, _ := segs(c.before)
+			left, _ := segs(c.after)
+			_, tr := segs(c.heard)
+			kept, _, _ := ownSegments(tr, 0, cut, math.MaxInt64, prev, left)
+			var got []string
+			for _, s := range kept {
+				got = append(got, s.Text)
+			}
+			if g := strings.Join(got, " | "); g != c.want {
+				t.Errorf("%s, word times %t: %q, want %q", c.name, timed, g, c.want)
+			}
+		}
 	}
 }
