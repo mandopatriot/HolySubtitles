@@ -56,7 +56,7 @@ fit.
 | `only part of it is in sync: ...` | Most of the subtitle is right, but its first or last piece hears five or more lines two seconds or more off, or some pieces hear lines over 10 minutes away, as in a subtitle for a longer cut. No fix is safe, so nothing is sent. Look for a subtitle made for this cut. |
 | `only N of M usable windows agree on the offset (need ...)` | The pieces disagree. Often a noisy or music-heavy video, or a subtitle with many unmatched lines. |
 | `only N windows have K or more matched lines (need ...)` | Too few lines matched: quiet audio, a lot of music, or the wrong subtitle. |
-| `window N, at an end of the subtitle, heard its lines ... ms off, and the fix would leave them ... ms off; ...` | The rest of the subtitle needs a shift, but its first or last piece hears another one, as when a late scene was cut and the lines after it are right already. The fix would move that end a second or more further off, and one piece is too few to fix it by, so nothing is sent. |
+| `window N, at an end of the subtitle, heard its lines ... ms off, and the fix would leave them ... ms off; ...` | The rest of the subtitle needs a shift, but its first or last piece hears another one, as when a late scene was cut and the lines after it are right already. The fix would move that end a second or more further off, and with phrase timings or a frame-rate change no break can keep it in place, so nothing is sent. |
 | `the video is too short to check: ...` | A video under 4:12 holds fewer pieces than must agree on a fix. |
 | `too little of this short video was heard to say that the new timing holds to the end: ...` | A video under 18 minutes, where more than a quarter of the lines come after the last one heard at the new timing. They may be right as they are, so nothing is sent. |
 | `only N of M windows are in the subtitle's language ...` | The subtitle's language differs from the audio, or too little speech was heard to be sure of its language; it isn't checked. |
@@ -69,6 +69,8 @@ fit.
 | `the fix would move N lines before the start` / `the breaks would move N lines before the start` | Often a subtitle with a recap the video lacks. |
 | `parts of the video are heard at different shifts, as in a subtitle made for another cut; breaks are fixed only with word timings` | The subtitle looks made for another cut, and at least half the pieces came back with phrase timings only, which place breaks too roughly, so nothing is sent. A piece heard to place or confirm a break that has none (`... came back without word timings ...`), as when a server answers again without words after a crash, places no break either: the check is tried again later, as for a lost window. A server with word timings (see [Compatibility](../README.md#compatibility)) can fix it, or replace the subtitle with one for this cut. |
 | `window N, before the first part, heard lines at ...` (or `after the last part`) / `the first N lines ...` / `the last N lines ...` / `end window at ... heard the last lines at ...` | With a break, the first or last lines would get a shift that a piece there didn't hear, or too many of them one that no piece heard. They may be right already, so nothing is sent; see [Another cut](HOW-IT-WORKS.md#another-cut). |
+| `the first N lines, up to ..., were heard at ... ms, so they are right as they are, and no break could be placed after them; the fix would move them by ... ms, so it isn't sent` | The opening is right and the lines after it are not, but the place where that changes wasn't found. The fix would move the opening away from the speech, so nothing is sent; see [Another cut](HOW-IT-WORKS.md#another-cut). |
+| `the first N lines, up to ..., were heard at ... ms, not at the first part's ... ms, and no break of their own could be placed; the fix would leave ... so it isn't sent` | The opening is heard at another shift than the lines after it, and the place where that changes wasn't found. Moving it with the rest would put too many lines wrong for what it fixes, so nothing is sent; see [Another cut](HOW-IT-WORKS.md#another-cut). |
 | `break N: ...` (such as `break N: no line near it was heard at both shifts`) | A break between two parts couldn't be placed safely, so nothing is sent; see [Another cut](HOW-IT-WORKS.md#another-cut). This differs from the `... worth checking by eye` line below, which comes with a break that was sent. |
 | `the line at ... was heard at ... but would move by ...` / `the line at ... was heard in the audio but would be left out at a break` | A heard line would end up wrong, so nothing is sent. |
 | `it needs a shift of ..., but a machine translation isn't synced: ...` | A sync would stop HolyArrs from replacing the translation with a subtitle a person made. Nothing to do, unless you want to keep it: then re-time it with HolyArrs's Sync fix. |
@@ -92,6 +94,10 @@ Other sync lines:
 - `break N from ...: ... ms to ... ms (...; K lines between them
   unconfirmed)`: one break sent. With 5 or more unconfirmed lines a second
   line names the stretch, `... worth checking by eye`.
+- `the lines from ... to ... may be ... s early; ...` (or `late`): the sync
+  was sent, but the opening was heard at another shift than the lines after
+  it, and no break could be placed between them. Most lines are better now;
+  check those by eye. The status page and the report say the same.
 - `N of M windows were lost (...)`: the connection, the server or the disk
   lost windows, or some came back without word timings while most had them
   (`N of M windows came back without word timings; they count as lost`), and too few were left, or part of the film wasn't heard. The

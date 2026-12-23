@@ -156,17 +156,27 @@ subtitle whose pieces are heard at different shifts is left alone, and the
 log names the parts; it is never given one shift for all of them.
 When three or more pieces in a row agree on one shift and three or more on
 another, the plugin sends HolyArrs a break where the shift changes. One
-piece that disagrees with its neighbours never makes a break. When it is the
-first or the last piece with matched lines, or comes next to one there that
-disagrees as well, and the fix would leave its lines
-a second or more further off than they are now, the subtitle is left alone:
-that end may be right already. An end that is off already can still get up to
-a second worse, for the rest that is put right. Two
-shifts closer than the minimum (0.3 seconds with word timings, 1 second with
+piece that disagrees with its neighbours never makes a break, with one
+exception: when it is the first or the last piece with matched lines, and the
+fix would leave its lines clearly worse off, that end may be right already.
+Clearly worse is a second or more further off than now, or from under a second
+to a second or more by at least half of one. With word timings that end then
+gets a break of its own and stays exactly as it is, and the rest is fixed. So
+does a long quiet end, where each piece heard only a line or two: four lines
+or more, most of which agree, are enough to leave it as it is. Where the break
+can't be placed, the subtitle is left alone. So it is with phrase timings or a
+frame-rate change, which moves every line, when an end would get a second or
+more further off, and when the piece next to an end that stays disagrees as
+well. An end that is a second off already can still get up to a second worse,
+for the rest that is put right.
+
+Two shifts closer than the minimum (0.3 seconds with word timings, 1 second with
 phrase timings) count as one. Where only two pieces in a row heard enough,
 because the pieces around them were quiet, the plugin listens to an extra
 piece in that stretch: if it agrees, it is the third; if it hears another
-shift, or no extra piece hears enough, the subtitle is left alone. A
+shift, or no extra piece hears enough, the subtitle is left alone. Two at the
+start or the end that need no shift don't need a third, since nothing is moved
+there. A
 stretch that two or more of its own pieces contradict is never given a
 shift they don't hear; the subtitle is left alone instead.
 
@@ -248,9 +258,24 @@ The usual pieces stop before the credits. In a subtitle with breaks where
 more than 5% of the lines come after the last line heard, up to three more
 pieces listen there. Two or more that agree on another shift are a part of
 their own. One alone at a shift a second or more away leaves the subtitle
-alone, and one 0.3 to 1 second off is left out, since closing songs read
-like that. Where Whisper fails on a piece there or gives no answer in time,
-the check goes on without it.
+alone, unless its lines are better left as they are (above), and one 0.3 to 1
+second off is left out, since closing songs read like that. Where Whisper
+fails on a piece there or gives no answer in time, the check goes on without
+it.
+
+The opening is checked the same way when more than 5% of the lines come
+before the first line heard at the first part's shift, with up to three more
+pieces. When a piece there hears its lines a second or more from that shift,
+the opening gets a break of its own: it stays as it is where that is better,
+and moves by its own shift where three pieces agree on it. If that can't be
+done and the opening is right as it is, the subtitle is left alone, so no
+right opening is moved. An opening that is off too moves with the first part,
+but only when the whole fix leaves at most half as many lines a second or more
+off as there are now, with the whole opening counted as off. The status page
+and the report then say which lines may be wrong, from when to when and by how
+much. When one of the pieces is lost, or comes back without word timings, the
+sync is tried again later. Lines nothing can make out, such as over a battle or in another
+language, move with the first part.
 
 The log line for each break says how many lines between the last one heard
 before it and the first one heard after it were unconfirmed at either
@@ -600,7 +625,9 @@ Downloads and History, and can be moved from there. It shows:
   with **Check only** on, left alone and why, doesn't fit the speech, turned
   down or would turn down, or failed), the shift, any
   frame-rate change, the breaks, and the most lines unconfirmed at any one
-  break. Five or more are flagged as worth checking by eye. On HolyArrs
+  break. Five or more are flagged as worth checking by eye. A sync that may
+  have moved the opening wrong says which lines and by how much (see [Another
+  cut](#another-cut)). On HolyArrs
   1.4.0 and newer, selecting a subtitle's name opens its title in the
   Library, and **Report** opens the subtitle's newest report (see
   [Reports](#reports)).

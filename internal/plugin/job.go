@@ -281,10 +281,7 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	}
 	fix := SyncFix{OffsetMS: r.OffsetMs, FromFPS: r.FromFPS, ToFPS: r.ToFPS}
 	if len(r.Segments) > 1 {
-		if err := k.confirmParts(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, wins, r); err != nil {
-			return err
-		}
-		if fix.Breaks, err = k.placeBreaks(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins, r); err != nil {
+		if fix, wins, r, err = k.fixWithBreaks(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins, r); err != nil {
 			return err
 		}
 	}

@@ -1,0 +1,290 @@
+package plugin
+
+import (
+	"math"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The first or last usable window becomes a part that stays as it is only
+// where the part beside it would leave its lines clearly worse off, and at
+// least three lines of their own say so.
+func TestKeepEnds(t *testing.T) {
+	nan := math.NaN()
+	for _, c := range []struct {
+		name   string
+		shifts []float64
+		same   bool // every anchor of a window is on the same line
+		first  bool
+		last   bool
+	}{
+		{"the first right as it is", []float64{0, 2500, 2500, 2500, 2500, 2500}, false, true, false},
+		{"the last right as it is", []float64{2500, 2500, 2500, 2500, 2500, 0}, false, false, true},
+		{"both", []float64{0, 2500, 2500, 2500, 2500, 400}, false, true, true},
+		{"0.7 s off now, 1.8 s after", []float64{700, 2500, 2500, 2500, 2500, 2500}, false, true, false},
+		{"0.9 s off now, 1.6 s after", []float64{900, 2500, 2500, 2500, 2500, 2500}, false, true, false},
+		{"0.6 s off now, 1.5 s after", []float64{600, -900, -900, -900, -900, -900}, false, true, false},
+		{"0.4 s off now, 0.95 s after", []float64{400, -550, -550, -550, -550, -550}, false, false, false},
+		{"0.95 s off now, 1.4 s after", []float64{950, -450, -450, -450, -450, -450}, false, false, false},
+		{"1.1 s off now, 1.7 s after", []float64{1100, 2800, 2800, 2800, 2800, 2800}, false, false, false},
+		{"off the other way", []float64{-2000, 2500, 2500, 2500, 2500, 2500}, false, true, false},
+		{"further off than the fix", []float64{4500, 2500, 2500, 2500, 2500, 2500}, false, false, false},
+		{"one line heard again and again", []float64{0, 2500, 2500, 2500, 2500, 0}, true, false, false},
+		{"a quiet window before it", []float64{nan, 0, 2500, 2500, 2500, 2500}, false, true, false},
+		{"not the outermost", []float64{4500, 0, 2500, 2500, 2500, 2500}, false, false, false},
+		{"in the middle", []float64{2500, 2500, 0, 2500, 2500, 2500}, false, false, false},
+	} {
+		as := anchorsAt(c.shifts...)
+		if !c.same {
+			for i := range as {
+				as[i].first, as[i].last = i, i
+			}
+		}
+		segs := segmentize(as, len(c.shifts), 300)
+		if len(segs) != 1 {
+			t.Fatalf("%s: parts %v", c.name, offsetsOf(segs))
+		}
+		got := FitResult{Segments: keepEnds(segs, as), k: 1}
+		n := len(got.Segments)
+		if first := n > 1 && got.staysPut(0); first != c.first {
+			t.Errorf("%s: %v, the first kept %t", c.name, offsetsOf(got.Segments), first)
+		}
+		if last := n > 1 && got.staysPut(n-1); last != c.last {
+			t.Errorf("%s: %v, the last kept %t", c.name, offsetsOf(got.Segments), last)
+		}
+		want := 1
+		for _, kept := range []bool{c.first, c.last} {
+			if kept {
+				want++
+			}
+		}
+		if n != want || len(segs) != 1 {
+			t.Errorf("%s: %v, want %d parts", c.name, offsetsOf(got.Segments), want)
+		}
+	}
+	if got := keepEnds(nil, anchorsAt(0, 0)); len(got) != 0 {
+		t.Errorf("no parts: %v", got)
+	}
+}
+
+// Windows past a part that each heard too few lines to count say together
+// that the lines there are right as they are.
+func TestKeepQuietEnds(t *testing.T) {
+	heard := func(w int, ds ...float64) (out []anchor) {
+		for i, d := range ds {
+			out = append(out, anchor{window: w, d: d, first: 10*w + i, last: 10*w + i})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name string
+		more [][]anchor
+		at   int64 // the part's own, -1 for none
+	}{
+		{"four lines in three windows", [][]anchor{heard(7, 0), heard(8, 20, -30), heard(10, 10)}, 0},
+		{"two lines, right as they are", [][]anchor{heard(7, 0), heard(10, 20)}, 0},
+		{"two lines, not all right as they are", [][]anchor{heard(7, 0), heard(10, 900)}, -1},
+		{"two lines half a second off", [][]anchor{heard(7, 500), heard(10, 520)}, -1},
+		{"one line", [][]anchor{heard(7, 0)}, -1},
+		{"after two at the part's shift", [][]anchor{heard(6, 3000), heard(7, 3010), heard(9, 0), heard(10, 20)}, 0},
+		{"one of six elsewhere", [][]anchor{heard(7, 0, 9000), heard(8, 20, -30), heard(9, 40, 0)}, 0},
+		{"half of them elsewhere", [][]anchor{heard(7, 0, 9000), heard(8, 20, -8000), heard(9, 40, 5000), heard(10, 0, -4000)}, -1},
+		{"before one at the part's shift", [][]anchor{heard(7, 0), heard(8, 20), heard(9, 0, 40), heard(10, 3000)}, -1},
+		{"at the part's shift", [][]anchor{heard(7, 3000), heard(8, 3020, 2980), heard(10, 3000)}, -1},
+		{"nearer to the part's shift", [][]anchor{heard(7, 2000), heard(8, 2020, 1980), heard(10, 2000)}, -1},
+		{"off the other way", [][]anchor{heard(7, -2000), heard(8, -2020, -1980), heard(10, -2000)}, 0},
+		{"one line heard four times", [][]anchor{heard(7, 0), heard(7, 0), heard(8, 0), heard(8, 0)}, -1},
+		{"beside one that agrees", [][]anchor{heard(7, 0), heard(8, 3000, 3000), heard(10, 0, 20)}, -1},
+	} {
+		var as []anchor
+		for w := range 6 {
+			as = append(as, heard(w, 3000, 3010, 2990, 3000)...)
+		}
+		for _, m := range c.more {
+			as = append(as, m...)
+		}
+		if strings.HasPrefix(c.name, "one line") {
+			for i := range as[24:] {
+				as[24+i].first, as[24+i].last = 70, 70
+			}
+		}
+		for _, back := range []bool{false, true} { // the same at the start
+			as := slices.Clone(as)
+			if back {
+				for i := range as {
+					as[i].window, as[i].first, as[i].last = 11-as[i].window, 200-as[i].first, 200-as[i].last
+				}
+			}
+			segs := segmentize(as, 12, 300)
+			if len(segs) != 1 {
+				t.Fatalf("%s: parts %v", c.name, offsetsOf(segs))
+			}
+			got := keepEnds(segs, as)
+			want := []int64{3000}
+			if c.at >= 0 {
+				if want = append(want, 0); back {
+					slices.Reverse(want)
+				}
+			}
+			if !slices.Equal(offsetsOf(got), want) {
+				t.Errorf("%s (at the start %t): %v, want %v", c.name, back, offsetsOf(got), want)
+			}
+		}
+	}
+}
+
+// A long quiet part at an end is right as it is, but none of the windows
+// there hears enough lines to count: a break keeps it in place.
+func TestCheckQuietEnd(t *testing.T) {
+	for _, start := range []bool{false, true} {
+		all := film(43, filmMs)
+		from, to := len(all)*55/100, len(all)
+		if start {
+			from, to = 0, len(all)*45/100
+		}
+		var cues []Cue
+		quiet := 0
+		for i, c := range all {
+			if in := i >= from && i < to; !in || (i-from)%12 == 0 {
+				cues = append(cues, c)
+				if in {
+					quiet++
+				}
+			}
+		}
+		first, last := all[from].StartMs, all[to-1].StartMs
+		right := func(ms int64) bool { return ms >= first && ms <= last }
+		r := breakRig(t, cues, func(ms int64) (float64, bool) {
+			if right(ms) {
+				return float64(ms), true
+			}
+			return float64(ms) + 3000, true
+		}, true, 43)
+		if err := r.run(); err != nil {
+			t.Fatalf("at the start %t: %v\n%s", start, err, r.log)
+		}
+		f := r.syncBody(t)
+		off := 0
+		for _, c := range cues {
+			want := int64(3000)
+			if right(c.StartMs) {
+				want = 0
+			}
+			if abs64(fixedAt(f, c.StartMs)-c.StartMs-want) > 300 {
+				off++
+			}
+		}
+		if len(f.Breaks) != 1 || off > 2 {
+			t.Errorf("at the start %t: sent %s, %d of %d lines off, %d in the quiet part\n%s", start, f, off, len(cues), quiet, r.log)
+		}
+	}
+}
+
+// A subtitle no line of which is a second off, with a small step near an
+// end: one shift for all would leave that end a second and a half off.
+func TestCheckSmallStepAtAnEnd(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		cut  float64 // where it is, of the lines
+		a, b int64
+	}{
+		{"the last seventh", 0.86, -900, 600},
+		{"the first tenth", 0.10, 900, -600},
+	} {
+		cues := film(43, filmMs)
+		m := int(c.cut * float64(len(cues)))
+		sceneGap(cues, m, 4000)
+		cut := cues[m].StartMs
+		r := breakRig(t, cues, func(ms int64) (float64, bool) {
+			if ms < cut {
+				return float64(ms + c.a), true
+			}
+			return float64(ms + c.b), true
+		}, true, 43)
+		err := r.run()
+		var f SyncFix
+		if r.ft.mu.Lock(); len(r.ft.syncs) == 1 {
+			r.ft.mu.Unlock()
+			f = r.syncBody(t)
+		} else {
+			r.ft.mu.Unlock()
+		}
+		worse := 0
+		for _, q := range cues {
+			at := c.a
+			if q.StartMs >= cut {
+				at = c.b
+			}
+			if abs64(fixedAt(f, q.StartMs)-q.StartMs-at) >= fitTolMs {
+				worse++
+			}
+		}
+		if worse > 3 {
+			t.Errorf("%s: %v, sent %s, %d of %d lines now a second or more off\n%s", c.name, err, f, worse, len(cues), r.log)
+		}
+	}
+}
+
+// A window kept as it is backs no shift: with four others agreeing there is
+// one too few, told as for one shift.
+func TestFitKeptEndBacksNothing(t *testing.T) {
+	cues := film(43, filmMs)
+	for _, agree := range []int{4, 5} {
+		wins := hearWords(cues, filmMs, 1, 2500, "en", 43)
+		for i := range wins {
+			if i%2 == 0 || i > 2*agree-1 {
+				wins[i] = deaf(wins[i])
+			}
+		}
+		wins[11] = hearWords(cues, filmMs, 1, 0, "en", 43)[11]
+		r := fitSubtitle(cues, "en", wins)
+		if agree == 4 {
+			if r.Sync || !r.TooFew || len(r.Segments) != 0 || !strings.Contains(r.Reason, "only 4 of 5 usable windows agree") {
+				t.Errorf("4 agree: %s", r)
+			}
+			continue
+		}
+		if !r.Sync || len(r.Segments) != 2 || !r.staysPut(1) || r.Inliers != 5 {
+			t.Errorf("5 agree: %s", r)
+		}
+	}
+}
+
+// Keeping the outermost window in place says nothing for the one next to it:
+// where that one would get worse, nothing is sent, as before.
+func TestOddEndPastKeptWindow(t *testing.T) {
+	cues := film(43, filmMs)
+	wins := hearWords(cues, filmMs, 1, 2500, "en", 43)
+	wins[0] = hearWords(cues, filmMs, 1, 0, "en", 43)[0]
+	r := fitSubtitle(cues, "en", wins)
+	if why, odd := r.oddEnd(); !r.Sync || len(r.Segments) != 2 || odd {
+		t.Errorf("the first right: %s; %s", r, why)
+	}
+	wins[1] = hearWords(cues, filmMs, 1, -1500, "en", 43)[1]
+	r = fitSubtitle(cues, "en", wins)
+	if why, odd := r.oddEnd(); !r.Sync || len(r.Segments) != 2 || !odd || !strings.HasPrefix(why, "window 2,") {
+		t.Errorf("the second 1.5 s off the other way: %s; %t %s", r, odd, why)
+	}
+}
+
+// Lines a fix may have moved wrong are named on the status page and in the
+// report, with the sync itself; a fix that wasn't sent names none.
+func TestUnsureLinesNamed(t *testing.T) {
+	c := Candidate{TitleID: 4, Language: "en", SubRel: "Film/Film.en.srt"}
+	out := &syncOutcome{Fix: SyncFix{OffsetMS: -2000}, Synced: true,
+		Unsure: "the lines from 0:02 to 9:57 may be 2.0 s early; the first 151 lines were heard at +0 ms"}
+	e := syncEntryFor(c, out, nil, time.Unix(1000, 0))
+	if e.Outcome != "synced" || e.Note != out.Unsure {
+		t.Errorf("synced: %+v", e)
+	}
+	rep := &syncReport{}
+	rep.finish(c, e, out, e.Note)
+	if !strings.HasPrefix(rep.Note, "the lines from 0:02 to 9:57 may be 2.0 s early") {
+		t.Errorf("report: %q", rep.Note)
+	}
+	if e := syncEntryFor(c, out, errRule, time.Unix(1000, 0)); e.Note == out.Unsure {
+		t.Errorf("not sent: %+v", e)
+	}
+}

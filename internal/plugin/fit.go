@@ -676,8 +676,18 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 		r.FromFPS, r.ToFPS, r.k = fpsFit.from, fpsFit.to, fpsFit.k
 		return fitWithBreaks(r, fpsSegs, fpsFit.anchors, none.anchors, cands, words, minShift, cues, at)
 	}
-	if len(noneSegs) > 1 && breaksWin(noneSegs, none.anchors) {
-		return fitWithBreaks(r, noneSegs, none.anchors, none.anchors, cands, words, minShift, cues, at)
+	if best.k == 1 || len(noneSegs) > 1 && breaksWin(noneSegs, none.anchors) {
+		segs := noneSegs
+		if words {
+			segs = keepEnds(segs, none.anchors)
+		}
+		if len(segs) > 1 {
+			f := fitWithBreaks(r, segs, none.anchors, none.anchors, cands, words, minShift, cues, at)
+			// Too few windows for one shift are told as that.
+			if len(noneSegs) > 1 || !f.TooFew {
+				return f
+			}
+		}
 	}
 
 	r.Usable, r.Inliers, r.Anchors = best.usable, len(best.inlierWins), len(best.anchors)

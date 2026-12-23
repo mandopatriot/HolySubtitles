@@ -158,7 +158,7 @@ func (k *checker) refine(ctx context.Context, who string, v video, t media.Track
 // back it, a second or more from the last part's shift, leaves the subtitle
 // alone: it was heard to check those lines, and it doesn't hear them at the
 // shift they would get. So does a last part only end windows heard that
-// nothing confirms.
+// nothing confirms. Lines better left as they are need neither (keepEnds).
 const (
 	endMinShare   = 0.05
 	endMaxWindows = 3
@@ -227,7 +227,8 @@ func endNear(r FitResult, raw float64, w WindowText, subLang string) (float64, b
 }
 
 // hearEnds hears the end windows endStarts gives and returns wins with them,
-// in order, with errRule for one window there heard at another shift alone.
+// in order, with errRule for one window there heard at another shift alone,
+// unless its lines are better left as they are (keepEnds).
 // One the server can't do (it fails on it, or gives no answer in time) is
 // left out: the windows go where the credits are, and the check goes on as
 // without them. So is one heard a little off the last part's shift

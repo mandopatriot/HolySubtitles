@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,8 +20,8 @@ func shortRig(t *testing.T, lengthMs int64, place func(int64) (float64, bool)) *
 }
 
 // A short video is heard as a longer one is: a subtitle 4 s late all along
-// is fixed, and one that is right again where only the last window hears it
-// is left alone. All 3 minutes of credits left out, a 4:30 video was heard in its
+// is fixed, and one that is right again near its end is fixed up to there, or
+// left alone in a video too short for a part of its own. All 3 minutes of credits left out, a 4:30 video was heard in its
 // first 90 s only, twelve times.
 func TestCheckShortVideo(t *testing.T) {
 	for _, c := range []struct{ dur, change int64 }{{270_000, 200_000}, {450_000, 345_000}, {media.ShortMs - 1000, 800_000}} {
@@ -37,10 +38,21 @@ func TestCheckShortVideo(t *testing.T) {
 			}
 			return float64(ms), true
 		})
-		if err := r.run(); !errors.Is(err, errRule) {
-			t.Errorf("%d s video, right from %d s on: %v", c.dur/1000, c.change/1000, err)
+		err := r.run()
+		if c.dur < 450_000 {
+			if !errors.Is(err, errRule) {
+				t.Errorf("%d s video, right from %d s on: %v", c.dur/1000, c.change/1000, err)
+			}
+			r.noSync(t)
+			continue
 		}
-		r.noSync(t)
+		if err != nil {
+			t.Fatalf("%d s video, right from %d s on: %v", c.dur/1000, c.change/1000, err)
+		}
+		f, first := r.syncBody(t), slices.IndexFunc(r.cues, func(cu Cue) bool { return cu.StartMs >= c.change })
+		if len(f.Breaks) != 1 || abs64(f.OffsetMS+4000) > 40 || f.Breaks[0].FromMS != r.cues[first].StartMs || abs64(f.Breaks[0].OffsetMS) > 40 {
+			t.Errorf("%d s video, right from line %d on: sent %s", c.dur/1000, first, f)
+		}
 	}
 }
 
