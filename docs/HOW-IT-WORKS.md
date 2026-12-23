@@ -95,6 +95,11 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   subtitle (two rows of 42 characters, 7 seconds); otherwise
   lines show at least 1 second when there is room, and always keep 84 ms
   between them (the next one starting a little later if it must).
+  With word timings a line starts with its first word when that is said
+  before its segment starts, once the line before is over and has been up for
+  a second. A first word more than a second before the next doesn't count:
+  Whisper often gives it the wrong time. A line also stays 0.3 seconds after
+  its last word, unless the next line or other speech comes sooner.
 - **Silence.** Every `/asr` upload asks the server to skip silence before decoding
   (`vad_filter`, which Whisper Pro ASR runs with Silero VAD). The plugin
   can't find silence itself without decoding the audio, so pieces are still
