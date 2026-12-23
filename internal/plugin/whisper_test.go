@@ -910,3 +910,11 @@ func TestAnswerBeforeUploadEnds(t *testing.T) {
 		t.Errorf("%d of 40 answers lost", lost)
 	}
 }
+
+// A connection is dropped before a server that closes idle ones after 5 s does.
+func TestWhisperDropsIdleConnections(t *testing.T) {
+	tr, ok := newWhisper("http://whisper.lan:9000").HTTP.Transport.(*http.Transport)
+	if !ok || tr.IdleConnTimeout <= 0 || tr.IdleConnTimeout >= 5*time.Second {
+		t.Errorf("idle connections are kept: %+v", tr)
+	}
+}
