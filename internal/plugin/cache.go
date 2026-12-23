@@ -50,12 +50,12 @@ func writeFileAtomic(dir, name string, b []byte) error {
 
 // cleanTempFiles removes the temporary files of writeFileAtomic that a stop
 // left behind, everywhere the plugin writes them: the data folder itself
-// (state, language checks), made and each work folder. It runs at start,
-// when nothing is being written.
+// (state, status, language checks), made, reports and each work folder. It
+// runs at start, when nothing is being written.
 func cleanTempFiles(dataDir string) {
 	// Directory entries, not filepath.Glob: the data folder's own path may
 	// hold pattern characters.
-	dirs := []string{dataDir, filepath.Join(dataDir, madeDirName)}
+	dirs := []string{dataDir, filepath.Join(dataDir, madeDirName), filepath.Join(dataDir, reportsDirName)}
 	workRoot := filepath.Join(dataDir, workDirName)
 	works, _ := os.ReadDir(workRoot)
 	for _, w := range works {

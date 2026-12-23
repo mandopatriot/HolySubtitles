@@ -155,9 +155,6 @@ func (q *asrQueue) wentDown(err error) {
 		q.down, q.downSince, q.wantsKey = true, time.Now(), errors.Is(err, errASRKey)
 		q.lookErr = nil // older than this
 		hint := ""
-		if q.wantsKey {
-			hint = ", which this version can't send"
-		}
 		if errors.Is(err, errASRForbidden) {
 			hint = " (through HolyArrs's proxy a 403 means it could not connect: the server is stopped, or is not one of your own hosts)"
 		}

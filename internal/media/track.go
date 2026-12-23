@@ -18,8 +18,9 @@ var languages = [][3]string{
 	{"eu", "baq", "eus"}, {"fa", "per", "fas"}, {"fi", "fin", "fin"}, {"fr", "fre", "fra"}, {"ga", "gle", "gle"},
 	{"gl", "glg", "glg"}, {"he", "heb", "heb"}, {"hi", "hin", "hin"}, {"hr", "hrv", "hrv"}, {"hu", "hun", "hun"},
 	{"hy", "arm", "hye"}, {"id", "ind", "ind"}, {"is", "ice", "isl"}, {"it", "ita", "ita"}, {"ja", "jpn", "jpn"},
-	{"ka", "geo", "kat"}, {"kk", "kaz", "kaz"}, {"km", "khm", "khm"}, {"ko", "kor", "kor"}, {"ku", "kur", "kur"},
+	{"ka", "geo", "kat"}, {"kk", "kaz", "kaz"}, {"km", "khm", "khm"}, {"kn", "kan", "kan"}, {"ko", "kor", "kor"}, {"ku", "kur", "kur"},
 	{"lt", "lit", "lit"}, {"lv", "lav", "lav"}, {"mk", "mac", "mkd"}, {"ml", "mal", "mal"}, {"mn", "mon", "mon"},
+	{"mr", "mar", "mar"},
 	{"ms", "may", "msa"}, {"my", "bur", "mya"}, {"nb", "nob", "nob"}, {"ne", "nep", "nep"}, {"nl", "dut", "nld"},
 	{"nn", "nno", "nno"}, {"no", "nor", "nor"}, {"pa", "pan", "pan"}, {"pl", "pol", "pol"}, {"pt", "por", "por"},
 	{"pt", "pob", "pob"}, {"ro", "rum", "ron"}, {"ru", "rus", "rus"}, {"si", "sin", "sin"}, {"sk", "slo", "slk"},
@@ -75,10 +76,30 @@ func BaseLanguage(code string) string {
 }
 
 // notDialogue are words in a track name that mark something other than the
-// film's dialogue: commentaries (coment and commet are misspellings seen in
-// real files, coment also covers comentario), audio description and an
-// isolated score.
-var notDialogue = []string{"comment", "coment", "commet", "kommentar", "description", "descriptive", "described", "audiodeskription", "isolated score"}
+// film's dialogue: commentaries, audio description and an isolated score. A
+// track whose lowercased name contains one is left out. Words are lowercase,
+// in NFC, with an unaccented spelling beside an accented one; one already
+// inside another word here is not repeated (description covers French
+// audiodescription, comment covers commentaire and commenti). HolyWhisper's
+// _NOT_DIALOGUE (modules/core/utils_helpers.py) has the words for speech too.
+var notDialogue = []string{
+	// English, and the words the list started with. coment and commet are
+	// misspellings seen in real files; coment also covers comentario.
+	"comment", "coment", "commet", "kommentar", "description", "descriptive", "described", "audiodeskription",
+	"visually impaired", "isolated score",
+	// Spanish, Italian, Portuguese
+	"descripción", "descripcion", "descrizione", "descrição", "descricao",
+	// Dutch, German
+	"descriptie", "hörfilm",
+	// Swedish, Norwegian, Danish (synstolkning, synstolket, synstolking); Finnish
+	"synstolk", "kuvailutulk", "kommentti",
+	// Polish, Czech, Slovak, Croatian, Serbian, Slovenian
+	"koment", "deskrypc", "audiopopis",
+	// Russian, Ukrainian
+	"коммент", "комент",
+	// Japanese
+	"コメンタリー", "音声解説",
+}
 
 // Dialogue reports whether t is an audio track carrying the film's own
 // dialogue: enabled, and no commentary or audio description.

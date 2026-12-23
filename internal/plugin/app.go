@@ -110,7 +110,7 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 	for _, f := range folders {
 		roots = append(roots, f.Path)
 	}
-	a.scrub = newScrubber([]string{ha.Token}, []string{set.ASRURL, ha.Base}, append(roots, dataDir))
+	a.scrub = newScrubber([]string{ha.Token, set.APIKey}, []string{set.ASRURL, ha.Base}, append(roots, dataDir))
 	a.status = newStatusLog(dataDir, a.scrub, a.logf)
 	a.reports = newReportStore(dataDir, a.logf)
 	if damaged {
@@ -126,7 +126,7 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 	a.pages.refresh = a.refresh
 	k := &checker{ha: ha, queue: q, dataDir: dataDir, checkOnly: set.CheckOnly, turnDown: set.TurnDown, logf: a.logf, open: openVideo}
 	if set.ASRURL != "" {
-		w := newWhisper(set.ASRURL)
+		w := newWhisper(set.ASRURL).withKey(set.APIKey)
 		w.Logf = a.logf
 		k.asr = w
 		q.watchDown(w.Ready, a.logf)
@@ -781,7 +781,9 @@ func Main() {
 		buildHash(info), len(folders), set.Sync, set.Jobs, set.CheckOnly, len(a.st.Pending)+len(a.st.Left), a.site != nil)
 	if set.ASRURL == "" {
 		a.logf("set the Whisper server address before subtitles can be checked or written")
-	} else if err := newWhisper(set.ASRURL).Ready(ctx); err != nil {
+	} else if err := newWhisper(set.ASRURL).withKey(set.APIKey).Ready(ctx); errors.Is(err, errASRKey) {
+		a.logf("%v; jobs wait until it answers", err)
+	} else if err != nil {
 		a.logf("%v; jobs wait and try when they run (add the server as one of your own hosts)", err)
 	} else {
 		a.logf("Whisper server %s is ready", set.ASRURL)

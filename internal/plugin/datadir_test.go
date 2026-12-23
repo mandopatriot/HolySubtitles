@@ -108,13 +108,15 @@ func TestCleanTempFiles(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data[1]")
 	work := filepath.Join(dir, workDirName, "abc")
 	made := filepath.Join(dir, madeDirName)
-	for _, d := range []string{work, made} {
+	reports := filepath.Join(dir, reportsDirName)
+	for _, d := range []string{work, made, reports} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	tmps := []string{filepath.Join(dir, ".tmp-1"), filepath.Join(made, ".tmp-2"), filepath.Join(work, ".tmp-3")}
-	keeps := []string{filepath.Join(dir, stateFile), filepath.Join(dir, detectFile), filepath.Join(work, "chunk-000.json"), filepath.Join(work, "meta.json")}
+	tmps := []string{filepath.Join(dir, ".tmp-1"), filepath.Join(made, ".tmp-2"), filepath.Join(work, ".tmp-3"), filepath.Join(reports, ".tmp-4")}
+	keeps := []string{filepath.Join(dir, stateFile), filepath.Join(dir, detectFile), filepath.Join(work, "chunk-000.json"), filepath.Join(work, "meta.json"),
+		filepath.Join(reports, "52.json")}
 	for _, p := range append(tmps, keeps...) {
 		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)

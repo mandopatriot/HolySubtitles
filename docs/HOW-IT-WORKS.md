@@ -29,11 +29,12 @@ Add a subtitle site of kind **Plugin** with the address
 and the site's **Downloads per day** caps how many subtitles it writes.
 
 - **What is offered.** One subtitle for each wanted language spoken in one of
-  the video's audio tracks. Commentary and audio description aren't
-  offered, nor is Irish, Kurdish or Esperanto, which Whisper doesn't have.
-  Bokmål and Norwegian are one language to it, so a track marked as either is
-  offered for both. The plugin knows commentary and audio description by the
-  track's flag or a word in its name, such as "Commentary", so one marked by
+  the video's audio tracks. Commentary, audio description and an isolated
+  score aren't offered, nor is Irish, Kurdish or Esperanto, which Whisper
+  doesn't have. Bokmål and Norwegian are one language to it, so a track marked
+  as either is offered for both. The plugin knows a commentary and the like by
+  the track's flags or a word in its name, in about 15 languages (Commentary,
+  Kommentar, Audiodescripción, Synstolkning and the like), so one marked by
   neither can be. A language with only such tracks counts as one the video
   doesn't have. A track marked for the hard of hearing is used like any other.
   Searching reads only the video's header and never calls Whisper.
@@ -119,6 +120,8 @@ When HolyArrs saves or upgrades a subtitle, the plugin cuts twelve 90 second
 pieces of the video's sound (away from the end credits; fewer for a short
 video, see below), asks your Whisper
 server what is said and when, and matches that against the subtitle's lines.
+HTML codes in a subtitle, such as `&lrm;` or `&amp;`, are read as what they
+stand for.
 Where neighbouring pieces disagree and one side has too few pieces to tell,
 it listens to more (see [Another cut](#another-cut)). It also does in a film
 with [little speech](#little-speech).
@@ -510,8 +513,9 @@ sites (3 of them hearing-impaired) was flagged.
 
 If the server can't be reached, nothing fails. That is a refused
 connection or a name that doesn't resolve, or a lost connection, a 401 (the
-server wants an API key), a 403, a 404 or a web page (a reverse proxy's answer
-for a stopped server), or a 429, 502, 503 or 504 while `GET /asr` fails too. (Through HolyArrs's proxy a
+server wants an API key, or another one than you set), a 403, a 404 or a web
+page (a reverse proxy's answer for a stopped server), or a 429, 502, 503 or 504
+while `GET /asr` fails too. (Through HolyArrs's proxy a
 stopped server shows up as an empty 403 or a reset connection, never as
 refused.) Then uploads stop, the plugin tries `GET /asr` every 30 seconds
 while an upload waits, and both writing and syncing carry on as soon as it answers. The log says

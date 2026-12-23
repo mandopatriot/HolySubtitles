@@ -32,7 +32,10 @@ const (
 type Settings struct {
 	ASRURL string // "" until the owner sets it
 	// ASRURLBad: something is set there that isn't an address.
-	ASRURLBad         bool
+	ASRURLBad bool
+	// APIKey is sent with every call to the server (api_key); "" sends
+	// none. It is never logged.
+	APIKey            string
 	ThresholdEpisodes int
 	ThresholdMovies   int // movies scored before HolyArrs 1.4.0
 	ThresholdMovies14 int // movies scored by HolyArrs 1.4.0 and newer
@@ -95,17 +98,23 @@ func readSettings(getenv func(string) string) (Settings, []string) {
 			maxThreshold, defThresholdMovies14, maxThreshold))
 	}
 	if u := strings.TrimRight(get("asr_url"), "/"); u != "" {
+		// The calls' paths are added to the address, so a ? or # in it, also
+		// a bare one, would take them out of the path.
 		p, err := url.Parse(u)
-		if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" || p.User != nil || p.RawQuery != "" || p.Fragment != "" {
+		if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" || p.User != nil || strings.ContainsAny(u, "?#") {
 			if strings.ContainsAny(u, "@?#") {
 				u = "(not shown: it may hold a password, which the plugin can't send)"
 			}
 			s.ASRURLBad = true
 			warn = append(warn, fmt.Sprintf("setting asr_url=%q is not an http or https address such as http://whisper.example.lan:9000", u))
 		} else {
-			s.ASRURL = u
+			// As the calls carry it, which keyTransport compares with:
+			// Http://, a space or an accent goes out written otherwise.
+			p.Host = strings.TrimSuffix(p.Host, ":")
+			s.ASRURL = p.String()
 		}
 	}
+	s.APIKey = get("api_key")
 	toggle := func(key string, def bool) bool {
 		switch v := strings.ToLower(get(key)); v {
 		case "":

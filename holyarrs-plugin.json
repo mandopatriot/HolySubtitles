@@ -33,6 +33,7 @@
   },
   "settings": [
     {"key": "asr_url", "label": "Whisper server address", "type": "text", "default": "", "help": "Such as http://whisper.example.lan:9000. Add the same name and port under Also allow your own server."},
+    {"key": "api_key", "label": "Whisper API key", "type": "secret", "help": "Only for a server with API_KEY set, such as HolyWhisper. Sent with every call; over http:// it crosses your network unencrypted."},
     {"key": "transcribe", "label": "Write subtitles from the audio", "type": "toggle", "default": "true", "help": "Offers a subtitle for each language spoken in the video. Needs a subtitle site of kind Plugin at plugin://whisper-subtitles."},
     {"key": "sync", "label": "Line up saved subtitles", "type": "toggle", "default": "true", "help": "Checks each saved or upgraded subtitle against the speech and syncs it when sure."},
     {"key": "check_titles", "label": "Check these titles", "type": "text", "default": "", "help": "Title ids, separated by commas. Saving checks their subtitles once, ignoring only the score threshold."},

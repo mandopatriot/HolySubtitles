@@ -8,6 +8,7 @@ titles**, anything that isn't a title id is left out with a log line.
 | Setting | Key | Type | Default | Range |
 | --- | --- | --- | --- | --- |
 | Whisper server address | `asr_url` | Text | (empty) | An `http` or `https` address |
+| Whisper API key | `api_key` | Secret | (none) | |
 | Write subtitles from the audio | `transcribe` | Toggle | On | |
 | Line up saved subtitles | `sync` | Toggle | On | |
 | Shows: trust at or above | `threshold_episodes` | Number | 96 | 0 to 101 |
@@ -28,6 +29,17 @@ with no user, query or fragment. Add the same name and port under
 **Also allow your own server** on the plugin's card, or HolyArrs's proxy
 won't let the plugin reach it. Until it is set, nothing is checked or
 written. Which servers work: [README](../README.md#compatibility).
+
+## Whisper API key
+
+`api_key`. Only for a server that asks for a key, such as Whisper Pro ASR
+or HolyWhisper with `API_KEY` set. The plugin sends it as `X-API-Key` with
+every call: the ready check, uploads, language checks and `/status`. Other
+servers ignore it. With the wrong key, or none when the server wants one,
+the log says so and uploads wait until the server takes the key. Over an
+`http://` address the key crosses your network unencrypted. HolyArrs keeps
+it sealed and never shows it again. Saving with the box empty keeps the key
+you set before; to remove it, clear the setting on the sheet.
 
 ## Write subtitles from the audio
 

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"html"
 	"regexp"
 	"strconv"
 	"strings"
@@ -26,7 +27,10 @@ type Cue struct {
 var errNoCues = errors.New("no timed lines found")
 
 // readCues reads SRT, VTT, ASS or SSA text (UTF-8, as HolyArrs saves it)
-// into cues in file order.
+// into cues in file order. VTT writes some characters as HTML codes, and
+// files made from it keep them: a subtitle that opened each line with
+// "&lrm;", a mark for the writing direction, matched nothing, as "lrm" was
+// read as the line's first word.
 func readCues(b []byte, format string) ([]Cue, error) {
 	if len(b) > maxSubBytes {
 		return nil, fmt.Errorf("subtitle is %d bytes, over %d", len(b), maxSubBytes)
@@ -44,6 +48,9 @@ func readCues(b []byte, format string) ([]Cue, error) {
 	}
 	if err == nil && len(cues) == 0 {
 		err = errNoCues
+	}
+	for i := range cues {
+		cues[i].Text = html.UnescapeString(cues[i].Text)
 	}
 	return cues, err
 }

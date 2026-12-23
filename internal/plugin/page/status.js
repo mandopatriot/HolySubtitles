@@ -193,7 +193,7 @@
     var bits = [];
     if (s.state === 'unset') bits.push('Set the Whisper server address in this plugin’s settings.');
     if (s.state === 'bad') bits.push('The Whisper server address in this plugin’s settings can’t be used. Write it like http://whisper.example.lan:9000, with no user name, ? or #.');
-    if (s.key) bits.push('The server wants an API key, which this version can’t send. Uploads wait until it answers without one.');
+    if (s.key) bits.push('The server wants an API key: set Whisper API key in the plugin’s settings, or check the one set. Uploads wait until then.');
     else if (s.state === 'away' && s.since) bits.push('Unreachable for ' + span(d.now - s.since) + '. Uploads wait for it, checking every 30 s while one is waiting.');
     if (s.state === 'silent') bits.push('It didn’t answer the page in time. It may be busy with another program’s work, or not be reachable.');
     if (s.state === 'busy' && s.until) bits.push('It didn’t answer in time. Uploads pause for ' + span(s.until - d.now) + ' more.');

@@ -104,6 +104,7 @@ func TestManifest(t *testing.T) {
 	// then the limits.
 	want := []struct{ key, typ, def string }{
 		{"asr_url", "text", `""`},
+		{"api_key", "secret", ""}, // a secret can't have a default
 		{"transcribe", "toggle", strconv.Quote(strconv.FormatBool(defTranscribe))},
 		{"sync", "toggle", strconv.Quote(strconv.FormatBool(defSync))},
 		{"check_titles", "text", `""`},
@@ -143,7 +144,7 @@ func TestManifest(t *testing.T) {
 		if utf8.RuneCountInString(s) > 160 || strings.TrimSpace(s) == "" || strings.ContainsAny(s, "<>") {
 			t.Errorf("how_it_works item too long or not plain: %q", s)
 		}
-		// The timing source is said plainly (CLAUDE.local.md): word timings
+		// The timing source is said plainly: word timings
 		// from Faster-Whisper based engines, phrases only from INTEL-WHISPER,
 		// and the 1 second minimum that follows.
 		timing = timing || strings.Contains(s, "word timings") && strings.Contains(s, "Faster-Whisper") &&
@@ -155,7 +156,7 @@ func TestManifest(t *testing.T) {
 	if fitMinShiftPhrasesMs != 1000 {
 		t.Errorf("how_it_works says 1 second; fitMinShiftPhrasesMs is %d", fitMinShiftPhrasesMs)
 	}
-	// The numbers CLAUDE.local.md fixes.
+	// The defaults the docs promise.
 	if defThresholdEpisodes != 96 || defThresholdMovies != 86 || defThresholdMovies14 != 97 || defJobs != 1 || defJobTimeoutMinutes != 180 || !defTranscribe || !defSync {
 		t.Error("defaults must be 96, 86 (97 on HolyArrs 1.4 scores), 1 job, 180 minutes, and both jobs on")
 	}

@@ -490,7 +490,11 @@ func TestUploadStreams(t *testing.T) {
 }
 
 func TestWindowFiles(t *testing.T) {
-	dir := t.TempDir()
+	// Pattern characters in the data folder's path are read as they are.
+	dir := filepath.Join(t.TempDir(), "data[1]")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	keep := filepath.Join(dir, "state.json")
 	os.WriteFile(keep, []byte("{}"), 0o600)
 	for range 3 {
@@ -874,5 +878,35 @@ func TestTranscribeServerFailedTwice(t *testing.T) {
 	}
 	if len(logs) != 2 || !strings.Contains(logs[0], "window 3 of 12") || !strings.Contains(logs[0], "500") || !strings.Contains(logs[1], "window 3 of 12") || !strings.Contains(logs[1], "500 too") {
 		t.Errorf("logs %q", logs)
+	}
+}
+
+// A server that answers before it has read the whole upload, such as one that
+// refuses it for its size, is heard to the end: closing the upload first would
+// close the connection with it.
+func TestAnswerBeforeUploadEnds(t *testing.T) {
+	page := strings.Repeat("too large ", 20_000)
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		rw.WriteHeader(http.StatusRequestEntityTooLarge)
+		io.WriteString(rw, page)
+	}))
+	defer srv.Close()
+	file := filepath.Join(t.TempDir(), "window.mka")
+	if err := os.WriteFile(file, make([]byte, 8<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := newWhisper(srv.URL)
+	lost := 0
+	for range 40 {
+		_, _, err := w.transcribeOnce(context.Background(), w.HTTP, file, "en", true, false)
+		var se statusError
+		if !errors.As(err, &se) || se.code != http.StatusRequestEntityTooLarge {
+			if lost++; lost == 1 {
+				t.Errorf("got %v", err)
+			}
+		}
+	}
+	if lost > 0 {
+		t.Errorf("%d of 40 answers lost", lost)
 	}
 }

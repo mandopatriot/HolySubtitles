@@ -128,9 +128,10 @@ func (r FitResult) String() string {
 }
 
 // tokens normalises text for matching: lower case, letters and digits,
-// without hearing-impaired notes ([music], (sighs)) or speaker labels.
+// without hearing-impaired notes ([music], (sighs)), speaker labels, or tags
+// (<i>, {\an8}).
 var (
-	hiNotes      = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)|<[^>]*>|♪`)
+	hiNotes      = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)|<[^>]*>|\{\\[^}]*\}|♪`)
 	speakerLabel = regexp.MustCompile(`(^|[-–—]\s*|\s)[\p{Lu}][\p{Lu}\s.'-]*:`)
 )
 

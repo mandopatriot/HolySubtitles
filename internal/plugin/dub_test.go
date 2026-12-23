@@ -68,6 +68,23 @@ func TestMisfitOtherVersion(t *testing.T) {
 	}
 }
 
+// Position tags are no words: a subtitle that opens every line with one is
+// fixed as without them.
+func TestCheckPositionTags(t *testing.T) {
+	cues := film(5, filmMs)
+	tagged := slices.Clone(cues)
+	for i := range tagged {
+		tagged[i].Text = `{\an8}` + tagged[i].Text
+	}
+	r := newRig(t, newFakeAV(cues, 1, 3000), tagged)
+	if err := r.run(); err != nil {
+		t.Fatal(err)
+	}
+	if f := r.syncBody(t); abs64(f.OffsetMS-3000) > 100 || len(f.Breaks) > 0 {
+		t.Errorf("sent %s", f)
+	}
+}
+
 // partlySaid is cues with its first fifth as said and the rest in other
 // words, as when a dub and the original's translation agree here and there.
 func partlySaid(cues []Cue) []Cue {

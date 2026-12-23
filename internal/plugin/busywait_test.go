@@ -38,7 +38,7 @@ func statusBody(tasks []map[string]any, histBytes int) string {
 
 func task(name, status string, dur float64) map[string]any {
 	return map[string]any{"task_id": "t-" + name, "filename": name, "status": status, "stage": "Inference", "type": "Transcription",
-		"endpoint": "/asr", "video_duration": dur, "caller_info": map[string]any{"ip": "10.1.1.9", "user_agent": "python-requests/2.32"}}
+		"endpoint": "/asr", "video_duration": dur, "caller_info": map[string]any{"ip": "192.0.2.9", "user_agent": "python-requests/2.32"}}
 }
 
 // countReader counts what is read through it.
@@ -265,7 +265,7 @@ func TestUploadWaitsWhileServerBusy(t *testing.T) {
 		if !strings.Contains(l, "window at 01:33:00: Whisper server busy with a long job (Old Mill Road (1999).mkv, 1h44m10s of audio), sending it again") {
 			t.Errorf("log %q", l)
 		}
-		if strings.Contains(l, "10.1.1.9") || strings.Contains(l, "python") {
+		if strings.Contains(l, "192.0.2.9") || strings.Contains(l, "python") {
 			t.Errorf("log names the other client: %q", l)
 		}
 	}

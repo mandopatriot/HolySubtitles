@@ -2,7 +2,9 @@
 // decoding it, and writes a piece out as an audio-only Matroska file. Every
 // size read from a file is checked against its parent, the end of the file
 // and fixed caps before anything is read or allocated, so a corrupt or
-// hostile file can't make the plugin allocate more than a few MiB.
+// hostile file can't make the plugin keep more than some MiB: under 8 MiB of
+// tracks and 16 MiB of cues, which take several times that while they are
+// read.
 package media
 
 import (
@@ -25,6 +27,7 @@ const (
 	maxElementRead   = 16 << 20 // any element payload read whole
 	maxCodecPrivate  = 1 << 20
 	maxEncodings     = 64 << 10 // ContentEncodings copied as is
+	maxCodecData     = 4 << 20  // both, of all audio tracks together; real files hold a few KiB
 	maxString        = 4 << 10  // names, codec ids, languages
 	maxBlock         = 16 << 20 // one block or sample
 	maxCuePoints     = 1 << 20
