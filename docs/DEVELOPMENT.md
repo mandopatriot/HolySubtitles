@@ -38,6 +38,13 @@ mkvmerge -o internal/media/testdata/flags-mkvmerge.mkv \
   internal/media/testdata/flags-ffmpeg.mkv
 ```
 
+`e2e/run.sh` runs the plugin in a real HolyArrs container with a stand-in
+for the Whisper server. It checks that the plugin starts, that a saved
+subtitle's check finds the shift the stand-in puts in, that **Check only**
+sends nothing, and that the plugin still knows HolyArrs's refusal of a sync.
+It writes no subtitle, turns none down and opens no page. It needs Docker and
+ffmpeg, reaches no outside service, and runs weekly on GitHub.
+
 The manifest test checks `holyarrs-plugin.json` field by field, and that
 every setting is described in [SETTINGS.md](SETTINGS.md).
 `TestWhatsNewMovesOn` fails when a new version keeps an older release's

@@ -1,0 +1,39 @@
+name: e2e
+
+# The plugin built from this commit, run in a real HolyArrs with a stub Whisper server (e2e/run.sh).
+# Local fakes stand in for the metadata server and the subtitle site, and the containers have no way
+# out, so the run reaches no outside service (only the image, package and Go downloads before it).
+# It runs by hand and once a week, not on every pull request.
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: HolyArrs image (empty for the one e2e/run.sh names)
+        required: false
+  schedule:
+    - cron: "17 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: ffmpeg
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
+      - name: e2e/run.sh
+        env:
+          IMAGE: ${{ inputs.image }}
+          WORK: ${{ runner.temp }}/e2e
+        run: |
+          [ -n "$IMAGE" ] || unset IMAGE
+          ./e2e/run.sh
