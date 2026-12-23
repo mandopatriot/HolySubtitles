@@ -49,6 +49,10 @@ type statusQueue struct {
 	MakesWaiting  int        `json:"makes_waiting"`
 	Making        *statusRun `json:"making,omitempty"`
 	ChecksWaiting int        `json:"checks_waiting"`
+	// Dropped is how many jobs a full queue dropped, the last at DroppedAt
+	// (Unix seconds).
+	Dropped   int   `json:"dropped,omitempty"`
+	DroppedAt int64 `json:"dropped_at,omitempty"`
 	// Uploads waiting for the server, by what they are for.
 	UploadsWaiting map[string]int `json:"uploads_waiting"`
 }
@@ -98,6 +102,7 @@ func (a *app) statusData() any {
 	a.mu.Lock()
 	d.Queue.SyncsRunning = len(a.inFlight)
 	d.Queue.SyncsWaiting = max(len(a.st.Pending)-len(a.inFlight), 0) + len(a.st.Left)
+	d.Queue.Dropped, d.Queue.DroppedAt = a.st.droppedNow()
 	a.mu.Unlock()
 	if a.site != nil {
 		n, r := a.site.queued()

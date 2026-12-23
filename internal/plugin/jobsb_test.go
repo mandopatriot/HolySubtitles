@@ -92,8 +92,8 @@ func TestLongTitleLosesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	saved.running = a.inFlight
 	a.st = saved
-	a.st.running = a.inFlight
 	for i := 0; i < 2*episodes && runNext(a, time.Minute); i++ {
 	}
 	for i := 1; i <= episodes; i++ {
@@ -103,11 +103,11 @@ func TestLongTitleLosesNothing(t *testing.T) {
 			want = 2
 		}
 		if checked[sub] != want {
-			t.Fatalf("%s was checked %d times, want %d; %d subtitles checked in all", sub, checked[sub], want, len(checked))
+			t.Fatalf("%s was checked %d times, want %d; %d subtitles checked in all; dropped %d", sub, checked[sub], want, len(checked), a.st.Dropped)
 		}
 	}
-	if len(a.st.Pending) != 0 {
-		t.Errorf("%d still waiting; log:\n%.2000s", len(a.st.Pending), log)
+	if a.st.Dropped != 0 || len(a.st.Pending) != 0 {
+		t.Errorf("dropped %d, %d still waiting; log:\n%.2000s", a.st.Dropped, len(a.st.Pending), log)
 	}
 }
 

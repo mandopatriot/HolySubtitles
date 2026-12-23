@@ -239,8 +239,8 @@ func TestQueueCheckTitlesBatches(t *testing.T) {
 	event := Job{EventID: 1, TitleID: 42, FileID: 311, Path: "x.srt"}
 	a.st.push(event)
 	a.queueCheckTitles()
-	if p := pendingOf(a); len(p) != recheckBatch || p[0] != event {
-		t.Fatalf("first batch: %d waiting, first %+v", len(p), p[0])
+	if p := pendingOf(a); len(p) != recheckBatch || p[0] != event || a.st.Dropped != 0 {
+		t.Fatalf("first batch: %d waiting, first %+v, %d dropped", len(p), p[0], a.st.Dropped)
 	}
 	seen := map[int64]int{}
 	for n := 0; len(a.st.Pending) > 0; n++ {
@@ -252,8 +252,8 @@ func TestQueueCheckTitlesBatches(t *testing.T) {
 		seen[j.TitleID]++
 		a.finish(j, false, nil)
 	}
-	if len(seen) != 601 {
-		t.Errorf("%d titles checked, want 601", len(seen))
+	if len(seen) != 601 || a.st.Dropped != 0 {
+		t.Errorf("%d titles checked, %d dropped; want 601 and none", len(seen), a.st.Dropped)
 	}
 	for id, n := range seen {
 		if n != 1 {

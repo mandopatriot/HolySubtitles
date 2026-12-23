@@ -307,7 +307,7 @@ them up again (the results of language checks are kept too, for at most
 180 days, but a check still waiting isn't: the next search asks for it
 again); one cut off by the restart runs again from its start. A sync
 stopped by the time limit, by the Whisper server or HolyArrs failing (a full
-disk there, too), by a video that stopped being readable partway, by a
+disk there, too), by a video that couldn't be read for a while, or by a
 Library folder that is away or empty as it starts (a NAS that is off, say), or
 while HolyArrs moves its title to another Library folder, is tried again by
 itself, after 30 minutes and then after 2 hours, and then given up. So is
@@ -638,10 +638,13 @@ Downloads and History, and can be moved from there. It shows:
   waits), and what it is doing now: writing a subtitle, syncing one or checking a language. The address
   is not shown.
 - **The queue:** syncs waiting and running, subtitles waiting to be written
-  and the one being written, and language checks waiting.
+  and the one being written, and language checks waiting. When more than
+  500 syncs wait, the oldest are dropped, and for a week the page says how
+  many. What a long show left at its time limit doesn't count toward that.
 - **Recent syncs:** the newest 50, each with its outcome (synced, would sync
   with **Check only** on, left alone and why, doesn't fit the speech, turned
-  down or would turn down, or failed), the shift, any
+  down or would turn down, or failed, saying so when it isn't tried
+  again), the shift, any
   frame-rate change, the breaks, and the most lines unconfirmed at any one
   break. Five or more are flagged as worth checking by eye. A sync that may
   have moved the opening wrong says which lines and by how much (see [Another

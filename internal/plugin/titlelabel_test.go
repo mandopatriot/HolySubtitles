@@ -172,18 +172,23 @@ func TestWrittenNotedWithSyncOff(t *testing.T) {
 		t.Fatal("no queue with sync off")
 	}
 	a.handleLine([]byte(movieLine))
+	if w := a.st.Written; len(w) != 1 || w[0].TitleID != 42 || w[0].FileID != 311 || w[0].Path != "Tin Harbor (2016)/Tin Harbor (2016).en.srt" {
+		t.Errorf("queued %+v; log:\n%s", w, log.String())
+	}
 	select {
-	case j := <-a.written:
-		if j.TitleID != 42 || j.FileID != 311 || j.Path != "Tin Harbor (2016)/Tin Harbor (2016).en.srt" {
-			t.Errorf("job %+v", j)
-		}
+	case <-a.written:
 	default:
-		t.Errorf("nothing queued; log:\n%s", log.String())
+		t.Error("noteWritten not woken")
 	}
 	if len(a.st.Pending) != 0 {
 		t.Errorf("a sync job was queued: %+v", a.st.Pending)
 	}
+	// With sync on, one waiting from before is still noted; with none
+	// waiting there is nothing to run.
 	set.Sync = true
+	if b, _ := testApp(t, set, a.dataDir); b.written == nil || len(b.st.Written) != 1 {
+		t.Errorf("sync on: noted %v, waiting %+v", b.written != nil, b.st.Written)
+	}
 	if b, _ := testApp(t, set, t.TempDir()); b.written != nil {
 		t.Error("a queue with sync on")
 	}
@@ -244,8 +249,10 @@ func TestNoteWrittenNoServer(t *testing.T) {
 	before := whisperHits.Load()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
+	a.mu.Lock()
+	a.st.addWritten(Job{EventID: 1, TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).fr.srt", Kind: "movie"})
+	a.mu.Unlock()
 	go func() { defer close(done); a.noteWritten(ctx) }()
-	a.written <- Job{EventID: 1, TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).fr.srt", Kind: "movie"}
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("log:\n%s", log.String())
