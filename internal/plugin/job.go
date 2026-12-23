@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -192,7 +193,10 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	// A subtitle that plainly doesn't fit the speech is not synced: it is
 	// reported, and turned down when the owner asked for that.
 	if !c.Forced {
-		ig := checkIntegrity(cues, c.Language, wins)
+		var ig integrity
+		if ig, wins, err = k.fits(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins); err != nil {
+			return err
+		}
 		repFit, repIG = &ig.fit, &ig
 		if c.Machine {
 			ig = ig.without(integNoMatch)
@@ -480,6 +484,29 @@ func (k *checker) listen(ctx context.Context, who string, v video, t media.Track
 		wins = append(wins, w)
 	}
 	return wins, nil
+}
+
+// askOpen hears window w again without telling the server a language: told
+// one, it answers in that one whatever is said. No answer ends the check for
+// now, as for any window.
+func (k *checker) askOpen(ctx context.Context, who string, v video, t media.Track, w WindowText, durMs int64) (WindowText, error) {
+	who = fmt.Sprintf("%s, window at %s again without its language", who, srtStamp(w.BaseMs))
+	open := k.window(ctx, who, v, t, w.BaseMs, durMs, "")
+	if err := ctx.Err(); err != nil {
+		return open, err
+	}
+	if errors.Is(open.Err, errASRTimeout) {
+		return open, open.Err
+	}
+	if n, first := lostWindows([]WindowText{open}); n > 0 {
+		return open, fmt.Errorf("%w: a window heard again was lost (%v)", errCutOff, first)
+	}
+	if open.Err != nil {
+		k.logf("%s: not heard: %v", who, open.Err)
+	} else {
+		k.logf("%s: heard %s %.2f", who, cmp.Or(open.Tr.Language, "no language"), open.Tr.Probability)
+	}
+	return open, nil
 }
 
 // window cuts one window to a file in the data folder, uploads it and

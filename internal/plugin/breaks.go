@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -769,6 +770,7 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 		var heardSpans [][2]float64
 		var heardWins []WindowText
 		var quiet []WindowText // those nobody spoke in
+		var blank []WindowText // those with words, and none of a line's
 		for w := a.LastWin; w <= b.FirstWin; w++ {
 			if silent(wins[w]) {
 				quiet = append(quiet, wins[w])
@@ -777,6 +779,9 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			case wins[w].Err == nil && heardIn(wins[w], subLang):
 				heardSpans = append(heardSpans, [2]float64{float64(wins[w].BaseMs), float64(wins[w].endMs(durMs))})
 				heardWins = append(heardWins, wins[w])
+				if !slices.ContainsFunc(r.anchors, func(x anchor) bool { return x.window == w }) {
+					blank = append(blank, wins[w])
+				}
 			case r.unsureWithoutWords(wins[w]): // a probe may hear it with them
 			case r.heardUnsure(wins[w], a.raw, b.raw):
 				// The fit left this one out, so its lines aren't in r.anchors.
@@ -965,6 +970,9 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			case noSureSpeech(w) && na+nb+len(other) == 0:
 				k.logf("%s: heard no speech in a language Whisper is sure of (%s %.2f)", name, w.Tr.Language, w.Tr.Probability)
 			default:
+				if na+nb+len(other) == 0 && heardIn(w, subLang) {
+					blank = append(blank, w)
+				}
 				k.logf("%s: heard %d lines at %+d ms, %d at %+d ms, %d at neither", name, na, a.OffsetMs, nb, b.OffsetMs, len(other))
 			}
 			switch n, at := thirdShift(other, a.raw, b.raw); {
@@ -1017,9 +1025,27 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 				}
 			}
 		}
-		if n := r.unsaid(cues[lastSaidA+1:firstSaidB], quiet, a.OffsetMs, b.OffsetMs, durMs); n >= breakUnconfirmedWarn {
+		between := cues[lastSaidA+1 : firstSaidB]
+		unsaid := func(ws ...WindowText) int { return r.unsaid(between, ws, a.OffsetMs, b.OffsetMs, durMs) }
+		// Told a language, the server writes down a scene in another one as
+		// words of the one it was told, and no line matches them. The window
+		// with the most of these lines is asked again without one. Noise it
+		// can't place in a language is no such scene.
+		if len(blank) > 0 && lang != "" {
+			most := slices.MaxFunc(blank, func(x, y WindowText) int { return cmp.Compare(unsaid(x), unsaid(y)) })
+			if unsaid(most) >= breakUnconfirmedWarn {
+				w, err := k.askOpen(ctx, fmt.Sprintf("%s, break %d", who, s), v, t, most, durMs)
+				if err != nil {
+					return nil, err
+				}
+				if silent(w) || !heardIn(w, subLang) && !noSureSpeech(w) {
+					quiet = append(quiet, most)
+				}
+			}
+		}
+		if n := unsaid(quiet...); n >= breakUnconfirmedWarn {
 			part = -1 // no fix without this break goes out instead
-			return nil, rule("break %d: no speech was heard where %d of the lines between %s and %s should be said, so nothing tells where the shift changes", s, n,
+			return nil, rule("break %d: nobody was heard saying %d of the lines between %s and %s where they should be said, so nothing tells where the shift changes", s, n,
 				srtStamp(cues[lastSaidA].StartMs), srtStamp(cues[firstSaidB].StartMs))
 		}
 		from, ok := cutBetween(cues, lastSaidA, firstSaidB, a.OffsetMs, b.OffsetMs, heardA, r.scale)

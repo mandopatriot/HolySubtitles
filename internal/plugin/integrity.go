@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sort"
@@ -62,6 +63,10 @@ type integrity struct {
 	// OtherVersion is why a subtitle that doesn't match the speech isn't
 	// judged for it (otherVersion).
 	OtherVersion string
+	// tail are the words of each window heard after the last line, and
+	// tailQuiet is set when another one there heard no speech.
+	tail      map[int]int
+	tailQuiet bool
 	// fit is the fit it read the subtitle with, for the report.
 	fit FitResult
 }
@@ -264,6 +269,10 @@ func checkIntegrity(cues []Cue, subLang string, wins []WindowText) integrity {
 		if a > ig.LastLineMs {
 			ig.Tail++
 			tailHeard += n
+			if ig.tail == nil {
+				ig.tail = map[int]int{}
+			}
+			ig.tail[i] = n
 		}
 	}
 	ig.Heard = heard
@@ -277,14 +286,14 @@ func checkIntegrity(cues []Cue, subLang string, wins []WindowText) integrity {
 		return ig
 	}
 	ig.Judged = true
-	quiet := slices.ContainsFunc(wins, func(w WindowText) bool {
+	ig.tailQuiet = slices.ContainsFunc(wins, func(w WindowText) bool {
 		n := 0
 		for _, s := range w.Tr.Segments {
 			n += len(tokenList(s.Text))
 		}
 		return w.Err == nil && w.BaseMs > ig.LastLineMs && (n < integMinHeard || noSureSpeech(w))
 	})
-	if backed && (ig.Tail >= integTailWindows || ig.Tail == 1 && tailHeard >= integTailHeard && !quiet) {
+	if backed && (ig.Tail >= integTailWindows || ig.Tail == 1 && tailHeard >= integTailHeard && !ig.tailQuiet) {
 		ig.Flags = append(ig.Flags, integEndsEarly)
 	}
 	if ig.Density < integSparse {
@@ -294,4 +303,38 @@ func checkIntegrity(cues []Cue, subLang string, wins []WindowText) integrity {
 		ig.Flags = append(ig.Flags, integNoMatch)
 	}
 	return ig
+}
+
+// fits is checkIntegrity, which makes sure before it says a subtitle ends
+// early. Told a language, the server writes down a song in another one as
+// words of the one it was told, and they count as speech after the last line.
+// So the windows there are asked again without one, the one with the most
+// words first, until those that stay are enough by themselves: one more
+// window for a subtitle that really ends early.
+func (k *checker) fits(ctx context.Context, who string, v video, t media.Track, lang, subLang string, durMs int64, cues []Cue, wins []WindowText) (integrity, []WindowText, error) {
+	ig, sure := checkIntegrity(cues, subLang, wins), map[int]bool{}
+	for lang != "" && ig.has(integEndsEarly) {
+		most, spoken := -1, 0
+		for i, n := range ig.tail {
+			switch {
+			case sure[i]:
+				spoken = max(spoken, n)
+			case most < 0 || n > ig.tail[most] || n == ig.tail[most] && i < most:
+				most = i
+			}
+		}
+		if most < 0 || len(sure) >= integTailWindows || spoken >= integTailHeard && !ig.tailQuiet {
+			break
+		}
+		w, err := k.askOpen(ctx, who, v, t, wins[most], durMs)
+		if err != nil {
+			return ig, wins, err
+		}
+		wins = slices.Clone(wins)
+		wins[most], sure[most] = w, true
+		if ig = checkIntegrity(cues, subLang, wins); ig.tail[most] == 0 {
+			delete(sure, most)
+		}
+	}
+	return ig, wins, nil
 }

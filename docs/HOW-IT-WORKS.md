@@ -287,7 +287,9 @@ the plugin heard in the audio is never left out or moved by the wrong shift
 piece in between hears three or more
 lines agreeing on a third shift, the subtitle is left alone. It is also left alone
 when five or more lines there, songs and sound notes aside, lie where the pieces
-heard no speech at all: the shift could change anywhere among them. A line Whisper didn't
+heard no speech at all: the shift could change anywhere among them. The same goes for
+a scene in another language. When a piece holds five or more such lines and heard
+words, but none of the lines, it is sent once more without the audio track's language to find that out. A line Whisper didn't
 make out can still be left out, if it falls inside a stretch where the
 subtitle has more than the video.
 
@@ -456,6 +458,9 @@ A subtitle doesn't fit the speech when:
   another piece there heard nobody: a song in long credits looks like that.
   A piece counts as covered when the subtitle's words within 3 s of what was
   heard are at least a fifth as many as the words heard.
+  Before it says so, the plugin sends one of those pieces again without the
+  language of the audio track, and the others only when that leaves it open. A
+  song in another language would otherwise come back as words in the film's.
 - **it is too sparse:** all its lines hold under a quarter as many words
   as were heard. A subtitle HolyArrs marks as forced is never checked this
   way, or any other way here.

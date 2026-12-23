@@ -665,8 +665,28 @@ func TestCheckShortPart(t *testing.T) {
 	r.noSync(t)
 
 	// The same, right as it is: its lines stay where they are, so nothing
-	// has to back them and the rest is fixed.
+	// has to back them. But nobody is heard where the last of them should be
+	// said, so nothing tells where the break goes.
 	r = breakRig(t, cues, two(only(0)), true, 67)
+	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "nobody was heard saying") {
+		t.Errorf("silent, right as it is: %v\n%s", err, r.log)
+	}
+	r.noSync(t)
+
+	// With noise there instead of silence, the rest is fixed.
+	r = breakRig(t, cues, two(only(0)), true, 67)
+	said := r.av.hearAt
+	r.av.hearAt = func(at int64) Transcript {
+		if tr := said(at); len(tr.Segments) > 0 {
+			return tr
+		}
+		return din(at)
+	}
+	for at, tr := range r.av.heard {
+		if len(tr.Segments) == 0 {
+			r.av.heard[at] = din(at)
+		}
+	}
 	if err := r.run(); err != nil {
 		t.Fatalf("quiet, right as it is: %v\n%s", err, r.log)
 	}
@@ -1367,7 +1387,7 @@ func TestCheckBreakLinesInSilence(t *testing.T) {
 			}
 			err := r.run()
 			if c.refused {
-				if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "break 1: no speech was heard where ") {
+				if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "break 1: nobody was heard saying ") {
 					t.Errorf("%v\n%s", err, r.log)
 				}
 				r.noSync(t)
@@ -2252,7 +2272,7 @@ func TestCheckBreakOddEnding(t *testing.T) {
 // nothing tells where it ends, and nothing is sent.
 func TestCheckBreakUnheardOpening(t *testing.T) {
 	st := media.WindowStarts(filmMs)
-	const silence = "no speech was heard where"
+	const silence = "nobody was heard saying"
 	for _, c := range []struct {
 		name  string
 		off   float64          // the opening's own shift
