@@ -328,6 +328,11 @@ func (s *siteServer) worker(ctx context.Context) {
 			}
 		} else {
 			e.Outcome, e.Cues = "written", bytes.Count(body, []byte(" --> "))
+			if s.mk.reports != nil {
+				if rep, ok := s.mk.reports.getWrite(t.req.FileID, t.req.Language); ok && rep.Key == t.req.Key {
+					e.Note = rep.Damage
+				}
+			}
 			for _, j := range jobs {
 				s.answer(ctx, j, madeAnswer{Format: "srt", Body: body}, "")
 			}

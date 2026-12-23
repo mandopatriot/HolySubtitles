@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,6 +31,9 @@ type filmAV struct {
 	dur    int64
 	tracks []media.Track
 	capMs  int64 // a window stops after this much audio (the 64 MiB cap)
+	// broken are stretches that can't be read, from and to, in order; the
+	// last one has EndOfFile when the rest of the file is gone.
+	broken [][2]int64
 
 	mu     sync.Mutex
 	last   media.Window
@@ -58,6 +62,18 @@ func (f *filmAV) Extract(t media.Track, from, dur, max int64, w io.Writer) (medi
 	win := media.Window{BaseMs: from, EndMs: end, Blocks: 10}
 	if f.capMs > 0 && end-from > f.capMs {
 		win.EndMs, win.Capped = from+f.capMs, true
+	}
+	for _, b := range f.broken {
+		if b[0] <= win.BaseMs && win.BaseMs < b[1] {
+			if b[1] == media.EndOfFile {
+				return media.Window{}, fmt.Errorf("%w: bad element id", media.ErrCorrupt)
+			}
+			if win.BaseMs, win.BrokenAtStart = b[1], true; b[1] >= end {
+				return media.Window{BaseMs: from, EndMs: from, BrokenTo: b[1]}, nil
+			}
+		} else if win.BaseMs < b[0] && b[0] < win.EndMs {
+			win.EndMs, win.BrokenTo, win.Capped = b[0], b[1], false
+		}
 	}
 	n, err := w.Write([]byte("audio"))
 	win.Bytes = int64(n)
@@ -219,6 +235,76 @@ func TestMakeCappedTooShort(t *testing.T) {
 	}
 	if r.av.calls != 0 {
 		t.Errorf("%d uploads", r.av.calls)
+	}
+}
+
+// Where a video is damaged nothing is written, and the lines before and after
+// are all there; only a video with too much of that gets no subtitle.
+func TestMakeDamagedVideo(t *testing.T) {
+	const dur = 3_600_000
+	for name, tc := range map[string]struct {
+		broken  [][2]int64
+		capMs   int64
+		refused bool
+	}{
+		"one spot":                        {broken: [][2]int64{{1_800_500, 1_806_000}}},
+		"at a cut":                        {broken: [][2]int64{{88_000, 93_000}}},
+		"just after a piece begins":       {broken: [][2]int64{{91_000, 95_000}}},
+		"longer than a pad":               {broken: [][2]int64{{600_000, 640_000}}},
+		"longer than a piece":             {broken: [][2]int64{{600_000, 800_000}}},
+		"two in one piece":                {broken: [][2]int64{{610_000, 612_000}, {616_000, 620_000}}},
+		"at the start":                    {broken: [][2]int64{{0, 7_000}}},
+		"the start gone, over two pieces": {broken: [][2]int64{{0, 200_000}}},
+		"a third gone at the start":       {broken: [][2]int64{{0, 1_200_000}}, refused: true},
+		"the last minute gone":            {broken: [][2]int64{{3_540_000, media.EndOfFile}}},
+		"the last seconds gone":           {broken: [][2]int64{{3_595_000, media.EndOfFile}}},
+		"in a track sent in less at once": {broken: [][2]int64{{600_000, 604_000}}, capMs: 100_000},
+		"too much of it":                  {broken: [][2]int64{{600_000, 1_000_000}}, refused: true},
+		"a quarter gone":                  {broken: [][2]int64{{2_700_000, media.EndOfFile}}, refused: true},
+	} {
+		r := newMakeRig(t, dur)
+		r.av.broken, r.av.capMs = tc.broken, tc.capMs
+		b, err := r.run()
+		if tc.refused {
+			calls := r.av.calls
+			_, again := r.run()
+			if !errors.Is(err, errMakeRule) || !errors.Is(again, errMakeRule) || !strings.Contains(err.Error(), "damaged") || r.av.calls != calls {
+				t.Errorf("%s: %v, then %v after %d more uploads", name, err, again, r.av.calls-calls)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		var want []int64
+	lines:
+		for at := int64(0); at+speechLen <= dur; at += speechEvery {
+			for _, s := range tc.broken {
+				if at < s[1] && at+speechLen > s[0] {
+					continue lines
+				}
+			}
+			want = append(want, at)
+		}
+		cues := parseSRTBack(t, b)
+		checkCueLimits(t, cues)
+		var got []int64
+		for _, c := range cues {
+			got = append(got, c.StartMs)
+		}
+		if !slices.EqualFunc(got, want, func(a, b int64) bool { return abs64(a-b) <= 200 }) {
+			t.Errorf("%s: %d lines, want %d", name, len(got), len(want))
+			for i := range want {
+				if i >= len(got) || abs64(got[i]-want[i]) > 200 {
+					t.Logf("  from line %d, said at %d", i, want[i])
+					break
+				}
+			}
+		}
+		if n := strings.Count(r.log.String(), "the video is damaged from"); n != len(tc.broken) {
+			t.Errorf("%s: %d damaged spots in the log:\n%s", name, n, r.log)
+		}
 	}
 }
 
@@ -450,12 +536,14 @@ func (f *fewLines) TranscribeChunk(ctx context.Context, path, lang string) (Tran
 	return tr, nil
 }
 
-// A piece without audio wasn't heard, so it doesn't make a server that hears
-// nothing look like one that works.
+// A piece without audio, or too damaged to read, wasn't heard, so it doesn't
+// make a server that hears nothing look like one that works.
 func TestChunkNothing(t *testing.T) {
+	var hole chunkFile
+	hole.damaged(0, 200_000)
 	for want, chs := range map[bool][]chunkFile{
-		true:  {{}, {Notes: []string{noAudioNote}}},
-		false: {{Notes: []string{droppedNote + "2"}}, {Notes: []string{droppedNote + "1", noAudioNote}}, {Segs: make([]tSeg, 1)}, {Left: make([]tSeg, 1)}},
+		true:  {{}, {Notes: []string{noAudioNote}}, hole},
+		false: {{Notes: []string{droppedNote + "2"}}, {Notes: append([]string{droppedNote + "1"}, hole.Notes...)}, {Segs: make([]tSeg, 1)}, {Left: make([]tSeg, 1)}},
 	} {
 		for _, ch := range chs {
 			if ch.nothing() != want {

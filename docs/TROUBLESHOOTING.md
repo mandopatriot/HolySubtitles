@@ -123,6 +123,7 @@ HolyArrs to have it written afresh.
 | `queued to write from the audio (N waiting)` | HolyArrs picked the offer; it waits its turn. |
 | `wrote N lines in K chunks; D segments dropped as not speech, F as filler at a piece edge` | Done. |
 | `resuming at chunk N of about M ...` / `all N chunks reused from before` | A restart picked up the finished pieces. |
+| `the video is damaged from A to B, so nothing is written there` | A part of the video file can't be read. The subtitle goes on after it. When more than a tenth of the video is like that, no subtitle is written. Check that the video plays there. If it doesn't, get the file again. |
 | `N words heard in both chunks around T are in neither one's lines` | Whisper heard the speech at a cut between two pieces so differently the second time that some of it wasn't written. Look at the lines around that time. |
 | `answered from a subtitle written before` | A finished subtitle was kept and served again. |
 | `no subtitle written: heard almost no speech` | No lines were heard, or a video over 20 minutes gave fewer than 10. |

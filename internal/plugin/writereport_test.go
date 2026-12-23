@@ -87,6 +87,24 @@ func TestBuildWriteReport(t *testing.T) {
 	}
 }
 
+// Several damaged places are counted, and one under a second isn't worth a
+// note: the log has it.
+func TestDamageNote(t *testing.T) {
+	short, a, b := [2]int64{5000, 5900}, [2]int64{60_000, 75_000}, [2]int64{3_700_000, 3_760_000}
+	for _, c := range []struct {
+		chunks []writeChunk
+		want   string
+	}{
+		{nil, ""},
+		{[]writeChunk{{Unread: [][2]int64{short}}}, ""},
+		{[]writeChunk{{Unread: [][2]int64{short, a}}, {}, {Unread: [][2]int64{b}}}, "The video is damaged in 2 places, the first from 1:00 to 1:15, so nothing is written there. Check that it plays there, or get the file again."},
+	} {
+		if got := damageNote(c.chunks); got != c.want {
+			t.Errorf("%v: %q, want %q", c.chunks, got, c.want)
+		}
+	}
+}
+
 func TestWriteReportStore(t *testing.T) {
 	s := newReportStore(t.TempDir(), t.Logf)
 	s.now = func() time.Time { return time.Unix(1_800_000_000, 0) }

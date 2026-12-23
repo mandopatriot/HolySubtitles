@@ -497,6 +497,8 @@ func (k *checker) window(ctx context.Context, who string, v video, t media.Track
 	switch {
 	case err != nil:
 		return WindowText{BaseMs: startMs, Err: err}
+	case win.BrokenTo > 0 && win.DurationMs() < minWindowMs:
+		return WindowText{BaseMs: win.BaseMs, Err: fmt.Errorf("%w: the video is damaged at %s", media.ErrCorrupt, srtStamp(win.EndMs))}
 	case win.Blocks == 0:
 		return WindowText{BaseMs: startMs, Err: fmt.Errorf("%w at %d ms", errNoAudio, startMs)}
 	case win.Capped && win.DurationMs() < minWindowMs:
@@ -530,7 +532,9 @@ func (k *checker) window(ctx context.Context, who string, v video, t media.Track
 		tr = moveWords(tr, lead)
 	}
 	w := WindowText{BaseMs: win.BaseMs, Tr: latinHeard(tr), Err: err}
-	if win.Capped {
+	// Heard only in part: too large for one upload, or damaged in it or at
+	// its start.
+	if win.Capped || win.BrokenTo > 0 || win.BaseMs-startMs > 1000 {
 		w.cutMs = win.DurationMs()
 	}
 	return w

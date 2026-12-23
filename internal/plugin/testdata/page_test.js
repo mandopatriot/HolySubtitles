@@ -156,6 +156,15 @@ const tests = {
     const says = p.$('refresh').textContent;
     eq(says.startsWith('None: no score so far is under 70.') && says.includes('no score'), true, says);
   },
+  'a written report shows where the video is damaged'() {
+    const p = open('status', '', { whisperStatus: status() }), box = p.doc.createElement('div');
+    const rep = { duration_ms: 180000, chunks: [{ start_ms: 0, end_ms: 90000, unread: [[60000, 90000]] }, { start_ms: 90000, end_ms: 180000 }], damage: 'The video is damaged from 1:00 to 1:30.' };
+    p.win.whisperRenderWriteReport(rep, box);
+    eq(box.querySelectorAll('.fail').length, 1, 'marks on the timeline');
+    eq(box.textContent.includes(rep.damage), true, 'the sentence');
+    p.win.whisperRenderWriteReport({ duration_ms: 180000, chunks: [{ start_ms: 0, end_ms: 180000 }] }, box);
+    eq(box.querySelectorAll('.fail').length, 0, 'marks without damage');
+  },
   'a line in Hebrew or Arabic is laid out its own way in a report'() {
     const p = open('status', '', { whisperStatus: status() }), box = p.doc.createElement('div');
     p.win.whisperRenderReport({ duration_ms: 60000, lines: [{ at_ms: 1000, err_ms: 1200, text: 'שלום, מה שלומך?' }] }, box);

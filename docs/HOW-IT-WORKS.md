@@ -69,7 +69,10 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   split it into other segments the second time, so one that reaches across the
   cut adds only the words the piece before didn't have. When two or more words
   that both pieces heard still end up in neither one's lines, the log says how
-  many and where. The
+  many and where. A piece ends early where the video is damaged, and the next
+  one starts after it, so only those seconds are missing. The status page and
+  the subtitle's report say where. With more than a tenth of the video
+  damaged, no subtitle is written. The
   smallest track in that language is used: by stated bitrate when every
   such track states one, else by codec, the usually smaller first (a lossy
   one before a lossless one), then fewer channels. Mono and stereo ones

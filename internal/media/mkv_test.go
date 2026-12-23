@@ -528,7 +528,15 @@ func TestCorruptSizesRefused(t *testing.T) {
 			}
 			continue
 		}
-		cases[fmt.Sprintf("element %#x size past the file", id)] = b
+		// A damaged cluster is passed: the next one is found by its cue.
+		m, err := OpenMKV(bytes.NewReader(b), int64(len(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := allocs(func() { _, err = m.Extract(m.Tracks[1], 0, 60_000, 64<<20, io.Discard) })
+		if err != nil || n > 8<<20 {
+			t.Errorf("a cluster past the file: %v, %d bytes allocated", err, n)
+		}
 	}
 	blockFile := func(blk []byte) []byte {
 		var seg []byte
@@ -694,6 +702,117 @@ func TestExtractWrongCues(t *testing.T) {
 			t.Errorf("cues %d bytes off: %d in the index, own %v", off, len(m.cues), m.ownIndex)
 		}
 	}
+}
+
+// A damaged spot ends the window before it, and is passed when it comes
+// before the window's first block; a window never has a hole in it.
+func TestExtractDamagedSpot(t *testing.T) {
+	good, _ := buildMKV(srcOpts{})
+	for name, tc := range map[string]struct {
+		noCues  bool
+		wipe    [2]int // the clusters wiped, 5 s each; the second may be cut short
+		inside  bool   // only wiped inside, their headers stay
+		start   int64
+		dur     int64 // up to 60 s as a rule
+		base    int64 // where the window begins, at least
+		end     int64 // where it ends, at most
+		to      int64
+		refused bool
+	}{
+		"before it":                   {wipe: [2]int{6, 7}, start: 10_000, base: 10_000, end: 30_000, to: 35_000},
+		"two clusters":                {wipe: [2]int{6, 8}, start: 10_000, base: 10_000, end: 30_000, to: 40_000},
+		"inside a cluster":            {wipe: [2]int{6, 7}, inside: true, start: 10_000, base: 10_000, end: 35_000, to: 35_000},
+		"inside, no cues":             {noCues: true, wipe: [2]int{6, 7}, inside: true, start: 10_000, base: 10_000, end: 35_000, to: 35_000},
+		"from the middle of it":       {wipe: [2]int{6, 7}, start: 32_000, base: 35_000, end: 60_000},
+		"from its start":              {wipe: [2]int{6, 7}, start: 30_000, base: 35_000, end: 60_000},
+		"nothing but damage":          {wipe: [2]int{6, 9}, start: 31_000, dur: 10_000, to: 45_000},
+		"damage up to its end":        {wipe: [2]int{6, 8}, start: 31_000, dur: 9_000, to: 40_000},
+		"after it":                    {wipe: [2]int{6, 7}, start: 40_000, base: 40_000, end: 60_000},
+		"to the end":                  {wipe: [2]int{10, 12}, start: 30_000, base: 30_000, end: 50_000, to: EndOfFile},
+		"nothing after it":            {wipe: [2]int{10, 12}, start: 52_000, refused: true},
+		"no way past it without cues": {noCues: true, wipe: [2]int{6, 7}, start: 10_000, base: 10_000, end: 30_000, to: EndOfFile},
+	} {
+		b, _ := buildMKV(srcOpts{noCues: tc.noCues})
+		m, err := OpenMKV(bytes.NewReader(good), int64(len(good)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pos := m.cues[tc.wipe[0]].pos
+		end := bytes.Index(good[m.cues[len(m.cues)-1].pos:], ebmlID(nil, idCues))
+		to := m.cues[len(m.cues)-1].pos + int64(max(end, 0))
+		if tc.wipe[1] < len(m.cues) {
+			to = m.cues[tc.wipe[1]].pos
+		}
+		if tc.noCues { // the same clusters, a little further on or back
+			m2, _ := OpenMKV(bytes.NewReader(b), int64(len(b)))
+			pos, to = pos+m2.firstCluster-m.firstCluster, to+m2.firstCluster-m.firstCluster
+		}
+		if tc.inside {
+			pos += (to - pos) / 2
+		}
+		if m, err = OpenMKV(bytes.NewReader(b), int64(len(b))); err != nil {
+			t.Fatal(err)
+		}
+		clear(b[pos:to])
+		var out bytes.Buffer
+		if tc.dur == 0 {
+			tc.dur = 60_000 - tc.start
+		}
+		win, err := m.Extract(m.Tracks[1], tc.start, tc.dur, 64<<20, &out)
+		if tc.end == 0 && !tc.refused {
+			if err != nil || win.Blocks != 0 || win.BrokenTo != tc.to || win.EndMs != tc.start {
+				t.Errorf("%s: %+v, %v; want nothing up to %d", name, win, err, tc.to)
+			}
+			continue
+		}
+		if late := tc.base > tc.start; !tc.refused && win.BrokenAtStart != late {
+			t.Errorf("%s: broken at its start %t, want %t", name, win.BrokenAtStart, late)
+		}
+		if tc.refused {
+			if !errors.Is(err, ErrCorrupt) {
+				t.Errorf("%s: %+v, %v, want refused", name, win, err)
+			}
+			continue
+		}
+		if err != nil || win.BaseMs < tc.base || win.BaseMs > tc.base+100 || win.EndMs > tc.end || win.EndMs < tc.end-5000 || win.BrokenTo != tc.to {
+			t.Errorf("%s: %+v, %v; want from %d to %d, readable from %d", name, win, err, tc.base, tc.end, tc.to)
+			continue
+		}
+		_, got := readBack(t, out.Bytes())
+		for i := 1; i < len(got); i++ {
+			if got[i].ms-got[i-1].ms > 100 {
+				t.Errorf("%s: a hole of %d ms in the piece", name, got[i].ms-got[i-1].ms)
+			}
+		}
+	}
+	// A failing disk is no damage, also when it fails right after some.
+	for _, start := range []int64{10_000, 31_000} {
+		m, err := OpenMKV(bytes.NewReader(good), int64(len(good)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := bytes.Clone(good)
+		clear(b[m.cues[6].pos:m.cues[7].pos])
+		for name, r := range map[string][]byte{"whole": good, "damaged": b} {
+			m.f.r = &failingAfter{bytes.NewReader(r), m.cues[7].pos}
+			if win, err := m.Extract(m.Tracks[1], start, 60_000-start, 64<<20, io.Discard); err == nil || errors.Is(err, ErrCorrupt) {
+				t.Errorf("a disk that fails, %s file, from %d: %+v, %v", name, start, win, err)
+			}
+		}
+	}
+}
+
+// failingAfter fails every read past at, when at isn't 0.
+type failingAfter struct {
+	r  io.ReaderAt
+	at int64
+}
+
+func (f *failingAfter) ReadAt(p []byte, off int64) (int, error) {
+	if f.at > 0 && off+int64(len(p)) > f.at {
+		return 0, errors.New("input/output error")
+	}
+	return f.r.ReadAt(p, off)
 }
 
 // countReader counts ReadAt calls.

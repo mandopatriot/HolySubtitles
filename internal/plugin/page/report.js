@@ -205,6 +205,9 @@
       t.textContent = clock(c.start_ms) + '–' + clock(c.end_ms) + (left ? ': ' + left + ' left out' : '');
       r.appendChild(t);
       s.appendChild(r);
+      (c.unread || []).forEach(function (u) {
+        s.appendChild(svg('rect', { x: x(u[0]), y: 14, width: Math.max(2, x(u[1]) - x(u[0])), height: 22, rx: 2 }, 'tl-win fail'));
+      });
     });
     (rep.spots || []).forEach(function (sp) {
       var k = writeKinds[sp.kind] || { cls: 'info', words: function () { return sp.kind; } };
@@ -215,6 +218,7 @@
       s.appendChild(c);
     });
     box.appendChild(s);
+    if (rep.damage) box.appendChild(el('p', 'small', rep.damage));
     var n = rep.counts || {};
     box.appendChild(el('p', 'small', num(n.lowercase) + ' lowercase streams · ' + num(n['run-on']) + ' lines run together · ' + num(n.stretched) + ' words held over 2 s'));
     var ref = rep.reference;
