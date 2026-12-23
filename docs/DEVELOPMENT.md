@@ -11,7 +11,8 @@ catalog builds with `go build .`. The plugin itself is in
 ## Tests
 
 Run them with `go test ./...`. CI also runs `go vet` and `go test -race`,
-CodeQL and govulncheck on every pull request.
+the latter in six parts side by side, CodeQL and govulncheck on every pull
+request.
 
 Some tests need real files or a real Whisper server and skip without their
 environment, such as `WHISPER_SUBTITLES_LIB` (a test library, read only)
