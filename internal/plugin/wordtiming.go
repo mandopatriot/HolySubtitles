@@ -10,8 +10,9 @@ import (
 // words by lining attention up with the audio (DTW: faster-whisper,
 // openai-whisper, OpenVINO's INTEL-WHISPER) put every word about 0.17 s
 // before it is spoken: measured at 0.15 to 0.2 s on Faster-Whisper and
-// OpenVINO alike, against hand-timed subtitles. Parakeet's own timestamps
-// don't run early and are left as they are.
+// OpenVINO alike, against hand-timed subtitles. That is large-v3; the turbo
+// model runs about 0.08 s early, which only the server can tell (dtwLead).
+// Parakeet's own timestamps don't run early and are left as they are.
 const wordLeadSec = 0.17
 
 // alignLeadSec is how aligned word times are moved: WhisperX's wav2vec2
@@ -48,13 +49,16 @@ const (
 	gridAlign = 0.15
 )
 
-// dtwLead is how far DTW words are moved: wordLeadSec, less what the
-// server says it already added (word_lead_corrected_sec), never below 0.
+// dtwLead is how far DTW words are moved. How early they run depends on the
+// model, and a server that sends word_lead_corrected_sec has added its own
+// model's lead already (Whisper Pro ASR: 0.17 s for large-v3, 0.08 s for
+// turbo), so nothing is left to add. 0 is its correction turned off: those
+// words, like ones with no marker, are as early as the model put them.
 func dtwLead(done *float64) float64 {
-	if done == nil {
-		return wordLeadSec
+	if done != nil && *done > 0 {
+		return 0
 	}
-	return wordLeadSec - min(max(*done, 0), wordLeadSec)
+	return wordLeadSec
 }
 
 // wordTiming is how a check's word times are read: lead seconds are added
@@ -73,16 +77,17 @@ type wordTiming struct {
 // decideWordTiming decides, for all the answers of one check together, how
 // their words were timed and so how far to move them:
 //
-//  1. word_timing, when every answer sends it: "dtw" adds wordLeadSec less
-//     what word_lead_corrected_sec says was already added; "mixed" the
-//     same, to its dtw segments only (moveWords); "align" adds
+//  1. word_timing, when every answer sends it: "dtw" adds wordLeadSec, or
+//     nothing when word_lead_corrected_sec says the server added its
+//     model's lead (dtwLead); "mixed" the same, to its dtw segments only
+//     (moveWords); "align" adds
 //     alignLeadSec (moves words earlier); "asr" adds nothing. An unknown
 //     value is never kept (parseTranscript), so the steps below decide.
 //     Answers that send it are left out of the steps below when others
 //     don't.
 //  2. word_lead_corrected_sec alone means DTW words (only DTW servers send
-//     it): wordLeadSec less that. Its corrected times sit off the grid, so
-//     this comes before the grid.
+//     it), moved by dtwLead. Its corrected times sit off the grid, so this
+//     comes before the grid.
 //  3. Otherwise the word times say. A word carrying WhisperX's score is
 //     aligned. Parakeet's times move in 80 ms steps (asrStepSec), so gaps
 //     between them mostly fall on it. DTW times fall on Whisper's 20 ms

@@ -229,6 +229,13 @@ lines agreeing on a third shift, the subtitle is left alone. A line Whisper didn
 make out can still be left out, if it falls inside a stretch where the
 subtitle has more than the video.
 
+Whisper doesn't split speech as the subtitle does: two lines can come back
+as one phrase, or one line as two. So which shift a line near a break was
+said at is read from when its own first words come, where shifts are 1.2
+seconds or more apart and the words make it clear, and otherwise from where
+the phrase starts and ends. If a line heard at one shift then falls on the
+other's side, the subtitle is left alone.
+
 The log line for each break says how many lines between the last one heard
 before it and the first one heard after it were unconfirmed at either
 shift: no piece matched them, often because Whisper didn't make them out.
@@ -265,12 +272,14 @@ waits for the next minute and goes on.
   `INTEL_WORD_TIMESTAMPS`, once it is set to `true`.
 - **Whisper's word times run early.** Whisper engines that time words by
   lining their attention up with the audio (DTW: Faster-Whisper,
-  openai-whisper, Whisper Pro ASR's INTEL-WHISPER) put every word about 0.17
-  seconds before it is spoken. The plugin moves those words 0.17 seconds
-  later, less what the server says it already did
-  (`word_lead_corrected_sec`), so a correct subtitle is left alone and a late
-  one is moved by the right amount. Parakeet's own word times are left as
-  they are.
+  openai-whisper, Whisper Pro ASR's INTEL-WHISPER) put every word a little
+  before it is spoken: about 0.17 seconds with large-v3, 0.08 with
+  large-v3-turbo. Whisper Pro ASR adds its model's own amount back and says
+  so (`word_lead_corrected_sec`), and the plugin takes those words as they
+  are. Any other server's words it moves 0.17 seconds later, since the answer
+  doesn't name the model, so with turbo there they end up about 0.09 seconds
+  late. That way a correct subtitle is left alone and a late one is moved by
+  the right amount. Parakeet's own word times are left as they are.
 - **WhisperX's word times run late.** WhisperX lines its words up with a
   separate alignment model, which puts them late. On 10 subtitles
   (whisper-asr-webservice with `ASR_ENGINE=whisperx`, large-v3) they read a

@@ -944,36 +944,74 @@ func unconfirmedBetween(last, first int, saidA, saidB map[int]bool) int {
 // of its words and shares saidMinJaccard of all words with it (so a few
 // common words in a long segment don't count), and not where the other
 // shift puts it.
+//
+// The segment's start and end mislead where it holds several lines (it can
+// cover both places, or stop short of its last line), and where one line was
+// heard as two (the second half is at the other shift's place). So where
+// segments' words say when the line begins (beginsAt) and it is near one
+// shift's place only, that is the shift. Not where the shifts are too close
+// to tell by it (under twice fitInlierTolMs).
 func saidAt(c Cue, heard []WindowText, k, a, b float64) int {
-	want := tokens(c.Text)
+	line := candidates([]Cue{c})[0]
+	want := line.toks
 	if len(want) == 0 {
 		return -1
 	}
-	at := func(off float64) float64 {
-		t := k*float64(c.StartMs) + off
-		best := 0.0
-		for _, w := range heard {
-			for _, sg := range w.Tr.Segments {
-				s0, s1 := float64(w.BaseMs)+sg.Start*1000, float64(w.BaseMs)+sg.End*1000
-				if t < s0-saidSlackMs || t > s1 {
-					continue
+	// Where words say the line begins, and the best share of its words heard
+	// where each shift puts it.
+	var told [2]bool
+	var share [2]float64
+	for _, w := range heard {
+		for _, sg := range w.Tr.Segments {
+			n, j := overlap(want, tokens(sg.Text))
+			if j < saidMinJaccard {
+				continue
+			}
+			if at, ok := beginsAt(sg.Words, line); ok && math.Abs(a-b) >= 2*fitInlierTolMs {
+				if i := side(float64(w.BaseMs)+at*1000-k*float64(c.StartMs), a, b); i >= 0 {
+					told[i] = true
 				}
-				n, j := overlap(want, tokens(sg.Text))
-				if j >= saidMinJaccard {
-					best = max(best, float64(n)/float64(len(want)))
+			}
+			s0, s1 := float64(w.BaseMs)+sg.Start*1000, float64(w.BaseMs)+sg.End*1000
+			for i, off := range []float64{a, b} {
+				if t := k*float64(c.StartMs) + off; t >= s0-saidSlackMs && t <= s1 {
+					share[i] = max(share[i], float64(n)/float64(len(want)))
 				}
 			}
 		}
-		return best
 	}
-	sa, sb := at(a), at(b)
+	if told[0] != told[1] {
+		return slices.Index(told[:], true)
+	}
 	switch {
-	case sa >= saidMinShare && sa > sb:
+	case share[0] >= saidMinShare && share[0] > share[1]:
 		return 0
-	case sb >= saidMinShare && sb > sa:
+	case share[1] >= saidMinShare && share[1] > share[0]:
 		return 1
 	}
 	return -1
+}
+
+// beginsAt is when a segment's words say a line begins (leadWord), if they
+// tell. Another line can begin the same way: the beginning must come only
+// once, and half the words from there on, as many as the line has, must be
+// the line's. One word alone never tells.
+func beginsAt(words []Word, line cueCand) (float64, bool) {
+	first, ok := leadWord(words, line.lead)
+	if !ok || len(line.lead) < 2 {
+		return 0, false
+	}
+	rest := words[slices.Index(words, first):]
+	if _, again := leadWord(rest[1:], line.lead); again {
+		return 0, false
+	}
+	var from strings.Builder
+	for _, w := range rest[:min(len(rest), len(line.toks))] {
+		from.WriteString(w.Word + " ")
+	}
+	said := tokens(from.String())
+	n, _ := overlap(said, line.toks)
+	return first.Start, 2*n >= len(said)
 }
 
 // thirdShift says whether lines heard at neither shift a nor b agree on a

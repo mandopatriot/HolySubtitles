@@ -1322,6 +1322,144 @@ func TestCheckBreakLogsUnconfirmed(t *testing.T) {
 	}
 }
 
+// Whisper hears two lines as one segment that ends before the second line
+// starts. Where the later shift, 3 s earlier, puts that line is still inside
+// the segment, so it was taken for one said there: the subtitle was refused,
+// or synced with that line moved 3 s too early. Its own words say where it
+// was said.
+func TestCheckBreakMergedLines(t *testing.T) {
+	for name, seed := range map[string]uint64{"was refused": 9, "was moved": 2} {
+		cues := film(seed, filmMs)
+		sceneGap(cues, 700, 3000)
+		place := func(ms int64) (float64, bool) {
+			if ms >= cues[700].StartMs {
+				return float64(ms) - 3000, true
+			}
+			return float64(ms), true
+		}
+		r := breakRig(t, cues, place, true, seed)
+		if err := r.run(); err != nil {
+			t.Errorf("%s: %v\n%s", name, err, r.log)
+			continue
+		}
+		if f := r.syncBody(t); len(f.Breaks) != 1 || f.Breaks[0].FromMS != cues[700].StartMs {
+			t.Errorf("%s: sent %s, want the break at %s\n%s", name, f, srtStamp(cues[700].StartMs), r.log)
+		}
+	}
+}
+
+// Lines really said out of order around a break are still refused: one is
+// said at the later shift, the next at the first. Both are heard too badly
+// for an anchor, so only the loose look (saidAt) finds them.
+func TestCheckBreakLooseLinesOutOfOrder(t *testing.T) {
+	cues := film(9, filmMs)
+	sceneGap(cues, 700, 3000)
+	place := func(ms int64) (float64, bool) {
+		if ms >= cues[700].StartMs {
+			return float64(ms) - 3000, true
+		}
+		return float64(ms), ms < cues[695].StartMs
+	}
+	r := breakRig(t, cues, place, true, 9)
+	hear := r.av.hearAt
+	r.av.hearAt = func(start int64) Transcript {
+		tr := hear(start)
+		for _, l := range []struct {
+			cue int
+			at  int64
+		}{{696, cues[696].StartMs - 3000}, {697, cues[697].StartMs}} {
+			if l.at < start || l.at >= start+media.WindowMs {
+				continue
+			}
+			// Four of its words, and two others.
+			said := append(strings.Fields(cues[l.cue].Text)[:4], "squirrel", "mumble")
+			tr.Segments = append(tr.Segments, spoken(float64(l.at-start)/1000, 2, said))
+		}
+		return tr
+	}
+	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "but would move by") {
+		t.Errorf("%v\n%s", err, r.log)
+	}
+	r.noSync(t)
+}
+
+// spoken is a segment at start, long seconds long, with its words 300 ms
+// apart.
+func spoken(start, long float64, said []string) Segment {
+	s := Segment{Start: start, End: start + long, Text: strings.Join(said, " ")}
+	for j, w := range said {
+		at := start + 0.3*float64(j)
+		s.Words = append(s.Words, Word{Start: at, End: at + 0.25, Word: " " + w})
+	}
+	return s
+}
+
+// saidAt with a at 0 and b 3 s earlier, for a line that starts at 13 s:
+// said at a its words come from 13 s, at b from 10 s.
+func TestSaidAt(t *testing.T) {
+	const line = "money story fact right study book"
+	two := func(from, to float64, first string, at float64, second string) Segment {
+		s := spoken(from, to-from, strings.Fields(first))
+		n := spoken(at, 0, strings.Fields(second))
+		s.Text += " " + n.Text
+		s.Words = append(s.Words, n.Words...)
+		return s
+	}
+	noWords := func(s Segment) Segment {
+		s.Words = nil
+		return s
+	}
+	const other = "leader child body office"
+	for _, c := range []struct {
+		name string
+		b    float64
+		segs []Segment
+		want int
+	}{
+		{"heard at the first shift", -3000, []Segment{spoken(13, 2, strings.Fields(line))}, 0},
+		{"heard at the later shift", -3000, []Segment{spoken(10, 2, strings.Fields(line))}, 1},
+		{"second in a segment that ends before it", -3000, []Segment{two(10, 12, other, 13, line)}, 0},
+		{"second in a segment that holds both places", -3000, []Segment{two(9.5, 15, other, 13, line)}, 0},
+		// Said at the later shift, it stays so: a refusal that was right.
+		{"second in a segment, said at the later shift", -3000, []Segment{two(7, 14, other, 10, line)}, 1},
+		{"the same, in a segment that ends before it", -3000, []Segment{two(7, 9, other, 10, line)}, 1},
+		// The words don't tell: the segment decides, as before.
+		{"no word times", -3000, []Segment{noWords(two(10, 12, other, 13, line))}, 1},
+		{"its beginning misheard", -3000, []Segment{two(10, 12, "leader child", 13, "squirrel mumble fact right study book")}, 1},
+		{"heard 1.2 s after the first shift's place", -3000, []Segment{spoken(14.2, 2, strings.Fields(line))}, 0},
+		{"two lines that begin the same way", -3000, []Segment{two(9.5, 15, "money story body office", 13, "money story mumble right study book")}, -1},
+		{"the same, this one's beginning misheard", -3000, []Segment{two(9.5, 15, "money story body office", 13, "squirrel mumble fact right study book")}, -1},
+		{"said twice in one segment", -3000, []Segment{two(10, 16, line, 13, line)}, -1},
+		{"shifts too close to tell by the words", -1100, []Segment{two(10, 15, other, 13, line)}, -1},
+		{"two segments disagree", -3000, []Segment{spoken(10, 2, strings.Fields(line)), spoken(13, 2, strings.Fields(line))}, -1},
+	} {
+		w := WindowText{Tr: Transcript{Segments: c.segs, Words: true}}
+		if got := saidAt(Cue{StartMs: 13_000, EndMs: 15_000, Text: line}, []WindowText{w}, 1, 0, c.b); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
+		}
+	}
+	// Lines of their own text, each sentence heard apart. The second half
+	// of the first one holds more of it, at the other shift's place.
+	for _, c := range []struct {
+		text string
+		b    float64
+		segs []Segment
+		want int
+	}{
+		{"Cold water. Cold, black water.", -3000, []Segment{spoken(10, 1, []string{"Cold", "water."}), spoken(12.8, 1, []string{"Cold,", "black", "water."})}, 1},
+		// Both halves begin the same way, so either can be the beginning.
+		{"I missed my train. I missed seeing my neighbours.", 2000, []Segment{spoken(13, 1, strings.Fields("I missed my train.")), spoken(14.5, 1.8, strings.Fields("I missed seeing my neighbours."))}, -1},
+		// One word alone doesn't tell by its time: two are heard, and either
+		// can be the line.
+		{"Drop!", -3000, []Segment{spoken(10, 1, []string{"Drop!"}), spoken(13.7, 1, []string{"Drop!"})}, -1},
+	} {
+		w := WindowText{Tr: Transcript{Segments: c.segs, Words: true}}
+		if got := saidAt(Cue{StartMs: 13_000, EndMs: 15_000, Text: c.text}, []WindowText{w}, 1, 0, c.b); got != c.want {
+			t.Errorf("%q: %d, want %d", c.text, got, c.want)
+		}
+	}
+}
+
 // A long quiet stretch with one line heard on each side of the break: each
 // is alone at its shift, and hearing past both takes more probes than the
 // search for the break may use. The lines were heard right, so the subtitle
