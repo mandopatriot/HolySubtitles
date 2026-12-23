@@ -1827,6 +1827,113 @@ func TestCheckBreakLooseLinesOutOfOrder(t *testing.T) {
 	r.noSync(t)
 }
 
+// Behind a break, the lines up to the next one surely heard are heard only
+// loosely (saidAt). One of them alone at the first shift, after two at the
+// later one, is taken as misheard: it is logged, and the break is sent.
+// After only one, or with a second such line, nothing tells which are
+// right, and the subtitle is left alone.
+func TestCheckBreakLooseSlip(t *testing.T) {
+	const cut, step = 700, -3000
+	for _, c := range []struct {
+		name string
+		said map[int]int64 // by line: the shift its words are loosely heard at
+		want bool
+	}{
+		{"one slip after two lines", map[int]int64{701: step, 702: step, 703: 0}, true},
+		{"one slip among four lines", map[int]int64{701: step, 702: step, 703: 0, 704: step, 705: step}, true},
+		{"a slip before the break", map[int]int64{695: step, 696: 0, 697: 0, 701: step}, true},
+		{"one slip after one line", map[int]int64{702: step, 703: 0}, false},
+		{"two slips", map[int]int64{701: step, 702: step, 703: 0, 704: step, 705: 0}, false},
+		{"two in a row", map[int]int64{701: step, 702: step, 703: 0, 704: 0}, false},
+	} {
+		cues := film(9, filmMs)
+		sceneGap(cues, cut, -step)
+		place := func(ms int64) (float64, bool) {
+			if ms >= cues[cut].StartMs {
+				return float64(ms) + step, ms >= cues[cut+7].StartMs
+			}
+			return float64(ms), ms < cues[cut-6].StartMs
+		}
+		r := breakRig(t, cues, place, true, 9)
+		hear := r.av.hearAt
+		r.av.hearAt = func(start int64) Transcript {
+			tr := hear(start)
+			for i := cut - 6; i < cut+7; i++ {
+				by, ok := c.said[i]
+				at := cues[i].StartMs + by
+				if !ok || at < start || at >= start+media.WindowMs {
+					continue
+				}
+				// Half of its words, and one or two others: too few to match
+				// surely.
+				line := strings.Fields(cues[i].Text)
+				said := append(line[:(len(line)+1)/2:(len(line)+1)/2], "squirrel", "mumble")
+				if len(line) == 4 {
+					said = said[:3]
+				}
+				tr.Segments = append(tr.Segments, spoken(float64(at-start)/1000, 2, said))
+			}
+			return tr
+		}
+		err := r.run()
+		if !c.want {
+			if !errors.Is(err, errRule) || strings.Contains(r.log.String(), "heard loosely") {
+				t.Errorf("%s: %v\n%s", c.name, err, r.log)
+			}
+			r.noSync(t)
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v\n%s", c.name, err, r.log)
+			continue
+		}
+		slip := 703
+		if _, ok := c.said[695]; ok {
+			slip = 695
+		}
+		f := r.syncBody(t)
+		if len(f.Breaks) != 1 || f.Breaks[0].FromMS != cues[cut].StartMs || math.Abs(float64(f.Breaks[0].OffsetMS-step)) > 100 {
+			t.Errorf("%s: sent %s, want the break at %s\n%s", c.name, f, srtStamp(cues[cut].StartMs), r.log)
+		}
+		if !strings.Contains(r.log.String(), "the line at "+srtStamp(cues[slip].StartMs)+", heard loosely") {
+			t.Errorf("%s: the line isn't named\n%s", c.name, r.log)
+		}
+	}
+}
+
+func TestLooseSlip(t *testing.T) {
+	// Lines 0-9 are surely heard at the first shift, 20-29 at the second.
+	var side, order []int
+	for i := range 10 {
+		side, order = append(side, 0, 1), append(order, i, 20+i)
+	}
+	for _, c := range []struct {
+		name  string
+		sure  int
+		sep   float64
+		loose map[int]int
+		want  int
+	}{
+		{"nothing loose", 20, 3000, nil, -1},
+		{"all in order", 20, 3000, map[int]int{11: 0, 12: 0, 15: 1}, -1},
+		{"after two", 20, 3000, map[int]int{12: 1, 13: 1, 16: 0}, 16},
+		{"before two", 20, 3000, map[int]int{12: 1, 13: 0, 16: 0}, 12},
+		{"one against one", 20, 3000, map[int]int{13: 1, 16: 0}, -1},
+		{"two", 20, 3000, map[int]int{12: 1, 13: 1, 14: 0, 15: 1, 16: 0}, -1},
+		{"two in a row", 20, 3000, map[int]int{12: 1, 13: 1, 14: 1, 15: 0, 16: 0}, -1},
+		{"few lines heard", 6, 3000, map[int]int{12: 1, 13: 1, 16: 0}, -1},
+		{"shifts too near", 20, fitTolMs - 1, map[int]int{12: 1, 13: 1, 16: 0}, -1},
+	} {
+		loose := slices.Repeat([]int{-1}, 20)
+		for l, i := range c.loose {
+			loose[l] = i
+		}
+		if got := looseSlip(side[:c.sure], order[:c.sure], loose, c.sep); got != c.want {
+			t.Errorf("%s: line %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
 // spoken is a segment at start, long seconds long, with its words 300 ms
 // apart.
 func spoken(start, long float64, said []string) Segment {
