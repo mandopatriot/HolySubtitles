@@ -33,8 +33,8 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   score aren't offered, nor is Irish, Kurdish or Esperanto, which Whisper
   doesn't have. Bokmål and Norwegian are one language to it, so a track marked
   as either is offered for both. The plugin knows a commentary and the like by
-  the track's flags or a word in its name, in about 15 languages (Commentary,
-  Kommentar, Audiodescripción, Synstolkning and the like), so one marked by
+  the track's flags or a word in its name, in about 35 languages (Commentary,
+  Kommentar, Audiodescripción, AD and the like), so one marked by
   neither can be. A language with only such tracks counts as one the video
   doesn't have. A track marked for the hard of hearing is used like any other.
   Searching reads only the video's header and never calls Whisper.
