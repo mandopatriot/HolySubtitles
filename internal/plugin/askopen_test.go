@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 
 	"whisper-subtitles/internal/media"
@@ -146,5 +148,72 @@ func TestEndsEarlyAskedAgainLost(t *testing.T) {
 	r.noSync(t)
 	if len(r.turnDowns()) != 0 || !errors.Is(err, errCutOff) {
 		t.Errorf("turned down %v: %v", r.turnDowns(), err)
+	}
+}
+
+// untoldAnswer is an otherTongue whose answer to a piece it isn't told a
+// language for is err, or without one the same as when it is told English.
+type untoldAnswer struct {
+	otherTongue
+	err error
+}
+
+func (a untoldAnswer) Transcribe(ctx context.Context, path, lang string) (Transcript, error) {
+	if lang == "" && a.err != nil {
+		return Transcript{}, a.err
+	}
+	return a.otherTongue.Transcribe(ctx, path, cmp.Or(lang, "en"))
+}
+
+// A server that refuses the piece asked again says nothing about what is
+// spoken there. A break is placed as if it hadn't been asked, and not left
+// alone as in a scene nobody speaks in.
+func TestBreakAskedAgainRefused(t *testing.T) {
+	cues, at := film(26, filmMs), media.WindowStarts(filmMs)
+	from, to := at[5], at[6]
+	hear := func(start int64) Transcript {
+		r := lcg(uint64(start) + 7)
+		return hearWindow(cues, start, func(ms int64) (float64, bool) {
+			if ms < from+media.WindowMs+60_000 {
+				return float64(ms) + 2000, true
+			}
+			return float64(ms) + 6000, true
+		}, "en", &r, true).Tr
+	}
+	var sent [2][]string
+	for i, refused := range []error{nil, fmt.Errorf("%w: HTTP 400", ErrASR)} {
+		av := newFakeAV(nil, 1, 0)
+		av.heard, av.hearAt = nil, hear
+		av.tracks[0].Language = "eng"
+		r := newRig(t, av, cues)
+		r.k.asr = untoldAnswer{otherTongue{av, from, to, otherLanguage(film(77, filmMs))}, refused}
+		err := r.run()
+		r.ft.mu.Lock()
+		sent[i] = r.ft.syncs
+		r.ft.mu.Unlock()
+		if len(sent[i]) != 1 {
+			t.Errorf("answer %v: %d fixes sent: %v", refused, len(sent[i]), err)
+		}
+	}
+	if !slices.Equal(sent[0], sent[1]) {
+		t.Errorf("sent %v, and %v when refused", sent[0], sent[1])
+	}
+}
+
+// The same at the end of a film: the subtitle isn't turned down for a song
+// nobody could name the language of, and a late one still gets its fix.
+func TestEndsEarlyAskedAgainRefused(t *testing.T) {
+	cues, last := film(26, filmMs), media.WindowStarts(filmMs)[11]
+	av := newFakeAV(cues, 1, 2000)
+	av.tracks[0].Language = "eng"
+	r := newRig(t, av, endingAt(cues, last-20_000))
+	r.k.asr = untoldAnswer{otherTongue{av, last - 1, last + 1, otherLanguage(film(77, filmMs))}, fmt.Errorf("%w: HTTP 400", ErrASR)}
+	r.k.turnDown, r.c.Fetched = true, true
+	err := r.run()
+	r.ft.mu.Lock()
+	n := len(r.ft.syncs)
+	r.ft.mu.Unlock()
+	if len(r.turnDowns()) != 0 || n != 1 {
+		t.Errorf("turned down %v, %d fixes sent: %v", r.turnDowns(), n, err)
 	}
 }

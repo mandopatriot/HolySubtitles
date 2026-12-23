@@ -487,8 +487,9 @@ func (k *checker) listen(ctx context.Context, who string, v video, t media.Track
 }
 
 // askOpen hears window w again without telling the server a language: told
-// one, it answers in that one whatever is said. No answer ends the check for
-// now, as for any window.
+// one, it answers in that one whatever is said. A lost answer ends the check
+// for now, as for any window. A refused one (Err) says nothing about what is
+// spoken there.
 func (k *checker) askOpen(ctx context.Context, who string, v video, t media.Track, w WindowText, durMs int64) (WindowText, error) {
 	who = fmt.Sprintf("%s, window at %s again without its language", who, srtStamp(w.BaseMs))
 	open := k.window(ctx, who, v, t, w.BaseMs, durMs, "")

@@ -330,6 +330,10 @@ func (k *checker) fits(ctx context.Context, who string, v video, t media.Track, 
 		if err != nil {
 			return ig, wins, err
 		}
+		if w.Err != nil {
+			// It stays as it was heard, and is no proof.
+			return ig.without(integEndsEarly), wins, nil
+		}
 		wins = slices.Clone(wins)
 		wins[most], sure[most] = w, true
 		if ig = checkIntegrity(cues, subLang, wins); ig.tail[most] == 0 {

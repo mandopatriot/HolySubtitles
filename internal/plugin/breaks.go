@@ -1038,7 +1038,7 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 				if err != nil {
 					return nil, err
 				}
-				if silent(w) || !heardIn(w, subLang) && !noSureSpeech(w) {
+				if w.Err == nil && (silent(w) || !heardIn(w, subLang) && !noSureSpeech(w)) {
 					quiet = append(quiet, most)
 				}
 			}
