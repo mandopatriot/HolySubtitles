@@ -48,7 +48,9 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   checks). The first piece that names a language with a confidence of 0.9
   or more settles it; after one that is unsure or heard no speech the next
   goes, up to three, and a language at least two of them name at 0.8 or
-  more is taken. A server that names the language with no confidence
+  more is taken. A confidence of exactly 1 doesn't settle it alone either:
+  the INTEL-WHISPER engine can't tell how sure it is and always says 1.
+  A server that names the language with no confidence
   (subgen) can't settle a check: after its first such answer the plugin
   says so once in the log and sends no more checks until it restarts, so
   untagged tracks aren't offered with it. A later search

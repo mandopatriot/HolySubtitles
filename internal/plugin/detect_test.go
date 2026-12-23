@@ -377,7 +377,7 @@ func TestDetectWindowsAre30s(t *testing.T) {
 		t.Fatal("30 s windows")
 	}
 	av := newFilmAV(100 * 60_000)
-	d := newLangDetector(t.TempDir(), &fakeDetect{answers: []detectAnswer{{"en", 0.85, nil}}}, newASRQueue(),
+	d := newLangDetector(t.TempDir(), &fakeDetect{answers: []detectAnswer{{"en", 0.85, nil}, {"fr", 0.85, nil}, {"en", 0.85, nil}}}, newASRQueue(),
 		func(string) (video, io.Closer, error) { return av, io.NopCloser(nil), nil }, func(string, ...any) {})
 	if _, err := d.check(context.Background(), detectJob{full: "x", track: engTrack()}); err != nil {
 		t.Fatal(err)
@@ -417,6 +417,32 @@ func TestDetectStopsWhenSure(t *testing.T) {
 		r, err := d.check(context.Background(), detectJob{full: "x", track: engTrack()})
 		if err != nil || r.Lang != "en" || r.Confidence != 0.92 || f.calls != 2 {
 			t.Errorf("%s first window: %+v %v after %d calls, want en at 0.92 after 2", c.name, r, err, f.calls)
+		}
+	}
+}
+
+// A server whose engine can't tell how sure it is says 1 for every piece, so
+// one piece heard wrong doesn't settle a check: two have to agree.
+func TestDetectAlwaysOne(t *testing.T) {
+	en, ru, silent := detectAnswer{"en", 1, nil}, detectAnswer{"ru", 1, nil}, detectAnswer{"en", 0, nil}
+	for _, c := range []struct {
+		name    string
+		answers []detectAnswer
+		want    string
+		calls   int
+	}{
+		{"both the same", []detectAnswer{en, en, ru}, "en", 2},
+		{"the first one wrong", []detectAnswer{ru, en, en}, "en", 3},
+		{"the second one wrong", []detectAnswer{en, ru, en}, "en", 3},
+		{"no speech in between", []detectAnswer{en, silent, en}, "en", 3},
+		{"only one with speech", []detectAnswer{silent, ru, silent}, "", 3},
+		{"a sure one from another engine", []detectAnswer{ru, {"en", 0.97, nil}, ru}, "en", 2},
+	} {
+		f := &fakeDetect{answers: c.answers}
+		d, _ := newTestDetector(t, f)
+		r, err := d.check(context.Background(), detectJob{full: "x", track: engTrack()})
+		if err != nil || r.Lang != c.want || f.calls != c.calls {
+			t.Errorf("%s: %+v %v after %d calls, want %q after %d", c.name, r, err, f.calls, c.want, c.calls)
 		}
 	}
 }

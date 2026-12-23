@@ -37,7 +37,10 @@ const (
 	detectMinConfidence = fitLangProbMin // as sure as a sync window must be
 	// detectSureConfidence settles a check with one window: the first that
 	// answers this sure ends it, and the others are sent only after a window
-	// that is unsure, heard no speech or failed.
+	// that is unsure, heard no speech or failed. Exactly 1 doesn't settle it:
+	// Whisper Pro ASR's INTEL-WHISPER engine can't tell how sure it is and
+	// says 1 for every window with speech, also when it takes English for
+	// Russian. Such a window counts as one that agrees or doesn't.
 	detectSureConfidence = 0.9
 	// detectRetry is when a track no check could name is checked again.
 	detectRetry     = 7 * 24 * time.Hour
@@ -258,12 +261,15 @@ func (d *langDetector) check(ctx context.Context, j detectJob) (detection, error
 			continue
 		}
 		answered++
-		if conf >= detectSureConfidence {
+		if conf >= detectSureConfidence && conf < 1 {
 			// Sure enough on its own: the other windows aren't sent.
 			return detection{Lang: lang, Confidence: conf, At: d.now().Unix()}, nil
 		}
 		if conf >= detectMinConfidence {
 			votes[lang] = append(votes[lang], conf)
+			if len(votes[lang]) == detectAgree {
+				break // the last window couldn't change it
+			}
 		}
 	}
 	if answered == 0 {
