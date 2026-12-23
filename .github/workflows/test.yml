@@ -9,10 +9,16 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: test
+  # The plugin package's tests take longer with -race than one runner should
+  # need, so each part runs every sixth of them, by their order in the code.
+  part:
+    name: test part ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,11 +29,44 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: go vet
-        run: go vet ./...
-      - name: go test -race
+      - name: go test -race, plugin package
         # The race detector needs cgo; the gated real-file and sweep tests
         # skip without their environment.
         env:
           CGO_ENABLED: "1"
-        run: go test -race -timeout 40m ./...
+          PART: ${{ matrix.part }}
+          PARTS: 6
+        run: |
+          set -euo pipefail
+          go test -race -c -o "$RUNNER_TEMP/plugin.test" ./internal/plugin
+          cd internal/plugin
+          "$RUNNER_TEMP/plugin.test" -test.list '.*' | grep -E '^(Test|Example|Fuzz)' > "$RUNNER_TEMP/all.txt"
+          awk -v n="$PARTS" -v i="$PART" 'NR % n == i' "$RUNNER_TEMP/all.txt" > "$RUNNER_TEMP/mine.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/mine.txt") of $(wc -l < "$RUNNER_TEMP/all.txt") tests"
+          [ -s "$RUNNER_TEMP/mine.txt" ]
+          "$RUNNER_TEMP/plugin.test" -test.timeout 40m -test.run "^($(paste -sd'|' "$RUNNER_TEMP/mine.txt"))\$"
+
+  # The check the main branch asks for: everything else, and every part passed.
+  test:
+    name: test
+    needs: part
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: every part passed
+        env:
+          RESULT: ${{ needs.part.result }}
+        run: '[ "$RESULT" = success ]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+      - name: go test -race, other packages
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race $(go list ./... | grep -v '/internal/plugin$')
