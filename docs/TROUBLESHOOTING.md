@@ -126,6 +126,6 @@ HolyArrs to have it written afresh.
 ## Still stuck
 
 Open an issue at
-[github.com/mandopatriot/whisper-subtitles](https://github.com/mandopatriot/whisper-subtitles/issues)
+[github.com/mandopatriot/HolySubtitles](https://github.com/mandopatriot/HolySubtitles/issues)
 with the plugin's log lines for that title. Check them first for anything
 you'd rather not share: some lines name the Whisper server's address.

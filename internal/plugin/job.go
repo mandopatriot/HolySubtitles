@@ -370,7 +370,7 @@ func (k *checker) misfit(ctx context.Context, c Candidate, loc Located, sum [32]
 			out.Misfit = false // what was checked is gone: nothing to report of it
 			return err
 		}
-		err := k.ha.patient().TurnDown(ctx, c.SubtitleID, "Whisper Subtitles: "+why)
+		err := k.ha.patient().TurnDown(ctx, c.SubtitleID, "HolySubtitles: "+why)
 		if holyArrsFailing(err) {
 			return fmt.Errorf("%s (turning it down failed: %w)", why, err)
 		}

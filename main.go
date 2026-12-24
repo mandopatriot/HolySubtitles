@@ -1,4 +1,4 @@
-// Command whisper-subtitles is the Whisper Subtitles plugin for HolyArrs.
+// Command whisper-subtitles is the HolySubtitles plugin for HolyArrs.
 // HolyArrs's catalog builds it from the repository root with go build, so
 // this stays here; the plugin itself is in internal/plugin.
 package main

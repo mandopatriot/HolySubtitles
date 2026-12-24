@@ -224,7 +224,7 @@ func TestCheckMisfitTurnedDown(t *testing.T) {
 	}
 	dec := json.NewDecoder(strings.NewReader(td[0]))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil || !strings.HasPrefix(body.Reason, "Whisper Subtitles: doesn't fit the speech: it ends early") {
+	if err := dec.Decode(&body); err != nil || !strings.HasPrefix(body.Reason, "HolySubtitles: doesn't fit the speech: it ends early") {
 		t.Errorf("body %s (%v)", td[0], err)
 	}
 	if !out.TurnedDown {

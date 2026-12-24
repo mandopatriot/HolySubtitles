@@ -220,7 +220,7 @@ func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 		if a.set.CheckOnly {
 			return fmt.Sprintf("Check only: would turn down %s (%s), so HolyArrs looks for another.", e.File, e.Language), nil
 		}
-		if err := a.ha.TurnDown(ctx, row.ID, "Whisper Subtitles: "+why); err != nil {
+		if err := a.ha.TurnDown(ctx, row.ID, "HolySubtitles: "+why); err != nil {
 			return "", fmt.Errorf("turning it down: %w", err)
 		}
 		a.refreshed(e, row.ID, "turned down", "turned down: "+why+"; HolyArrs looks for another")
@@ -257,7 +257,7 @@ func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 		a.st.Gens[base] = next
 		a.saveLocked()
 		a.mu.Unlock()
-		if err := a.ha.TurnDown(ctx, row.ID, "Whisper Subtitles: "+why+"; written again from the audio"); err != nil {
+		if err := a.ha.TurnDown(ctx, row.ID, "HolySubtitles: "+why+"; written again from the audio"); err != nil {
 			// Only on a definite no: when the answer was lost, HolyArrs may
 			// have turned it down, and it never picks the old key again.
 			var ae *APIError

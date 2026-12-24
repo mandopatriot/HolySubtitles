@@ -1,16 +1,16 @@
 name: Bug report
-description: Something in Whisper Subtitles doesn't work as it should.
+description: Something in HolySubtitles doesn't work as it should.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
         Thanks for the report. Before posting logs, take out anything private: server addresses, tokens and full paths to your Library.
-        To report a security problem, use [private vulnerability reporting](https://github.com/mandopatriot/whisper-subtitles/security/advisories/new) instead, as SECURITY.md says.
+        To report a security problem, use [private vulnerability reporting](https://github.com/mandopatriot/HolySubtitles/security/advisories/new) instead, as SECURITY.md says.
   - type: input
     id: plugin-version
     attributes:
-      label: Whisper Subtitles version
+      label: HolySubtitles version
       description: Shown on the plugin's card under Add-ons (the Plugins page before HolyArrs 1.4.0), such as 1.5.0.
     validations:
       required: true

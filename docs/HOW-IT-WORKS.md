@@ -1,9 +1,9 @@
 # How it works
 
-Whisper Subtitles does two jobs with one Whisper server: it writes subtitles
-from the audio, and it lines up saved subtitles with the speech. Only one
-piece of audio goes to the server at a time, and writing a subtitle goes
-before syncing one.
+HolySubtitles does two jobs with one Whisper server: it writes subtitles from
+the audio, and it lines up saved subtitles with the speech. Only one piece of
+audio goes to the server at a time, and writing a subtitle goes before syncing
+one.
 
 It needs HolyArrs 1.3.23 or later: 1.3.11 brought plugin subtitle sites,
 and 1.3.23 lets a sync fix change its shift partway, which syncing a
