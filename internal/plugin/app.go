@@ -1,4 +1,4 @@
-// Package plugin implements the Whisper Subtitles plugin for HolyArrs (the
+// Package plugin implements the HolySubtitles plugin for HolyArrs (the
 // command in the repository root runs Main). It has two jobs, sharing the
 // owner's Whisper server one upload at a time.
 //

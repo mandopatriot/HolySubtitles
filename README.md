@@ -1,10 +1,15 @@
-# Whisper Subtitles
+# HolySubtitles
 
 A [HolyArrs](https://github.com/HolyArrs/HolyArrs) plugin that writes
 subtitles from a video's audio and lines up saved subtitles with the speech,
 using your own Whisper server.
 [HolyWhisper](https://github.com/mandopatriot/HolyWhisper) is the recommended
 server. The plugin needs HolyArrs 1.3.23 or later.
+
+It was called Whisper Subtitles before. HolyArrs keeps the plugin's old id, so
+the address of its subtitle site is still `plugin://whisper-subtitles`, and
+HolyArrs's History and log still say whisper-subtitles. It is a community plugin
+by mandopatriot, not an official HolyArrs plugin.
 
 ## Screenshots
 
@@ -71,7 +76,9 @@ The status page, a sync report, and recent transcriptions with the data folder. 
    `http://whisper.example.lan:9000`,
    and add the same name and port under **Also allow your own server**.
 3. For subtitles from the audio, add a subtitle site of kind **Plugin** with
-   the address `plugin://whisper-subtitles`.
+   the address `plugin://whisper-subtitles`. If you have one already, leave its
+   name as it is: HolyArrs remembers the subtitles you turned down by that
+   name, and they can come back when it changes.
 4. For a first sync run, turn on **Check only**: it logs what it would
    change and changes nothing.
 5. For the status page, approve **Can add pages and tools** when HolyArrs

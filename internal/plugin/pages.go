@@ -207,7 +207,7 @@ func newPageServer(ha *HolyArrs, status func() any, logf func(string, ...any)) *
 
 // decl is the list of pages to declare.
 func (p *pageServer) decl() []pageDecl {
-	ps := []pageDecl{{ID: statusPageID, Title: "Whisper Subtitles", File: statusHTML}}
+	ps := []pageDecl{{ID: statusPageID, Title: "HolySubtitles", File: statusHTML}}
 	if !p.noSidebar {
 		ps[0].Sidebar = statusSidebar
 	}

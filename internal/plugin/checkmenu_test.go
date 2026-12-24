@@ -335,7 +335,7 @@ const (
 // its place in Activity, and the check page in the title menu.
 func TestPageDeclSidebar(t *testing.T) {
 	puts, log := pageDeclRun(t)
-	if len(puts) != 1 || !strings.Contains(puts[0], `{"id":"status","title":"Whisper Subtitles","file":"status.html","sidebar":{"section":"activity"}}`) ||
+	if len(puts) != 1 || !strings.Contains(puts[0], `{"id":"status","title":"HolySubtitles","file":"status.html","sidebar":{"section":"activity"}}`) ||
 		!strings.Contains(puts[0], `"on_titles":["movie","show"]`) || strings.Count(puts[0], "sidebar") != 1 {
 		t.Errorf("declared %q", puts)
 	}
