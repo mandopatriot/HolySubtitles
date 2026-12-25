@@ -547,8 +547,10 @@ sites (3 of them hearing-impaired) was flagged.
   subtitles can be written from the audio, but aren't checked, synced or
   turned down: these languages put no spaces between words, so a line
   can't be matched to the speech yet. The log says so, and no audio is
-  sent. It takes both the subtitle's language and its script: a subtitle
-  marked as Japanese but mostly in Latin letters is checked as usual.
+  sent. It takes both the subtitle's language and its script: more than half
+  of its lines on screen must have a row mostly in such a script. Tags don't
+  count, and a translation under each line changes nothing. A subtitle marked
+  as Japanese but mostly in Latin letters is checked as usual.
 - The same word written with other letters still matches. An accent kept
   as its own character after the letter, as in some Vietnamese subtitles,
   counts as the accented letter, and Serbian in its Latin alphabet

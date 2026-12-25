@@ -175,26 +175,43 @@ func unspacedRune(r rune) bool {
 // unspacedLangs are written without spaces between words.
 var unspacedLangs = map[string]bool{"ja": true, "zh": true, "yue": true, "th": true, "lo": true, "km": true, "my": true}
 
-// unspaced says whether a subtitle in lang is written without spaces between
-// words, so tokenList gives whole phrases, which never match what was heard.
-// Both the language and most of its letters must say so: a subtitle in the
-// wrong script for its language is still judged.
-func unspaced(cues []Cue, lang string) bool {
-	if !unspacedLangs[media.BaseLanguage(lang)] {
-		return false
-	}
+// unspacedLine says whether most letters of a line, its tags left out, are of
+// a script written without spaces between words.
+func unspacedLine(line string) bool {
 	in, letters := 0, 0
-	for _, c := range cues {
-		for _, r := range c.Text {
-			if unicode.IsLetter(r) {
-				letters++
-				if unspacedRune(r) {
-					in++
-				}
+	for _, r := range scTag.ReplaceAllString(line, "") {
+		if unicode.IsLetter(r) {
+			letters++
+			if unspacedRune(r) {
+				in++
 			}
 		}
 	}
 	return 2*in > letters
+}
+
+// unspaced says whether a subtitle in lang is written without spaces between
+// words, so tokenList gives whole phrases, which never match what was heard.
+// Both the language and most of its cues must say so: a subtitle in the wrong
+// script for its language is still judged. Cues that start together count as
+// one: an .ass file may hold a line and its translation as two.
+func unspaced(cues []Cue, lang string) bool {
+	if !unspacedLangs[media.BaseLanguage(lang)] {
+		return false
+	}
+	at := map[int64]bool{}
+	for _, c := range cues {
+		if c.Unspaced || hasWords(scTag.ReplaceAllString(c.Text, "")) {
+			at[c.StartMs] = at[c.StartMs] || c.Unspaced
+		}
+	}
+	in := 0
+	for _, is := range at {
+		if is {
+			in++
+		}
+	}
+	return 2*in > len(at)
 }
 
 func overlap(a, b map[string]bool) (shared int, jaccard float64) {

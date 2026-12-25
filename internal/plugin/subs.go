@@ -22,6 +22,9 @@ const (
 type Cue struct {
 	StartMs, EndMs int64
 	Text           string
+	// Unspaced: one of its lines is mostly in a script written without
+	// spaces between words. The other may be a translation of it.
+	Unspaced bool
 }
 
 var errNoCues = errors.New("no timed lines found")
@@ -50,7 +53,11 @@ func readCues(b []byte, format string) ([]Cue, error) {
 		err = errNoCues
 	}
 	for i := range cues {
-		cues[i].Text = html.UnescapeString(cues[i].Text)
+		text := html.UnescapeString(cues[i].Text)
+		for line := range strings.SplitSeq(text, "\n") {
+			cues[i].Unspaced = cues[i].Unspaced || unspacedLine(line)
+		}
+		cues[i].Text = strings.ReplaceAll(text, "\n", " ")
 	}
 	return cues, err
 }
@@ -86,7 +93,7 @@ func readSRT(b []byte) ([]Cue, error) {
 	var text []string
 	flush := func() {
 		if cur != nil {
-			cur.Text = strings.Join(text, " ")
+			cur.Text = strings.Join(text, "\n") // readCues joins them
 			cues = append(cues, *cur)
 		}
 		cur, text = nil, nil
@@ -188,7 +195,7 @@ func readASS(b []byte) ([]Cue, error) {
 				return nil, fmt.Errorf("over %d cues", maxCues)
 			}
 			t := assOverride.ReplaceAllString(f[text], "")
-			t = strings.NewReplacer(`\N`, " ", `\n`, " ", `\h`, " ").Replace(t)
+			t = strings.NewReplacer(`\N`, "\n", `\n`, "\n", `\h`, " ").Replace(t)
 			cues = append(cues, Cue{StartMs: st, EndMs: en, Text: strings.TrimSpace(t)})
 		}
 	}

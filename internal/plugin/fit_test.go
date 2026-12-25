@@ -252,12 +252,62 @@ func TestUnspaced(t *testing.T) {
 		want       bool
 	}{
 		{"ja", "俺はもう家に帰るよ", true}, {"zh-TW", "我要回家了 OK", true}, {"th", "ฉันจะกลับบ้านแล้ว", true},
-		{"ko", "나는 이제 집에 갈게", false}, {"en", "俺はもう家に帰るよ", false}, {"ja", "I am going home now", false}, {"ja", "", false},
+		{"ko", "나는 이제 집에 갈게", false}, {"en", "俺はもう家に帰るよ", false}, {"ja", "I am going home now", false}, {"ja", "...", false},
+		// Tags are no text, and one line of two is enough.
+		{"ja", `<font color="#ffff00">俺はもう</font>`, true}, {"ja", `{\an8}{\fad(200,200)}俺は`, true}, {"ja", `<font color="#ffff00">Go home</font>`, false},
+		{"zh", "我要回家了\nI am going home now, don't worry", true}, {"zh", "I am going home now, don't worry\n<i>我要回家了</i>", true},
+		{"zh", "我&nbsp;&nbsp;要", true}, {"ja", "I am going home now, 俺", false},
 	} {
-		if got := unspaced([]Cue{{Text: c.text}}, c.lang); got != c.want {
+		if got := unspaced(readText(t, "srt", c.text), c.lang); got != c.want {
 			t.Errorf("%s %q: %t, want %t", c.lang, c.text, got, c.want)
 		}
 	}
+	const home, en = `{\an8\fnArial Unicode MS}我要回家了`, `{\fs12}I am going home now, don't worry`
+	for _, c := range []struct {
+		name string
+		text []string
+		want bool
+	}{
+		{"both in one event", []string{home + `\N` + en, en + `\n` + home}, true},
+		{"an event each, at one time", []string{home, "=" + en, home, "=" + en}, true},
+		{"English, with a sign or two", []string{en, en, "=" + home, en, en}, false},
+	} {
+		if got := unspaced(readText(t, "ass", c.text...), "zh"); got != c.want {
+			t.Errorf("ass, %s: %t, want %t", c.name, got, c.want)
+		}
+	}
+	// A few Japanese signs in an English subtitle marked as Japanese.
+	signs := []string{"I am going home now", "駅", "Don't worry about me", "I will be fine", "出口\nExit", "See you there"}
+	if unspaced(readText(t, "srt", signs...), "ja") {
+		t.Error("an English subtitle with Japanese signs counts as Japanese")
+	}
+}
+
+// readText is a subtitle with these texts, 2 s apart; "=" before one puts it
+// at the time of the one before.
+func readText(t *testing.T, format string, texts ...string) []Cue {
+	t.Helper()
+	var b strings.Builder
+	if format == "ass" {
+		b.WriteString("[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+	}
+	at := 0
+	for i, s := range texts {
+		s, same := strings.CutPrefix(s, "=")
+		if !same {
+			at += 2
+		}
+		if format == "ass" {
+			fmt.Fprintf(&b, "Dialogue: 0,0:00:%02d.00,0:00:%02d.00,Default,,0,0,0,,%s\n", at, at+1, s)
+		} else {
+			fmt.Fprintf(&b, "%d\n00:00:%02d,000 --> 00:00:%02d,000\n%s\n\n", i+1, at, at+1, s)
+		}
+	}
+	cues, err := readCues([]byte(b.String()), format)
+	if err != nil || len(cues) != len(texts) {
+		t.Fatalf("%d cues of %d: %v", len(cues), len(texts), err)
+	}
+	return cues
 }
 
 // subgen's phrases (Transcript.Subgen in every window that counts) take
