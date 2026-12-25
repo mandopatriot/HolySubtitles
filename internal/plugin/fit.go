@@ -175,43 +175,55 @@ func unspacedRune(r rune) bool {
 // unspacedLangs are written without spaces between words.
 var unspacedLangs = map[string]bool{"ja": true, "zh": true, "yue": true, "th": true, "lo": true, "km": true, "my": true}
 
-// unspacedLine says whether most letters of a line, its tags left out, are of
-// a script written without spaces between words.
-func unspacedLine(line string) bool {
-	in, letters := 0, 0
-	for _, r := range scTag.ReplaceAllString(line, "") {
+// unspacedLetters counts the letters of s, its tags left out, and how many are
+// of a script written without spaces between words. The marks for a long vowel
+// and for a voiced sound go with Japanese, but belong to no script.
+func unspacedLetters(s string) (in, letters int) {
+	for _, r := range scTag.ReplaceAllString(s, "") {
 		if unicode.IsLetter(r) {
 			letters++
-			if unspacedRune(r) {
+			if unspacedRune(r) || strings.ContainsRune("ー\uff70\uff9e\uff9f", r) {
 				in++
 			}
 		}
 	}
+	return in, letters
+}
+
+// unspacedLine says whether most letters of a line are of such a script.
+func unspacedLine(line string) bool {
+	in, letters := unspacedLetters(line)
 	return 2*in > letters
 }
 
 // unspaced says whether a subtitle in lang is written without spaces between
 // words, so tokenList gives whole phrases, which never match what was heard.
-// Both the language and most of its cues must say so: a subtitle in the wrong
-// script for its language is still judged. Cues that start together count as
-// one: an .ass file may hold a line and its translation as two.
+// Both the language and most of its letters or cues must say so: a subtitle in
+// the wrong script for its language is still judged. Letters alone miss one
+// with a translation, and cues alone one with a song's syllables or drawings
+// as events of their own. A cue that starts with one in the script counts with
+// it: an .ass file may hold a line and its translation as two.
 func unspaced(cues []Cue, lang string) bool {
 	if !unspacedLangs[media.BaseLanguage(lang)] {
 		return false
 	}
-	at := map[int64]bool{}
+	in, letters := 0, 0
+	is, other := map[int64]bool{}, map[int64]bool{} // by start
 	for _, c := range cues {
-		if c.Unspaced || hasWords(scTag.ReplaceAllString(c.Text, "")) {
-			at[c.StartMs] = at[c.StartMs] || c.Unspaced
+		n, all := unspacedLetters(c.Text)
+		in, letters = in+n, letters+all
+		if c.Unspaced {
+			is[c.StartMs] = true
+		} else if all > 0 {
+			other[c.StartMs] = true
 		}
 	}
-	in := 0
-	for _, is := range at {
-		if is {
-			in++
-		}
-	}
-	return 2*in > len(at)
+	starts := slices.Sorted(maps.Keys(is))
+	maps.DeleteFunc(other, func(ms int64, _ bool) bool {
+		i, _ := slices.BinarySearch(starts, ms-fitSameStartMs)
+		return i < len(starts) && starts[i] <= ms+fitSameStartMs
+	})
+	return 2*in > letters || len(is) > len(other)
 }
 
 func overlap(a, b map[string]bool) (shared int, jaccard float64) {

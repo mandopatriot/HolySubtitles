@@ -548,9 +548,10 @@ sites (3 of them hearing-impaired) was flagged.
   turned down: these languages put no spaces between words, so a line
   can't be matched to the speech yet. The log says so, and no audio is
   sent. It takes both the subtitle's language and its script: more than half
-  of its lines on screen must have a row mostly in such a script. Tags don't
-  count, and a translation under each line changes nothing. A subtitle marked
-  as Japanese but mostly in Latin letters is checked as usual.
+  of its letters must be of such a script, or more than half of its lines on
+  screen must have a row that is mostly in it, as with a translation in a row
+  of its own. Tags don't count, and lines that start together count as one. A
+  subtitle marked as Japanese but mostly in Latin letters is checked as usual.
 - The same word written with other letters still matches. An accent kept
   as its own character after the letter, as in some Vietnamese subtitles,
   counts as the accented letter, and Serbian in its Latin alphabet

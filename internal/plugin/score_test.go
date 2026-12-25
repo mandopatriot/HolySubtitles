@@ -405,14 +405,14 @@ func TestScoreOneFalseMatch(t *testing.T) {
 	}
 }
 
-// 2.1.5 (version 5) scored a good Japanese subtitle with tags on each line 0,
+// 2.1.5 (version 4) scored a good Japanese subtitle with tags on each line 0,
 // or a Chinese one with English under it. The report doesn't say which it was.
 func TestRescoreUnspaced(t *testing.T) {
 	for _, c := range []struct {
 		lang    string
 		version int
 		scored  bool
-	}{{"ja", 5, false}, {"zh-TW", 5, false}, {"ja", 6, true}, {"ko", 5, true}} {
+	}{{"ja", 4, false}, {"ja", 5, false}, {"zh-TW", 5, false}, {"ja", 6, true}, {"ko", 5, true}} {
 		rep := &syncReport{Language: c.lang, Timing: "words", Fit: &reportFit{Judged: true, Flags: []string{integNoMatch}, Speech: 12, Match: 1},
 			Score: &fitScore{Sure: "high", Why: integNoMatch, Version: c.version}}
 		s := rep.Score

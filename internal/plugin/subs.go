@@ -54,7 +54,7 @@ func readCues(b []byte, format string) ([]Cue, error) {
 	}
 	for i := range cues {
 		text := html.UnescapeString(cues[i].Text)
-		for line := range strings.SplitSeq(text, "\n") {
+		for line := range strings.SplitSeq(strings.ReplaceAll(text, `\N`, "\n"), "\n") {
 			cues[i].Unspaced = cues[i].Unspaced || unspacedLine(line)
 		}
 		cues[i].Text = strings.ReplaceAll(text, "\n", " ")

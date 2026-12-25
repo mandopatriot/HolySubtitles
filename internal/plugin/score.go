@@ -151,7 +151,7 @@ func (s *fitScore) total() *fitScore {
 // 2.1.5) also judged good subtitles in unspacedLangs by whole phrases, the
 // later ones only those with tags on each line or a translation under it, and
 // scored them 0: those get no score until they are checked again. So does one
-// that matched little of the speech before version 5 (up to 2.1.4): it may be
+// that matched little of the speech before version 5 (up to 2.1.5): it may be
 // a right one that follows the original, or was held against a commentary, and
 // the report doesn't say. A score kept for it would have it turned down.
 func rescore(rep *syncReport) *fitScore {

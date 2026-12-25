@@ -257,6 +257,7 @@ func TestUnspaced(t *testing.T) {
 		{"ja", `<font color="#ffff00">俺はもう</font>`, true}, {"ja", `{\an8}{\fad(200,200)}俺は`, true}, {"ja", `<font color="#ffff00">Go home</font>`, false},
 		{"zh", "我要回家了\nI am going home now, don't worry", true}, {"zh", "I am going home now, don't worry\n<i>我要回家了</i>", true},
 		{"zh", "我&nbsp;&nbsp;要", true}, {"ja", "I am going home now, 俺", false},
+		{"ja", "スーパーマーー Go", true}, {"ja", "ｶﾞｰ go", true}, {"zh", `我要回家了\NI am going home now, don't worry`, true},
 	} {
 		if got := unspaced(readText(t, "srt", c.text), c.lang); got != c.want {
 			t.Errorf("%s %q: %t, want %t", c.lang, c.text, got, c.want)
@@ -275,6 +276,32 @@ func TestUnspaced(t *testing.T) {
 		if got := unspaced(readText(t, "ass", c.text...), "zh"); got != c.want {
 			t.Errorf("ass, %s: %t, want %t", c.name, got, c.want)
 		}
+	}
+	// Many short events of something else among the lines: most letters say it.
+	zh, latin := []Cue{}, []Cue{}
+	for i := range int64(350) {
+		zh = append(zh, readText(t, "ass", "我要回家了，你不用担心我")[0])
+		zh[i].StartMs = i * 10_000
+	}
+	for _, short := range []string{"ka", `{\p1}m 0 0 l 10 0 10 10`} {
+		latin = nil
+		for i := range int64(500) {
+			latin = append(latin, readText(t, "ass", short)[0])
+			latin[i].StartMs = i*7_000 + 3_000
+		}
+		if !unspaced(slices.Concat(zh, latin), "zh") {
+			t.Errorf("350 Chinese lines and 500 of %q don't count as Chinese", short)
+		}
+	}
+	// Its translation a few ms later is no line of its own.
+	near := readText(t, "ass", home, "="+en, home, "="+en)
+	near[1].StartMs += 40
+	near[3].StartMs -= fitSameStartMs
+	if !unspaced(near, "zh") {
+		t.Error("a translation 40 ms later counts as a line of its own")
+	}
+	if near[1].StartMs, near[3].StartMs = near[1].StartMs+500, near[3].StartMs-500; unspaced(near, "zh") {
+		t.Error("lines half a second apart count as one")
 	}
 	// A few Japanese signs in an English subtitle marked as Japanese.
 	signs := []string{"I am going home now", "駅", "Don't worry about me", "I will be fine", "出口\nExit", "See you there"}
