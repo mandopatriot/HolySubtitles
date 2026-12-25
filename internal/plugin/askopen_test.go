@@ -101,8 +101,8 @@ func breakInAnotherLanguage(t *testing.T, tag string) {
 	t.Errorf("sent %s, which puts %d lines a second or more off; %d pieces, told %q\n%s", fix, wrong, len(av.langs), av.langs, r.log)
 }
 
-// A subtitle that really ends early is still turned down, and that costs one
-// window more. A track without a tag is asked without a language anyway.
+// A subtitle that really ends early is still turned down, and that costs two
+// windows more. A track without a tag is asked without a language anyway.
 func TestEndsEarlyAskedAgain(t *testing.T) {
 	for _, tag := range []string{"und", "eng"} {
 		t.Run(tag, func(t *testing.T) {
@@ -118,7 +118,7 @@ func TestEndsEarlyAskedAgain(t *testing.T) {
 			}
 			want := 12
 			if tag == "eng" {
-				want++
+				want += 2
 				if last := av.langs[len(av.langs)-1]; last != "" {
 					t.Errorf("the last window was told %q, want nothing", last)
 				}

@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -486,8 +487,18 @@ func (k *checker) listen(ctx context.Context, who string, v video, t media.Track
 	return wins, nil
 }
 
+// closeLanguages says whether a and b are languages Whisper takes for each
+// other, so hearing one of them is no proof that it isn't the other.
+func closeLanguages(a, b string) bool {
+	a, b = media.BaseLanguage(a), media.BaseLanguage(b)
+	return slices.ContainsFunc([][]string{{"hr", "bs", "sr"}, {"no", "nn"}, {"ms", "id"}}, func(l []string) bool {
+		return slices.Contains(l, a) && slices.Contains(l, b)
+	})
+}
+
 // askOpen hears window w again without telling the server a language: told
-// one, it answers in that one whatever is said. A lost answer ends the check
+// one, it answers in that one whatever is said. A close one counts as the one
+// it was told. A lost answer ends the check
 // for now, as for any window. A refused one (Err) says nothing about what is
 // spoken there.
 func (k *checker) askOpen(ctx context.Context, who string, v video, t media.Track, w WindowText, durMs int64) (WindowText, error) {
@@ -499,8 +510,12 @@ func (k *checker) askOpen(ctx context.Context, who string, v video, t media.Trac
 	if errors.Is(open.Err, errASRTimeout) {
 		return open, open.Err
 	}
-	if n, first := lostWindows([]WindowText{open}); n > 0 {
+	// A server that fails on this piece has heard it once already.
+	if n, first := lostWindows([]WindowText{open}); n > 0 && !errors.Is(open.Err, errASRFailed) {
 		return open, fmt.Errorf("%w: a window heard again was lost (%v)", errCutOff, first)
+	}
+	if open.Err == nil && closeLanguages(open.Tr.Language, w.Tr.Language) {
+		open.Tr.Language = w.Tr.Language
 	}
 	if open.Err != nil {
 		k.logf("%s: not heard: %v", who, open.Err)

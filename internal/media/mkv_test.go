@@ -712,6 +712,7 @@ func TestExtractDamagedSpot(t *testing.T) {
 		noCues  bool
 		wipe    [2]int // the clusters wiped, 5 s each; the second may be cut short
 		inside  bool   // only wiped inside, their headers stay
+		id      bool   // only one byte of the first one's id is wrong
 		start   int64
 		dur     int64 // up to 60 s as a rule
 		base    int64 // where the window begins, at least
@@ -723,6 +724,8 @@ func TestExtractDamagedSpot(t *testing.T) {
 		"two clusters":                {wipe: [2]int{6, 8}, start: 10_000, base: 10_000, end: 30_000, to: 40_000},
 		"inside a cluster":            {wipe: [2]int{6, 7}, inside: true, start: 10_000, base: 10_000, end: 35_000, to: 35_000},
 		"inside, no cues":             {noCues: true, wipe: [2]int{6, 7}, inside: true, start: 10_000, base: 10_000, end: 35_000, to: 35_000},
+		"its id":                      {id: true, wipe: [2]int{6, 7}, start: 10_000, base: 10_000, end: 30_000, to: 35_000},
+		"its id, no cues":             {id: true, noCues: true, wipe: [2]int{6, 7}, start: 10_000, base: 10_000, end: 30_000, to: 35_000},
 		"from the middle of it":       {wipe: [2]int{6, 7}, start: 32_000, base: 35_000, end: 60_000},
 		"from its start":              {wipe: [2]int{6, 7}, start: 30_000, base: 35_000, end: 60_000},
 		"nothing but damage":          {wipe: [2]int{6, 9}, start: 31_000, dur: 10_000, to: 45_000},
@@ -753,7 +756,11 @@ func TestExtractDamagedSpot(t *testing.T) {
 		if m, err = OpenMKV(bytes.NewReader(b), int64(len(b))); err != nil {
 			t.Fatal(err)
 		}
-		clear(b[pos:to])
+		if tc.id {
+			b[pos+2] ^= 1
+		} else {
+			clear(b[pos:to])
+		}
 		var out bytes.Buffer
 		if tc.dur == 0 {
 			tc.dur = 60_000 - tc.start

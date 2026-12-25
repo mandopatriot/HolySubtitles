@@ -181,6 +181,8 @@ type chunkFile struct {
 	Timing  string  `json:"timing,omitempty"`
 	Lead    float64 `json:"lead,omitempty"`
 	Settled bool    `json:"settled,omitempty"`
+	// Server is the hash of the server that heard it, which Settled is about.
+	Server string `json:"server,omitempty"`
 	// Unread are the stretches before Next too damaged to read, from and to, ms.
 	Unread [][2]int64 `json:"unread,omitempty"`
 }

@@ -679,7 +679,10 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 	}
 	if best.k == 1 || len(noneSegs) > 1 && breaksWin(noneSegs, none.anchors) {
 		segs := noneSegs
-		if words {
+		// One shift that is left alone below moves nothing, so no end needs
+		// keeping, and one that reads the other way backs no shift for the rest.
+		alone := len(segs) == 1 && segs[0].OffsetMs > 0 && segs[0].OffsetMs < fitPreRollMs
+		if words && !alone {
 			segs = keepEnds(segs, none.anchors)
 		}
 		if len(segs) > 1 {

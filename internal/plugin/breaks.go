@@ -1047,19 +1047,48 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 		between := cues[lastSaidA+1 : firstSaidB]
 		unsaid := func(ws ...WindowText) int { return r.unsaid(between, ws, a.OffsetMs, b.OffsetMs, durMs) }
 		// Told a language, the server writes down a scene in another one as
-		// words of the one it was told, and no line matches them. The window
-		// with the most of these lines is asked again without one. Noise it
-		// can't place in a language is no such scene.
-		if len(blank) > 0 && lang != "" {
-			most := slices.MaxFunc(blank, func(x, y WindowText) int { return cmp.Compare(unsaid(x), unsaid(y)) })
-			if unsaid(most) >= breakUnconfirmedWarn {
-				w, err := k.askOpen(ctx, fmt.Sprintf("%s, break %d", who, s), v, t, most, durMs)
-				if err != nil {
-					return nil, err
+		// words of the one it was told, and no line matches them. Where the
+		// windows like that hold enough of these lines together (one alone
+		// can't when the shift changes by more than a window), the one with
+		// the most at either shift is asked again without a language. When it
+		// is another one, they all are; when it isn't, that window is out and
+		// the rest are looked at. Noise it can't place in a language is no
+		// such scene, and where a server that says 1 for everything named one,
+		// a second window has to name the same.
+		named := ""
+		for unasked := slices.Clone(blank); lang != "" && len(unasked) > 0 && unsaid(quiet...) < breakUnconfirmedWarn &&
+			unsaid(slices.Concat(quiet, blank)...) >= breakUnconfirmedWarn; {
+			holds := func(w WindowText) (n int) {
+				for _, c := range between {
+					for _, off := range []int64{a.OffsetMs, b.OffsetMs} {
+						if r.scale(c.StartMs)+off >= w.BaseMs && r.scale(c.EndMs)+off <= w.endMs(durMs) {
+							n++
+						}
+					}
 				}
-				if w.Err == nil && (silent(w) || !heardIn(w, subLang) && !noSureSpeech(w)) {
-					quiet = append(quiet, most)
-				}
+				return n
+			}
+			most := slices.MaxFunc(unasked, func(x, y WindowText) int { return cmp.Compare(holds(x), holds(y)) })
+			w, err := k.askOpen(ctx, fmt.Sprintf("%s, break %d", who, s), v, t, most, durMs)
+			if err != nil {
+				return nil, err
+			}
+			if w.Err != nil {
+				break // it says nothing, and the next one would hardly do better
+			}
+			same := func(x WindowText) bool { return x.BaseMs == most.BaseMs }
+			unasked = slices.DeleteFunc(unasked, same)
+			tongue := media.BaseLanguage(w.Tr.Language)
+			switch {
+			case silent(w):
+				quiet = append(quiet, most)
+				blank = slices.DeleteFunc(blank, same)
+			case heardIn(w, subLang) || noSureSpeech(w):
+				blank = slices.DeleteFunc(blank, same)
+			case w.Tr.Probability < 1 || named != "" && named == tongue:
+				quiet, blank, unasked = append(quiet, blank...), nil, nil
+			default:
+				named = tongue
 			}
 		}
 		if n := unsaid(quiet...); n >= breakUnconfirmedWarn {

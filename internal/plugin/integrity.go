@@ -309,29 +309,28 @@ func checkIntegrity(cues []Cue, subLang string, wins []WindowText) integrity {
 // early. Told a language, the server writes down a song in another one as
 // words of the one it was told, and they count as speech after the last line.
 // So the windows there are asked again without one, the one with the most
-// words first, until those that stay are enough by themselves: one more
-// window for a subtitle that really ends early.
+// words first, until two stay or all of them do: two more windows at most for
+// a subtitle that really ends early. One alone doesn't end it while another is
+// left, which may turn out to be music (tailQuiet).
 func (k *checker) fits(ctx context.Context, who string, v video, t media.Track, lang, subLang string, durMs int64, cues []Cue, wins []WindowText) (integrity, []WindowText, error) {
 	ig, sure := checkIntegrity(cues, subLang, wins), map[int]bool{}
 	for lang != "" && ig.has(integEndsEarly) {
-		most, spoken := -1, 0
+		most := -1
 		for i, n := range ig.tail {
-			switch {
-			case sure[i]:
-				spoken = max(spoken, n)
-			case most < 0 || n > ig.tail[most] || n == ig.tail[most] && i < most:
+			if !sure[i] && (most < 0 || n > ig.tail[most] || n == ig.tail[most] && i < most) {
 				most = i
 			}
 		}
-		if most < 0 || len(sure) >= integTailWindows || spoken >= integTailHeard && !ig.tailQuiet {
+		if most < 0 || len(sure) >= integTailWindows {
 			break
 		}
 		w, err := k.askOpen(ctx, who, v, t, wins[most], durMs)
 		if err != nil {
 			return ig, wins, err
 		}
-		if w.Err != nil {
-			// It stays as it was heard, and is no proof.
+		if w.Err != nil || withoutWords(w, subLang, ig.fit.Timing == "words") {
+			// It stays as it was heard, and is no proof. One without word
+			// timings would turn the whole check to phrases.
 			return ig.without(integEndsEarly), wins, nil
 		}
 		wins = slices.Clone(wins)

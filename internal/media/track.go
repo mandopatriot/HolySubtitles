@@ -194,8 +194,11 @@ func (t Track) isDialogue() bool {
 		}
 	}
 	// AD is audio description, in capitals and as a word of its own: "French
-	// (France) AD", not "Ad Verrano".
-	return !slices.Contains(strings.FieldsFunc(t.Name, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), "AD")
+	// (France) AD", not "Ad Verrano". So is DVS (Descriptive Video Service),
+	// which discs name the track after: "English DVS".
+	return !slices.ContainsFunc(strings.FieldsFunc(t.Name, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), func(w string) bool {
+		return w == "AD" || w == "DVS"
+	})
 }
 
 // codecRank orders codecs by their usual bitrate, smallest first, for

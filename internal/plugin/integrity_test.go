@@ -197,10 +197,10 @@ func TestCheckMisfitReported(t *testing.T) {
 	if !out.Misfit || out.TurnedDown || out.WouldTurnDown {
 		t.Errorf("outcome %+v", out)
 	}
-	// The 12 windows, and one of them again without a language (fits):
+	// The 12 windows, and two of them again without a language (fits):
 	// nothing more was asked for it.
-	if r.av.calls != 13 {
-		t.Errorf("%d uploads, want 13", r.av.calls)
+	if r.av.calls != 14 {
+		t.Errorf("%d uploads, want 14", r.av.calls)
 	}
 	if e := syncEntryFor(r.c, out, err, timeZero); e.Outcome != "doesn't fit" || !strings.HasPrefix(e.Note, "doesn't fit the speech: ") {
 		t.Errorf("status entry %+v", e)
