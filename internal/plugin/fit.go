@@ -202,8 +202,9 @@ func unspacedLine(line string) bool {
 // the wrong script for its language is still judged. Letters alone miss one
 // with a translation, and cues alone one with a song's syllables or drawings
 // as events of their own; cues count only with a tenth of the letters, which a
-// song's signs in an English one don't reach. A cue that starts with one in the script counts with
-// it: an .ass file may hold a line and its translation as two.
+// song's signs in an English one don't reach. A cue that starts with one in the
+// script counts with it: an .ass file may hold a line and its translation as
+// two.
 func unspaced(cues []Cue, lang string) bool {
 	if !unspacedLangs[media.BaseLanguage(lang)] {
 		return false

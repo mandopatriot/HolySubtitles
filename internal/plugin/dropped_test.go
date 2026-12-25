@@ -301,6 +301,10 @@ func TestSameTitleWhileItRuns(t *testing.T) {
 	}
 	a.st.Later = []Job{{EventID: 3, TitleID: 7, FileID: 2, Path: "y.srt", Late: true}}
 	a.st.push(title)
+	a.st.push(title) // once more is enough
+	if n := len(a.st.Pending); n != 2 {
+		t.Errorf("%d jobs, want the one that runs and one more", n)
+	}
 	if _, ok, _ := a.next(); ok {
 		t.Error("the same title twice at once")
 	}

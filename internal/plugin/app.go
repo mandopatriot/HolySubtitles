@@ -323,7 +323,8 @@ var retryWaits = []time.Duration{30 * time.Minute, 2 * time.Hour}
 func (a *app) waitingLocked() int { return len(a.st.Pending) + len(a.st.Left) + len(a.st.Later) }
 
 // next takes the oldest pending job that is due and not already running, one
-// that was put off only when there is no other. When there is none, wait is how long until the next one is due (0: none is).
+// that was put off only when there is no other. When there is none, wait is how
+// long until the next one is due (0: none is).
 func (a *app) next() (j Job, ok bool, wait time.Duration) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

@@ -299,10 +299,16 @@ func (s *State) push(j Job) (dropped *Job) {
 	if !j.Late {
 		s.Pending = slices.DeleteFunc(s.Pending, func(p Job) bool { return p.Late && !s.running[p] && j.covers(p) })
 	}
+	same := 0
 	for _, p := range s.Pending {
-		if p == j && !s.running[p] { // a run may have begun before what it is asked for now
-			return nil // already waiting
+		if p == j {
+			same++
 		}
+	}
+	// One that runs may have begun before what j is asked for, so j waits
+	// behind it, once.
+	if same > 1 || same == 1 && !s.running[j] {
+		return nil // already waiting
 	}
 	s.Pending = append(s.Pending, j)
 	if len(s.Pending) > maxPending {
