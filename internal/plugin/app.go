@@ -367,6 +367,7 @@ func (a *app) finish(j Job, stopped bool, retries []Job) {
 	a.queueLeftLocked()
 	a.queueTitlesLeftLocked()
 	a.queueRechecksLocked()
+	a.queueLaterLocked()
 	for _, r := range retries {
 		last := a.lastTry(r)
 		r.Tries++
@@ -392,6 +393,14 @@ func (a *app) queueLeftLocked() {
 	for len(a.st.Left) > 0 && len(a.st.Pending) < recheckBatch {
 		a.st.push(a.st.Left[0])
 		a.st.Left = a.st.Left[1:]
+	}
+}
+
+// queueLaterLocked queues what a full queue put off, last of all and only
+// while the queue is under recheckBatch. a.mu must be held; the caller saves.
+func (a *app) queueLaterLocked() {
+	for len(a.st.Later) > 0 && len(a.st.Pending) < recheckBatch {
+		a.st.push(a.st.Later[0]) // takes it out of Later
 	}
 }
 
@@ -478,7 +487,7 @@ func stoppedByLimit(ctx context.Context, err error) bool {
 // retryOf is the job that tries c again by itself. The tries of a whole title
 // were at reading it, not at c.
 func retryOf(j Job, c Candidate) Job {
-	r := Job{EventID: j.EventID, TitleID: j.TitleID, Kind: j.Kind, FileID: c.FileID, Path: c.SubRel, SubtitleID: c.SubtitleID, Manual: j.Manual, Tries: j.Tries, Again: j.Again}
+	r := Job{EventID: j.EventID, TitleID: j.TitleID, Kind: j.Kind, FileID: c.FileID, Path: c.SubRel, SubtitleID: c.SubtitleID, Manual: j.Manual, Tries: j.Tries, Again: j.Again, Late: j.Late}
 	if j.wholeTitle() {
 		r.Tries = 0
 	}
@@ -538,7 +547,7 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 		c, err := pickForEvent(files, j, a.set, a.ours(files))
 		if err != nil {
 			a.logf("%s: %v", j, err)
-			if j.Manual {
+			if j.Manual && !j.Late {
 				a.addUnchecked(j, Candidate{FileID: j.FileID, SubRel: j.Path}, err)
 			}
 			return
@@ -556,7 +565,7 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 			}
 			continue
 		}
-		c.TitleID = j.TitleID
+		c.TitleID, c.Late = j.TitleID, j.Late
 		loc, err := locateIn(a.folders, files, c.VideoRel, c.SubRel)
 		if err != nil {
 			a.logf("%s: %s: %v", j, c, err)

@@ -227,6 +227,10 @@
       if (now.firstChild) now.appendChild(el('br'));
       now.appendChild(el('span', 'muted', 'Uploads waiting for the server: ' + w.join(', ')));
     }
+    if (q.later) {
+      if (now.firstChild) now.appendChild(el('br'));
+      now.appendChild(el('span', 'muted', (q.later === 1 ? '1 sync waits' : q.later + ' syncs wait') + ' for room in the queue and will be checked after the others. These checks never turn a subtitle down.'));
+    }
     if (q.dropped) {
       if (now.firstChild) now.appendChild(el('br'));
       now.appendChild(el('span', 'muted', (q.dropped === 1 ? '1 sync was' : q.dropped + ' syncs were') + ' dropped because the queue was full, last ' + ago(q.dropped_at, d.now) + '. To check a title by hand, add its id to Check these titles.'));

@@ -11,7 +11,11 @@ import (
 	"time"
 )
 
-// maxPending is how many jobs may wait or run; the oldest waiting is dropped
+// maxLater is how many jobs a full queue puts off (State.Later); past it the
+// oldest is dropped for good.
+const maxLater = 2000
+
+// maxPending is how many jobs may wait or run; the oldest waiting is put off
 // past it.
 const maxPending = 500
 
@@ -40,6 +44,14 @@ type Job struct {
 	NotBefore int64 `json:"not_before_ms,omitempty"`
 	// Again is a re-check of a subtitle this plugin synced (recheck_synced).
 	Again bool `json:"again,omitempty"`
+	// Late is a check a full queue put off, for days perhaps: it never turns
+	// a subtitle down, as somebody may have used it all that time.
+	Late bool `json:"late,omitempty"`
+}
+
+// covers says whether j checks what k would.
+func (j Job) covers(k Job) bool {
+	return j.TitleID == k.TitleID && (j.wholeTitle() || j.FileID == k.FileID && j.Path == k.Path)
 }
 
 // wholeTitle says whether j checks every subtitle of a title.
@@ -87,6 +99,10 @@ type State struct {
 	// long title cut off at the time limit leaves one for each subtitle it
 	// didn't reach. They move to Pending as jobs end (queueLeftLocked).
 	Left []Job `json:"left,omitempty"`
+	// Later are jobs a full queue put off, oldest first, each subtitle once.
+	// They move to Pending when nothing else waits for room
+	// (queueLaterLocked).
+	Later []Job `json:"later,omitempty"`
 	// Synced are the subtitle rows this plugin's syncs created, oldest
 	// first, at most maxSynced: HolyArrs records a plugin's sync like a
 	// person's, so only this list tells them apart.
@@ -269,9 +285,11 @@ func (s State) save(dir string) error {
 	return writeFileAtomic(dir, stateFile, b)
 }
 
-// push queues j. It returns the job dropped to make room, if any: the
-// oldest one that isn't running.
+// push queues j. What it covers is no longer put off. To make room, the
+// oldest job that isn't running is put off, unless a newer one covers it. It
+// returns the job dropped for good, if any.
 func (s *State) push(j Job) (dropped *Job) {
+	s.Later = slices.DeleteFunc(s.Later, j.covers)
 	for _, p := range s.Pending {
 		if p == j {
 			return nil // already waiting
@@ -282,6 +300,15 @@ func (s *State) push(j Job) (dropped *Job) {
 		i := max(slices.IndexFunc(s.Pending, func(p Job) bool { return !s.running[p] }), 0)
 		d := s.Pending[i]
 		s.Pending = append(s.Pending[:i:i], s.Pending[i+1:]...)
+		if slices.ContainsFunc(s.Pending, func(p Job) bool { return !s.running[p] && p.covers(d) }) {
+			return nil
+		}
+		d.Late = true
+		s.Later = append(s.Later, d)
+		if len(s.Later) <= maxLater {
+			return nil
+		}
+		d, s.Later = s.Later[0], s.Later[1:]
 		if n, _ := s.droppedNow(); n == 0 {
 			s.Dropped = 0
 		}

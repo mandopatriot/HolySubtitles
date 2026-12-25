@@ -707,8 +707,11 @@ Downloads and History, and can be moved from there. It shows:
   can't be used, it says so. The address is not shown.
 - **The queue:** syncs waiting and running, subtitles waiting to be written
   and the one being written, and language checks waiting. When more than
-  500 syncs wait, the oldest are dropped, and for a week the page says how
-  many. What a long show left at its time limit doesn't count toward that.
+  500 syncs wait, the oldest are put off until there is room: they come after
+  everything else, and the page says how many. As that can take days, such a
+  check never turns a subtitle down. It only reports. When more than 2,000 are
+  put off, the oldest are dropped, and for a week the page says how many. What
+  a long show left at its time limit doesn't count toward that.
 - **Recent syncs:** the newest 50, each with the shift, any
   frame-rate change, the breaks, and the most lines unconfirmed at any one
   break. Five or more are flagged as worth checking by eye. The outcome is one

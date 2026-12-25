@@ -371,6 +371,8 @@ func (k *checker) misfit(ctx context.Context, c Candidate, loc Located, sum [32]
 		why += " (only reported: a subtitle that is only too sparse is never turned down)"
 	case !c.Fetched:
 		why += " (only reported: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down)"
+	case c.Late:
+		why += " (only reported: this check had to wait for room in the queue)"
 	case k.checkOnly:
 		if err := k.unchanged(ctx, c, loc, sum); err != nil {
 			out.Misfit = false // what was checked is gone: nothing to report of it
