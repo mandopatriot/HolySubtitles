@@ -93,7 +93,7 @@ the share of matched lines that the shift puts right.
 | `left as it is: the Whisper server can't be reached, so no new one can be written` (after **Write again**) | Nothing was changed. Start the server, then press **Write again** once more. |
 | `left as it is: its file changed since its check` (after a refresh button) | You or another program changed the file, so the plugin leaves it. Check the subtitle again to give it a new score. |
 | `left as it is: it was checked by an earlier version, ...` (after a refresh button) | That version didn't note what the file held. Check the title again from its **More** menu, then use the button. |
-| `... (only reported: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down)` / `(only reported: a subtitle that is only too sparse is never turned down)` / `(check only: would turn it down)` | It wasn't turned down, for the reason given. |
+| `... (only reported: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down)` / `(only reported: a subtitle that is only too sparse is never turned down)` / `(only reported: this check had to wait for room in the queue)` / `(check only: would turn it down)` | It wasn't turned down, for the reason given. |
 | `... (turning it down failed: ...)` | HolyArrs refused, or failed just then. When it failed, the check is tried again by itself, after 30 minutes and then after 2 hours. If it refused, or the line ends up with `not tried again`, turn it down in HolyArrs by hand. |
 
 Other sync lines:

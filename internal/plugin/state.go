@@ -49,9 +49,12 @@ type Job struct {
 	Late bool `json:"late,omitempty"`
 }
 
-// covers says whether j checks what k would.
+// covers says whether j checks what k would, with no rule in the way that k
+// doesn't have: a re-check leaves any other subtitle at its path alone, and
+// an event one with a high score.
 func (j Job) covers(k Job) bool {
-	return j.TitleID == k.TitleID && (j.wholeTitle() || j.FileID == k.FileID && j.Path == k.Path)
+	return j.TitleID == k.TitleID && (j.wholeTitle() || j.FileID == k.FileID && j.Path == k.Path &&
+		(!j.Again || k.Again && j.SubtitleID == k.SubtitleID) && (j.Manual || !k.Manual))
 }
 
 // wholeTitle says whether j checks every subtitle of a title.
@@ -68,6 +71,9 @@ func (j Job) String() string {
 		s = fmt.Sprintf("title %d, file %d, %s (checked by hand)", j.TitleID, j.FileID, j.Path)
 	default:
 		s = fmt.Sprintf("event %d, title %d, file %d, %s", j.EventID, j.TitleID, j.FileID, j.Path)
+	}
+	if j.Late {
+		s += ", put off earlier"
 	}
 	if j.Tries > 0 {
 		s += fmt.Sprintf(", retry %d of %d", j.Tries, maxRetries)
@@ -285,13 +291,16 @@ func (s State) save(dir string) error {
 	return writeFileAtomic(dir, stateFile, b)
 }
 
-// push queues j. What it covers is no longer put off. To make room, the
-// oldest job that isn't running is put off, unless a newer one covers it. It
-// returns the job dropped for good, if any.
+// push queues j. What it covers is no longer put off, nor queued as late when
+// j isn't. To make room, the oldest job that isn't running is put off, unless
+// a newer one covers it. It returns the job dropped for good, if any.
 func (s *State) push(j Job) (dropped *Job) {
 	s.Later = slices.DeleteFunc(s.Later, j.covers)
+	if !j.Late {
+		s.Pending = slices.DeleteFunc(s.Pending, func(p Job) bool { return p.Late && !s.running[p] && j.covers(p) })
+	}
 	for _, p := range s.Pending {
-		if p == j {
+		if p == j && !s.running[p] { // a run may have begun before what it is asked for now
 			return nil // already waiting
 		}
 	}

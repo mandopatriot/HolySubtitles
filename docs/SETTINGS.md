@@ -139,7 +139,9 @@ reported, in the log and on the status page. On: one that matches under
 10% of the speech or ends early is also turned down with HolyArrs's own **Turn
 down**. The file goes to HolyArrs's holding folder, HolyArrs never picks
 that subtitle for the file again, and it looks for another. History
-names the plugin and the reason.
+names the plugin and the reason. When a check had to
+wait for room in a full queue, perhaps for days, such a subtitle is only
+reported.
 
 Only a subtitle that a person made and HolyArrs fetched from a site by itself
 is turned down. One that you chose is never turned down, nor is HolyArrs's own

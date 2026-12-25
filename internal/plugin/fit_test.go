@@ -293,6 +293,25 @@ func TestUnspaced(t *testing.T) {
 			t.Errorf("350 Chinese lines and 500 of %q don't count as Chinese", short)
 		}
 	}
+	// A song's signs, each an event, in an English one marked as Chinese; and
+	// a real pair with long English lines.
+	song, pair := []Cue{}, []Cue{}
+	for i := range int64(400) {
+		c := readText(t, "ass", "我要")[0]
+		c.StartMs = i * 9_000
+		song = append(song, c)
+		if i < 350 {
+			c = readText(t, "ass", en)[0]
+			c.StartMs = i*11_000 + 4_000
+			song = append(song, c)
+		}
+		c = readText(t, "ass", `她昨天晚上没有回家，我们都很担心\NShe didn't come home last night and all of us were terribly worried about her`)[0]
+		c.StartMs = i * 9_000
+		pair = append(pair, c)
+	}
+	if unspaced(song, "zh") || !unspaced(pair, "zh") {
+		t.Errorf("English with a song's signs: %t; a pair: %t", unspaced(song, "zh"), unspaced(pair, "zh"))
+	}
 	// Its translation a few ms later is no line of its own.
 	near := readText(t, "ass", home, "="+en, home, "="+en)
 	near[1].StartMs += 40

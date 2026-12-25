@@ -201,7 +201,8 @@ func unspacedLine(line string) bool {
 // Both the language and most of its letters or cues must say so: a subtitle in
 // the wrong script for its language is still judged. Letters alone miss one
 // with a translation, and cues alone one with a song's syllables or drawings
-// as events of their own. A cue that starts with one in the script counts with
+// as events of their own; cues count only with a tenth of the letters, which a
+// song's signs in an English one don't reach. A cue that starts with one in the script counts with
 // it: an .ass file may hold a line and its translation as two.
 func unspaced(cues []Cue, lang string) bool {
 	if !unspacedLangs[media.BaseLanguage(lang)] {
@@ -223,7 +224,7 @@ func unspaced(cues []Cue, lang string) bool {
 		i, _ := slices.BinarySearch(starts, ms-fitSameStartMs)
 		return i < len(starts) && starts[i] <= ms+fitSameStartMs
 	})
-	return 2*in > letters || len(is) > len(other)
+	return 2*in > letters || 10*in > letters && len(is) > len(other)
 }
 
 func overlap(a, b map[string]bool) (shared int, jaccard float64) {

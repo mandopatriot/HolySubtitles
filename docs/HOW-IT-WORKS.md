@@ -548,9 +548,9 @@ sites (3 of them hearing-impaired) was flagged.
   turned down: these languages put no spaces between words, so a line
   can't be matched to the speech yet. The log says so, and no audio is
   sent. It takes both the subtitle's language and its script: more than half
-  of its letters must be of such a script, or more than half of its lines on
-  screen must have a row that is mostly in it, as with a translation in a row
-  of its own. Tags don't count, and lines that start together count as one. A
+  of its letters must be of such a script, or a tenth of them and more than half
+  of its lines on screen must have a row that is mostly in it, as with a
+  translation in a row of its own. Tags don't count, and lines that start together count as one. A
   subtitle marked as Japanese but mostly in Latin letters is checked as usual.
 - The same word written with other letters still matches. An accent kept
   as its own character after the letter, as in some Vietnamese subtitles,
@@ -709,7 +709,8 @@ Downloads and History, and can be moved from there. It shows:
   and the one being written, and language checks waiting. When more than
   500 syncs wait, the oldest are put off until there is room: they come after
   everything else, and the page says how many. As that can take days, such a
-  check never turns a subtitle down. It only reports. When more than 2,000 are
+  check still shifts a subtitle that is off, but one that doesn't fit the
+  speech is only reported, never turned down. When more than 2,000 are
   put off, the oldest are dropped, and for a week the page says how many. What
   a long show left at its time limit doesn't count toward that.
 - **Recent syncs:** the newest 50, each with the shift, any

@@ -319,12 +319,16 @@ const maxRetries = 2
 
 var retryWaits = []time.Duration{30 * time.Minute, 2 * time.Hour}
 
-// next takes the oldest pending job that is due and not already running. When
-// there is none, wait is how long until the next one is due (0: none is).
+// waitingLocked is how many jobs wait or run, also those put off.
+func (a *app) waitingLocked() int { return len(a.st.Pending) + len(a.st.Left) + len(a.st.Later) }
+
+// next takes the oldest pending job that is due and not already running, one
+// that was put off only when there is no other. When there is none, wait is how long until the next one is due (0: none is).
 func (a *app) next() (j Job, ok bool, wait time.Duration) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now().UnixMilli()
+	var late *Job
 	for _, j := range a.st.Pending {
 		if a.inFlight[j] || a.fileRunning(j) {
 			continue
@@ -336,8 +340,18 @@ func (a *app) next() (j Job, ok bool, wait time.Duration) {
 			}
 			continue
 		}
+		if j.Late {
+			if late == nil {
+				late = &j
+			}
+			continue
+		}
 		a.inFlight[j] = true
 		return j, true, 0
+	}
+	if late != nil {
+		a.inFlight[*late] = true
+		return *late, true, 0
 	}
 	return Job{}, false, wait
 }
@@ -788,7 +802,7 @@ func Main() {
 	}
 	info, _ := debug.ReadBuildInfo()
 	a.logf("whisper-subtitles started (build %s): %d folders, sync %t (%d jobs at once, check only %t, %d jobs waiting), subtitle site %t",
-		buildHash(info), len(folders), set.Sync, set.Jobs, set.CheckOnly, len(a.st.Pending)+len(a.st.Left), a.site != nil)
+		buildHash(info), len(folders), set.Sync, set.Jobs, set.CheckOnly, a.waitingLocked(), a.site != nil)
 	if set.ASRURL == "" {
 		a.logf("set the Whisper server address before subtitles can be checked or written")
 	} else if err := newWhisper(set.ASRURL).withKey(set.APIKey).Ready(ctx); err != nil {

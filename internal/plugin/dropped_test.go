@@ -219,3 +219,107 @@ func TestRunJobRowForTitleUnread(t *testing.T) {
 		t.Errorf("a stopped job has a row: %+v", syncs)
 	}
 }
+
+// A job takes the place only of one that does no more than it: a re-check of a
+// synced subtitle isn't the check of the new one at its path, and an event has
+// the score rule, which a check by hand hasn't.
+func TestCovers(t *testing.T) {
+	event, title := Job{EventID: 5, TitleID: 7, Kind: "movie", FileID: 1, Path: "x.srt"}, Job{TitleID: 7, Manual: true}
+	hand := Job{TitleID: 7, FileID: 1, Path: "x.srt", SubtitleID: 80, Manual: true}
+	again, other := hand, hand
+	again.Again, other.Again, other.SubtitleID = true, true, 81
+	for _, c := range []struct {
+		name string
+		j, k Job
+		want bool
+	}{
+		{"re-check, event", again, event, false}, {"re-check, by hand", again, hand, false}, {"re-check, other re-check", again, other, false}, {"re-check, itself", again, again, true},
+		{"event, by hand", event, hand, false}, {"event, event", event, Job{EventID: 4, TitleID: 7, FileID: 1, Path: "x.srt"}, true},
+		{"by hand, event", hand, event, true}, {"title, event", title, event, true}, {"title, by hand", title, hand, true}, {"event, title", event, title, false},
+		{"other title", Job{TitleID: 8, Manual: true}, event, false},
+	} {
+		if got := c.j.covers(c.k); got != c.want {
+			t.Errorf("%s: %t, want %t", c.name, got, c.want)
+		}
+	}
+}
+
+// While the list empties, a new subtitle is checked next, not after the 250
+// that came back from it.
+func TestNewBeforePutOff(t *testing.T) {
+	a, _ := testApp(t, readySettings(), t.TempDir())
+	for i := range int64(recheckBatch) {
+		a.st.push(Job{EventID: i + 1, TitleID: i + 1, FileID: 1, Path: "x.srt", Late: true})
+	}
+	fresh := Job{EventID: 9000, TitleID: 9000, FileID: 1, Path: "x.srt"}
+	a.st.push(fresh)
+	soon := Job{EventID: 9001, TitleID: 9001, FileID: 1, Path: "x.srt", Tries: 1, NotBefore: time.Now().Add(time.Hour).UnixMilli()}
+	a.st.push(soon)
+	if j, ok, _ := a.next(); !ok || j != fresh {
+		t.Errorf("first %+v", j)
+	}
+	if j, ok, _ := a.next(); !ok || j.EventID != 1 {
+		t.Errorf("then %+v", j)
+	}
+}
+
+// Asked for anew, a check that came back from the list is one as any other,
+// and there is one of it.
+func TestAskedForAnew(t *testing.T) {
+	a, _ := showApp(t, 3, t.TempDir())
+	_, sub := episodePaths(1)
+	late := Job{EventID: 1, TitleID: 7, Kind: "episode", FileID: 1, Path: sub, Late: true}
+	a.st.push(late)
+	if n := len(a.jobsLocked()); n != 0 {
+		t.Errorf("%d jobs answer \"already queued\" for a late one", n)
+	}
+	event := Job{EventID: 9, TitleID: 7, Kind: "episode", FileID: 1, Path: sub}
+	a.st.push(event)
+	if p := pendingOf(a); len(p) != 1 || p[0] != event {
+		t.Errorf("waiting %+v", p)
+	}
+	// One that runs stays, and says so.
+	a.st.Pending = nil
+	a.st.push(late)
+	if j, ok, _ := a.next(); !ok || j != late || len(a.jobsLocked()) != 1 {
+		t.Errorf("took %+v, %d jobs", j, len(a.jobsLocked()))
+	}
+	a.st.push(event)
+	if p := pendingOf(a); len(p) != 2 {
+		t.Errorf("waiting %+v", p)
+	}
+}
+
+// A title asked for while it is checked runs once more: what was put off since
+// may not be on the list the first run read.
+func TestSameTitleWhileItRuns(t *testing.T) {
+	a, _ := testApp(t, readySettings(), t.TempDir())
+	title := Job{TitleID: 7, Manual: true}
+	a.st.push(title)
+	if _, ok, _ := a.next(); !ok {
+		t.Fatal("nothing taken")
+	}
+	a.st.Later = []Job{{EventID: 3, TitleID: 7, FileID: 2, Path: "y.srt", Late: true}}
+	a.st.push(title)
+	if _, ok, _ := a.next(); ok {
+		t.Error("the same title twice at once")
+	}
+	a.finish(title, false, nil)
+	if j, ok, _ := a.next(); !ok || j != title || len(a.st.Later) != 0 || len(a.st.Pending) != 1 {
+		t.Errorf("then %+v, put off %+v", j, a.st.Later)
+	}
+}
+
+func TestLogSaysPutOff(t *testing.T) {
+	dir := t.TempDir()
+	st := State{Pending: []Job{{TitleID: 1, Manual: true}}, Later: []Job{{TitleID: 2, FileID: 1, Path: "x.srt", Late: true}, {TitleID: 3, FileID: 1, Path: "x.srt", Late: true}}}
+	if s := st.Later[0].String(); !strings.HasSuffix(s, ", put off earlier") {
+		t.Error(s)
+	}
+	if err := st.save(dir); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := testApp(t, readySettings(), dir); a.waitingLocked() != 3 {
+		t.Errorf("%d jobs waiting", a.waitingLocked())
+	}
+}
