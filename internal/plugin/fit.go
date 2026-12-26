@@ -53,6 +53,16 @@ type WindowText struct {
 	BaseMs int64 // video time of the upload's first block
 	Tr     Transcript
 	Err    error // the window failed; it does not count
+	end    bool  // an end window (hearEnds)
+	cutMs  int64 // how much of it fitted the upload, when that wasn't all
+}
+
+// endMs is up to where the window was heard, when durMs were asked for.
+func (w WindowText) endMs(durMs int64) int64 {
+	if w.cutMs > 0 {
+		durMs = min(durMs, w.cutMs)
+	}
+	return w.BaseMs + durMs
 }
 
 // FitResult is the outcome. Sync is true only when every rule holds; Reason
@@ -666,12 +676,23 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 		r.FromFPS, r.ToFPS, r.k = fpsFit.from, fpsFit.to, fpsFit.k
 		return fitWithBreaks(r, fpsSegs, fpsFit.anchors, none.anchors, cands, words, minShift, cues, at)
 	}
-	if len(noneSegs) > 1 && breaksWin(noneSegs, none.anchors) {
-		return fitWithBreaks(r, noneSegs, none.anchors, none.anchors, cands, words, minShift, cues, at)
+	if best.k == 1 || len(noneSegs) > 1 && breaksWin(noneSegs, none.anchors) {
+		segs := noneSegs
+		if words {
+			segs = keepEnds(segs, none.anchors)
+		}
+		if len(segs) > 1 {
+			f := fitWithBreaks(r, segs, none.anchors, none.anchors, cands, words, minShift, cues, at)
+			// Too few windows for one shift are told as that, and looked
+			// for (hearQuiet).
+			if len(noneSegs) > 1 || !f.TooFew {
+				return f
+			}
+		}
 	}
 
 	r.Usable, r.Inliers, r.Anchors = best.usable, len(best.inlierWins), len(best.anchors)
-	r.anchors, r.before = best.anchors, none.anchors
+	r.cands, r.anchors, r.before, r.words = cands, best.anchors, none.anchors, words
 	r.SpreadMs = int64(math.Round(best.spread))
 	r.OffsetMs = int64(math.Round(best.b/10) * 10)
 	if best.k != 1 {

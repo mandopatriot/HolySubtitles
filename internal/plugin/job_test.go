@@ -63,6 +63,8 @@ type fakeAV struct {
 	// baseOff puts each window's first block this many ms after the start
 	// asked for, as a real file's blocks do.
 	baseOff int64
+	// capMs, when set, is how much of a piece fits an upload.
+	capMs int64
 }
 
 func (f *fakeAV) Duration() int64          { return f.dur }
@@ -78,7 +80,11 @@ func (f *fakeAV) Extract(t media.Track, start, dur, max int64, w io.Writer) (med
 		}
 	}
 	n, err := w.Write(bytes.Repeat([]byte("a"), 1000))
-	return media.Window{BaseMs: start + f.baseOff, EndMs: start + dur, Blocks: 10, Bytes: int64(n)}, err
+	win := media.Window{BaseMs: start + f.baseOff, EndMs: start + dur, Blocks: 10, Bytes: int64(n)}
+	if f.capMs > 0 && f.capMs < dur {
+		win.EndMs, win.Capped = start+f.capMs, true
+	}
+	return win, err
 }
 
 func (f *fakeAV) Transcribe(ctx context.Context, path, lang string) (Transcript, error) {
@@ -124,10 +130,8 @@ type fakeTitle struct {
 	row   SubRow
 	gets  atomic.Int32
 	syncs []string
-	// syncErr, when set, is a sync's 400 answer; onSync, when set, writes
-	// the synced file.
+	// syncErr, when set, is a sync's 400 answer.
 	syncErr string
-	onSync  func()
 	// turnDowns are the turn-down bodies; turnDownErr, when set, is
 	// answered instead.
 	turnDowns   []string
@@ -186,8 +190,8 @@ func (ft *fakeTitle) server(t *testing.T) *HolyArrs {
 				return
 			}
 			ft.syncs = append(ft.syncs, string(b))
-			if ft.onSync != nil {
-				ft.onSync()
+			if ft.syncing != nil {
+				ft.syncing()
 			}
 			nr := ft.row
 			nr.ID = 701
@@ -319,6 +323,24 @@ func TestCheckSyncsOffset(t *testing.T) {
 	}
 }
 
+// A stop or the time limit during the Sync call doesn't lose what HolyArrs
+// did: the sync is recorded as this plugin's.
+func TestCheckStoppedWhileSyncing(t *testing.T) {
+	cues := film(21, filmMs)
+	r := newRig(t, newFakeAV(cues, 1, 2500), cues)
+	var got []SyncedRow
+	r.k.synced = func(s SyncedRow) { got = append(got, s) }
+	out := &syncOutcome{}
+	ctx, stop := context.WithCancel(withOutcome(context.Background(), out))
+	r.ft.syncing = func() { stop(); time.Sleep(100 * time.Millisecond) }
+	if err := r.k.check(ctx, r.c, r.loc); err != nil || !out.Synced || out.NowID != 701 {
+		t.Errorf("%v, outcome %+v", err, out)
+	}
+	if len(got) != 1 || got[0].SubtitleID != 701 {
+		t.Errorf("recorded %+v", got)
+	}
+}
+
 // A machine translation is checked and reported, never synced: HolyArrs would
 // not replace it with a person's any more. One an earlier version synced isn't
 // synced once more either.
@@ -410,24 +432,6 @@ func TestSyncDiskErrorTriedAgain(t *testing.T) {
 		if _, err := r.k.ha.Sync(context.Background(), 700, SyncFix{OffsetMS: 1500}); err == nil || stoppedByLimit(context.Background(), err) != again {
 			t.Errorf("%q: %v; tried again should be %v", msg, err, again)
 		}
-	}
-}
-
-// A stop or the time limit during the Sync call doesn't lose what HolyArrs
-// did: the sync is recorded as this plugin's.
-func TestCheckStoppedWhileSyncing(t *testing.T) {
-	cues := film(21, filmMs)
-	r := newRig(t, newFakeAV(cues, 1, 2500), cues)
-	var got []SyncedRow
-	r.k.synced = func(s SyncedRow) { got = append(got, s) }
-	out := &syncOutcome{}
-	ctx, stop := context.WithCancel(withOutcome(context.Background(), out))
-	r.ft.onSync = func() { stop(); time.Sleep(100 * time.Millisecond) }
-	if err := r.k.check(ctx, r.c, r.loc); err != nil || !out.Synced || out.NowID != 701 {
-		t.Errorf("%v, outcome %+v", err, out)
-	}
-	if len(got) != 1 || got[0].SubtitleID != 701 {
-		t.Errorf("recorded %+v", got)
 	}
 }
 
@@ -942,10 +946,11 @@ func TestCheckUnspacedLanguage(t *testing.T) {
 	}
 }
 
-// The first or last window alone hears its lines at another shift. No fix
-// is sent that leaves them a second or more further off than they are, also
-// not one with a frame-rate change. An end that is off already doesn't stop
-// it, and one window in the middle is noise as before.
+// The first or last window alone hears its lines at another shift. Where the
+// fix would leave them a second or more further off than they are, a break
+// beside them keeps them as they are and the rest is fixed; with a frame-rate
+// change, which moves every line, nothing is sent. An end that is off already
+// moves with the rest, and one window in the middle is noise as before.
 func TestCheckOddEnd(t *testing.T) {
 	const ntsc = 25 / (24000.0 / 1001)
 	for _, c := range []struct {
@@ -954,15 +959,17 @@ func TestCheckOddEnd(t *testing.T) {
 		window int
 		off    float64 // what this one hears, with no frame-rate change
 		sync   bool
+		breaks int
 	}{
-		{"the last is right now", 1, 2500, 11, 0, false},
-		{"the first is right now", 1, 2500, 0, 0, false},
-		{"the last 0.7 s off now, 1.8 s after", 1, 2500, 11, 700, false},
-		{"the last 0.8 s off now, 1.7 s after", 1, 2500, 11, 800, true},
-		{"the last 4.5 s off now, 2 s after", 1, 2500, 11, 4500, true},
-		{"one in the middle is right now", 1, 2500, 6, 0, true},
-		{"another frame rate, the last is right now", ntsc, -120, 11, 0, false},
-		{"another frame rate, the first is right now", ntsc, 1500, 0, 0, false},
+		{"the last is right now", 1, 2500, 11, 0, true, 1},
+		{"the first is right now", 1, 2500, 0, 0, true, 1},
+		{"the last 0.7 s off now, 1.8 s after", 1, 2500, 11, 700, true, 1},
+		{"the last 0.85 s off now, 1.65 s after", 1, 2500, 11, 850, true, 1},
+		{"the last 1.1 s off now, 1.4 s after", 1, 2500, 11, 1100, true, 0},
+		{"the last 4.5 s off now, 2 s after", 1, 2500, 11, 4500, true, 0},
+		{"one in the middle is right now", 1, 2500, 6, 0, true, 0},
+		{"another frame rate, the last is right now", ntsc, -120, 11, 0, false, 0},
+		{"another frame rate, the first is right now", ntsc, 1500, 0, 0, false, 0},
 	} {
 		cues := film(39, filmMs)
 		r := newRig(t, newFakeAV(cues, c.k, c.b), cues)
@@ -973,6 +980,27 @@ func TestCheckOddEnd(t *testing.T) {
 		if c.sync {
 			if err != nil || len(r.ft.syncs) != 1 {
 				t.Errorf("%s: %v, %d syncs", c.name, err, len(r.ft.syncs))
+				continue
+			}
+			f := r.syncBody(t)
+			if len(f.Breaks) != c.breaks {
+				t.Errorf("%s: sent %s, want %d breaks", c.name, f, c.breaks)
+			}
+			// Every line a window heard moves by that window's own shift.
+			for i, st := range media.WindowStarts(filmMs) {
+				want := int64(c.b)
+				if c.breaks == 1 && i == c.window {
+					want = 0
+				}
+				for _, cu := range cues {
+					if cu.StartMs < st || cu.StartMs >= st+media.WindowMs-int64(c.b) {
+						continue
+					}
+					if by := fixedAt(f, cu.StartMs) - cu.StartMs; abs64(by-want) > 150 {
+						t.Errorf("%s: sent %s, the line at %s in window %d moves by %+d ms, want %+d", c.name, f, srtStamp(cu.StartMs), i+1, by, want)
+						break
+					}
+				}
 			}
 			continue
 		}

@@ -66,9 +66,12 @@ func TestDecideWordTiming(t *testing.T) {
 		{"DTW words on the grid", []Transcript{onGrid}, wordLeadSec, "dtw by grid 100%"},
 		{"aligned words off it", []Transcript{offGrid}, alignLeadSec, "alignment by grid"},
 		{"F12a: marker and off-grid words", []Transcript{f12a}, 0, "dtw by the server's word_lead_corrected_sec"},
-		{"a partial marker", []Transcript{onGrid, func() Transcript { a := onGrid; a.LeadDone = ptr(0.1); return a }()}, wordLeadSec - 0.1, "word_lead_corrected_sec"},
+		{"turbo's marker, its whole lead", []Transcript{onGrid, func() Transcript { a := onGrid; a.LeadDone = ptr(0.08); return a }()}, 0, "word_lead_corrected_sec"},
+		{"the server's correction turned off", []Transcript{func() Transcript { a := onGrid; a.LeadDone = ptr(0.0); return a }()}, wordLeadSec, "word_lead_corrected_sec"},
 		{"word_timing dtw, no marker", []Transcript{withKind(offGrid, "dtw", nil)}, wordLeadSec, "dtw by the server's word_timing"},
 		{"word_timing dtw with the marker", []Transcript{withKind(f12a, "dtw", ptr(0.17))}, 0, "dtw by the server's word_timing"},
+		{"word_timing dtw with turbo's marker", []Transcript{withKind(offGrid, "dtw", ptr(0.08))}, 0, "dtw by the server's word_timing"},
+		{"word_timing dtw, correction turned off", []Transcript{withKind(offGrid, "dtw", ptr(0.0))}, wordLeadSec, "dtw by the server's word_timing"},
 		{"word_timing align beats the grid", []Transcript{withKind(onGrid, "align", nil)}, alignLeadSec, "align by the server's word_timing"},
 		{"word_timing asr", []Transcript{withKind(onGrid, "asr", nil)}, 0, "asr by"},
 		{"word_timing mixed", []Transcript{withKind(offGrid, "mixed", nil)}, wordLeadSec, "mixed by the server's word_timing"},
@@ -148,9 +151,19 @@ func TestMoveWordsByAnswer(t *testing.T) {
 		t.Error("moveWords changed its argument")
 	}
 	done := mixed
-	done.LeadDone = ptr(0.1)
-	if got := moveWords(done, 0); !near(at(got, 0), 1+wordLeadSec-0.1) || at(got, 1) != 4 {
+	done.LeadDone = ptr(0.08)
+	if got := moveWords(done, 0); at(got, 0) != 1 || at(got, 1) != 4 {
 		t.Errorf("mixed with word_lead_corrected_sec: %+v", got.Segments)
+	}
+	// Each answer goes by its own marker, whatever the check decided: one
+	// from a server before its update has none.
+	before := Transcript{Words: true, WordTiming: ptr("dtw"), Segments: []Segment{seg(1, "")}}
+	after := before
+	after.LeadDone = ptr(0.08)
+	for _, lead := range []float64{0, wordLeadSec} {
+		if b, a := at(moveWords(before, lead), 0), at(moveWords(after, lead), 0); !near(b, 1+wordLeadSec) || a != 1 {
+			t.Errorf("check lead %v: %v without the marker, %v with it", lead, b, a)
+		}
 	}
 	// A mixed answer's align segments move earlier, never before 0.
 	withAlign := Transcript{Words: true, WordTiming: ptr("mixed"), Segments: []Segment{seg(0.05, "align"), seg(4, "align"), seg(7, "dtw")}}
@@ -252,6 +265,35 @@ func TestCheckWordTiming(t *testing.T) {
 		!strings.Contains(dtLog, "word timing: dtw by the server's word_timing; word times moved +0.17 s") ||
 		strings.Count(dtLog, "word timing:") != 1 {
 		t.Errorf("logs:\n%s\n%s", alLog, dtLog)
+	}
+}
+
+// A turbo server that added its model's 0.08 s to the words: they are where
+// the speech is, so the two limits count from there. Lines 0.6 s before the
+// speech are left alone (0.65 s), ones 0.33 s after it are moved (0.3 s).
+func TestCheckServerLead(t *testing.T) {
+	cues := film(11, filmMs)
+	for _, off := range []float64{600, -330} {
+		av := newFakeAV(cues, 1, off)
+		for at, tr := range av.heard {
+			tr.WordTiming, tr.LeadDone = ptr("dtw"), ptr(0.08)
+			av.heard[at] = tr
+		}
+		r := newRig(t, av, cues)
+		err := r.run()
+		if off > 0 {
+			if err == nil || !strings.Contains(err.Error(), "already in sync") {
+				t.Errorf("%+.0f ms: %v\n%s", off, err, r.log)
+			}
+			r.noSync(t)
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%+.0f ms: %v\n%s", off, err, r.log)
+		}
+		if got := r.syncBody(t).OffsetMS; got < -350 || got > -310 {
+			t.Errorf("%+.0f ms: moved %d ms", off, got)
+		}
 	}
 }
 

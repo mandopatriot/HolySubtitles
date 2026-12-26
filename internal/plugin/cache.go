@@ -86,8 +86,9 @@ func madeID(fileID int64, key string) string {
 // madeTiming names how word times are read: wordLeadSec for every answer
 // in 1.4.1; since 1.4.2 decided once per make by decideWordTiming, on the
 // first chunk that can tell, and kept for the rest; since 1.4.3 aligned
-// words also move alignLeadSec earlier.
-const madeTiming = "word-timing-3"
+// words also move alignLeadSec earlier; now words whose server added its
+// model's lead aren't moved any further (dtwLead).
+const madeTiming = "word-timing-4"
 
 // madeCuts names how the chunks are joined: before "cuts-2" every chunk was
 // 90 s and lines at the cuts could be lost.

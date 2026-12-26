@@ -147,6 +147,7 @@ func (l *statusLog) recent() ([]syncEntry, []makeEntry) {
 type syncOutcome struct {
 	Fix         SyncFix
 	Unconfirmed int
+	Unsure      string // lines the fix may have moved wrong (openingUnsure)
 	Synced      bool
 	NowID       int64 // the subtitle's id after the sync
 	CheckOnly   bool
@@ -196,7 +197,7 @@ func syncEntryFor(c Candidate, o *syncOutcome, err error, at time.Time) syncEntr
 	}
 	if e.Outcome == "synced" || e.Outcome == "would sync" {
 		e.OffsetMs, e.FromFPS, e.ToFPS = o.Fix.OffsetMS, o.Fix.FromFPS, o.Fix.ToFPS
-		e.Breaks, e.Unconfirmed = len(o.Fix.Breaks), o.Unconfirmed
+		e.Breaks, e.Unconfirmed, e.Note = len(o.Fix.Breaks), o.Unconfirmed, o.Unsure
 	}
 	return e
 }

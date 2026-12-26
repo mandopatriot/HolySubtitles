@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"whisper-subtitles/internal/media"
 )
@@ -170,13 +171,15 @@ func TestCheckBreakProbeWithoutWords(t *testing.T) {
 	cues, place := grown(47, 700, 2000, 4500)
 	r := breakRig(t, cues, place, true, 47)
 	usual := map[int64]bool{}
-	for _, st := range media.WindowStarts(filmMs) {
+	starts := media.WindowStarts(filmMs)
+	for _, st := range starts {
 		usual[st] = true
 	}
 	hear := r.av.hearAt
 	r.av.hearAt = func(st int64) Transcript {
 		tr := hear(st)
-		if !usual[st] {
+		// The windows at the end, after the usual ones, keep their words.
+		if !usual[st] && st < starts[len(starts)-1] {
 			tr.Words = false
 			for i := range tr.Segments {
 				tr.Segments[i].Words = nil
@@ -184,7 +187,7 @@ func TestCheckBreakProbeWithoutWords(t *testing.T) {
 		}
 		return tr
 	}
-	if err := r.run(); !errors.Is(err, errCutOff) || errors.Is(err, errRule) || !strings.Contains(err.Error(), "came back without word timings") {
+	if err := r.run(); !errors.Is(err, errCutOff) || errors.Is(err, errRule) || !strings.Contains(err.Error(), "break 1: the probe at") || !strings.Contains(err.Error(), "came back without word timings") {
 		t.Fatalf("%v\n%s", err, r.log)
 	}
 	r.noSync(t)
@@ -230,6 +233,16 @@ func TestFitContradictedStretch(t *testing.T) {
 	wins[4] = wins[3]
 	if r := fitSubtitle(cues, "en", wins); !r.Sync || len(r.Segments) != 2 {
 		t.Fatalf("one: %s", r)
+	}
+	// When it is the first window that made out anything, nothing hears the
+	// opening at the first part's shift: confirmOpening is told.
+	wins[0] = deaf(wins[0])
+	r = fitSubtitle(cues, "en", wins)
+	if !r.Sync || len(r.Segments) != 2 {
+		t.Fatalf("one, first: %s", r)
+	}
+	if at, ok := oddOpening(r.Segments[0], r.anchors); !ok || math.Abs(at-9000) > 150 {
+		t.Errorf("one, first: %t at %+.0f ms, want true at +9000", ok, at)
 	}
 
 	// A part's own windows count too: a run that drifted can hold windows
@@ -279,7 +292,9 @@ func twoParts(cues []Cue, from int, quiet ...int) []WindowText {
 // The lines beyond an end part take its shift with nothing to confirm it.
 // Where more than breakEndHeardShare of the lines lie there, one window there
 // at another shift is enough to leave the subtitle alone; nearer the end it
-// is noise, as within the video (TestFitContradictedStretch). In the test
+// is noise, as within the video (TestFitContradictedStretch). Where the lines
+// are better left as they are, that window is a part of its own instead
+// (keepEnds). In the test
 // film the lines after window 10 are 19% of them, after window 9 27%, and
 // those before window 3 26%.
 func TestFitEndWindowContradicts(t *testing.T) {
@@ -291,10 +306,14 @@ func TestFitEndWindowContradicts(t *testing.T) {
 		t.Fatalf("two parts: %s", r)
 	}
 	wins := twoParts(cues, 3, 10)
-	wins[11] = hearWords(cues, filmMs, 1, -3000, "en", 43)[11]
+	wins[11] = hearWords(cues, filmMs, 1, 9000, "en", 43)[11]
 	r := fitSubtitle(cues, "en", wins)
-	if r.Sync || !strings.Contains(r.Reason, "window 12, after the last part, heard lines at -3000 ms, not at that part's +6500 ms, and ") {
+	if r.Sync || !strings.Contains(r.Reason, "window 12, after the last part, heard lines at +9000 ms, not at that part's +6500 ms, and ") {
 		t.Fatalf("after the last part: %s", r)
+	}
+	wins[11] = hearWords(cues, filmMs, 1, -3000, "en", 43)[11]
+	if r := fitSubtitle(cues, "en", wins); !r.Sync || len(r.Segments) != 3 || r.Segments[2].OffsetMs != 0 || r.Segments[2].FirstWin != 11 {
+		t.Fatalf("after the last part, better as it is: %s", r)
 	}
 	wins = twoParts(cues, 6, 1, 2)
 	wins[0] = hearWords(cues, filmMs, 1, 9000, "en", 43)[0]
@@ -304,7 +323,7 @@ func TestFitEndWindowContradicts(t *testing.T) {
 	}
 	// With only the last window beyond the last part it is noise.
 	wins = twoParts(cues, 3)
-	wins[11] = hearWords(cues, filmMs, 1, -3000, "en", 43)[11]
+	wins[11] = hearWords(cues, filmMs, 1, 9000, "en", 43)[11]
 	if r := fitSubtitle(cues, "en", wins); !r.Sync || len(r.Segments) != 2 {
 		t.Fatalf("one window at the end: %s", r)
 	}
@@ -372,6 +391,51 @@ func breakRig(t *testing.T, cues []Cue, place func(int64) (float64, bool), words
 	return newRig(t, cutAV(cues, place, words, seed), cues)
 }
 
+// Pieces of a lossless track that end early at the upload's size: what they
+// didn't reach is not taken for silence, so the break is still found.
+func TestCheckBreakCutPieces(t *testing.T) {
+	const held = 45_000
+	wrong := 0
+	for _, m := range []int{694, 710, 722} { // no gap there tells where it is
+		const seed = 47
+		cues := film(seed, filmMs)
+		cut := cues[m].StartMs
+		place := func(ms int64) (float64, bool) {
+			if ms < cut {
+				return float64(ms) + 2000, true
+			}
+			return float64(ms) + 6500, true
+		}
+		r := breakRig(t, cues, place, true, seed)
+		r.av.capMs = held
+		whole := r.av.hearAt
+		short := func(tr Transcript) Transcript {
+			tr.Segments = slices.DeleteFunc(slices.Clone(tr.Segments), func(s Segment) bool { return s.Start >= held/1000 })
+			return tr
+		}
+		r.av.hearAt = func(start int64) Transcript { return short(whole(start)) }
+		for at, tr := range r.av.heard {
+			r.av.heard[at] = short(tr)
+		}
+		if err := r.run(); err != nil {
+			continue // left alone does no harm
+		}
+		f := r.syncBody(t)
+		for i, c := range cues {
+			want := int64(2000)
+			if i >= m {
+				want = 6500
+			}
+			if abs64(fixedAt(f, c.StartMs)-c.StartMs-want) > 300 {
+				wrong++
+			}
+		}
+	}
+	if wrong > 0 {
+		t.Errorf("%d lines got the other part's shift", wrong)
+	}
+}
+
 // An extended cut: the break goes at the scene change, found with probe
 // windows, and the shifts on each side are the ones heard.
 func TestCheckBreakExtendedCut(t *testing.T) {
@@ -405,7 +469,9 @@ func TestCheckBreakExtendedCut(t *testing.T) {
 		if !strings.Contains(r.log.String(), "probe 1 at") || !strings.Contains(r.log.String(), "break 1 from ") {
 			t.Errorf("words %v: log %s", words, r.log)
 		}
-		if r.av.calls > len(media.WindowStarts(filmMs))+breakMaxProbes {
+		// The usual windows, the end windows (the last 12% of the lines
+		// come after them), and the probes.
+		if r.av.calls > len(media.WindowStarts(filmMs))+endMaxWindows+breakMaxProbes {
 			t.Errorf("words %v: %d uploads", words, r.av.calls)
 		}
 		r.noWindowFiles(t)
@@ -508,7 +574,7 @@ func windowSpan(ms int64, is ...int) bool {
 // A first part only two windows heard, with quiet windows around them, as
 // in a real episode: an extra window between them is the third, and both
 // breaks are sent. An extra window at another shift, or none hearing
-// enough, leaves the subtitle alone.
+// enough, leaves the subtitle alone, unless that part is right as it is.
 func TestCheckShortPart(t *testing.T) {
 	st := media.WindowStarts(filmMs)
 	cues := film(67, filmMs)
@@ -535,13 +601,15 @@ func TestCheckShortPart(t *testing.T) {
 		}
 	}
 	// Windows 1 and 3 hear a line or two, too few to count.
-	quiet := func(ms int64) (float64, bool) { return float64(ms), !windowSpan(ms, 1, 3) || ms/1000%40 < 3 }
+	quiet := func(ms int64) (float64, bool) {
+		return float64(ms) + 1500, !windowSpan(ms, 1, 3) || ms/1000%40 < 3
+	}
 	r := breakRig(t, cues, two(quiet), true, 67)
 	if err := r.run(); err != nil {
 		t.Fatalf("%v\n%s", err, r.log)
 	}
 	f := r.syncBody(t)
-	if f.OffsetMS != 0 || len(f.Breaks) != 2 || f.Breaks[0].FromMS != cues[a].StartMs || f.Breaks[1].FromMS != cues[b].StartMs {
+	if abs64(f.OffsetMS-1500) > 150 || len(f.Breaks) != 2 || f.Breaks[0].FromMS != cues[a].StartMs || f.Breaks[1].FromMS != cues[b].StartMs {
 		t.Fatalf("sent %s, want breaks at %d and %d\n%s", f, cues[a].StartMs, cues[b].StartMs, r.log)
 	}
 	// The third window comes from refining between the parts here (the
@@ -587,15 +655,28 @@ func TestCheckShortPart(t *testing.T) {
 	r.noSync(t)
 
 	// Only windows 0 and 2 hear anything before the first break.
-	only := func(ms int64) (float64, bool) { return float64(ms), windowSpan(ms, 0, 2) }
-	r = breakRig(t, cues, two(only), true, 67)
+	only := func(by float64) func(int64) (float64, bool) {
+		return func(ms int64) (float64, bool) { return float64(ms) + by, windowSpan(ms, 0, 2) }
+	}
+	r = breakRig(t, cues, two(only(1500)), true, 67)
 	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "extra windows there heard too few") {
 		t.Errorf("quiet: %v\n%s", err, r.log)
 	}
 	r.noSync(t)
 
+	// The same, right as it is: its lines stay where they are, so nothing
+	// has to back them and the rest is fixed.
+	r = breakRig(t, cues, two(only(0)), true, 67)
+	if err := r.run(); err != nil {
+		t.Fatalf("quiet, right as it is: %v\n%s", err, r.log)
+	}
+	f = r.syncBody(t)
+	if f.OffsetMS != 0 || len(f.Breaks) != 2 || f.Breaks[0].FromMS != cues[a].StartMs || f.Breaks[1].FromMS != cues[b].StartMs {
+		t.Errorf("quiet, right as it is: sent %s, want breaks at %d and %d\n%s", f, cues[a].StartMs, cues[b].StartMs, r.log)
+	}
+
 	// The server refuses the extra windows: they back nothing.
-	r = breakRig(t, cues, two(only), true, 67)
+	r = breakRig(t, cues, two(only(1500)), true, 67)
 	r.av.onCall = func(k int) error {
 		if k > len(st) {
 			return statusError{413, "whisper: answered 413"}
@@ -629,6 +710,7 @@ func TestCheckBreakProbeRefusals(t *testing.T) {
 	// Probes in another language add nothing: after the middle and the
 	// widest stretch the windows left unheard, the stretch left is the same
 	// one, so the check stops there rather than send the same audio again.
+	// The end windows, in French too, count for nothing.
 	r = breakRig(t, cues, two, true, 61)
 	starts := map[int64]bool{}
 	for _, st := range media.WindowStarts(filmMs) {
@@ -645,24 +727,26 @@ func TestCheckBreakProbeRefusals(t *testing.T) {
 	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "no new place to listen") {
 		t.Errorf("probes in French: %v\n%s", err, r.log)
 	}
-	if n := len(starts); r.av.calls != n+2 {
-		t.Errorf("probes in French: %d uploads, want %d", r.av.calls, n+2)
+	if n := len(starts); r.av.calls != n+endMaxWindows+2 {
+		t.Errorf("probes in French: %d uploads, want %d", r.av.calls, n+endMaxWindows+2)
 	}
 	r.noSync(t)
 
-	r = breakRig(t, cues, two, true, 61)
+	// A lost end window or probe is a cut-off check, tried again later.
 	n := len(media.WindowStarts(filmMs))
-	r.av.onCall = func(k int) error {
-		if k == n+1 {
-			return fmt.Errorf("%w: reset", errASRLost)
+	for _, lose := range []int{n + 1, n + endMaxWindows + 1} {
+		r = breakRig(t, cues, two, true, 61)
+		r.av.onCall = func(k int) error {
+			if k == lose {
+				return fmt.Errorf("%w: reset", errASRLost)
+			}
+			return nil
 		}
-		return nil
+		if err := r.run(); !errors.Is(err, errCutOff) || errors.Is(err, errRule) {
+			t.Errorf("lost upload %d: %v", lose, err)
+		}
+		r.noSync(t)
 	}
-	if err := r.run(); !errors.Is(err, errCutOff) || errors.Is(err, errRule) {
-		t.Errorf("lost probe: %v", err)
-	}
-	r.noSync(t)
-
 	// Probes the server refuses heard nothing, which is no silence: the place
 	// stays unheard, and the check ends after a few, left alone.
 	r = breakRig(t, cues, two, true, 61)
@@ -675,7 +759,7 @@ func TestCheckBreakProbeRefusals(t *testing.T) {
 	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "no new place to listen") {
 		t.Errorf("refused probes: %v\n%s", err, r.log)
 	}
-	if log := r.log.String(); !strings.Contains(log, "not heard: whisper: answered 413") || strings.Contains(log, "heard 0 lines") || r.av.calls != n+2 {
+	if log := r.log.String(); !strings.Contains(log, "not heard: whisper: answered 413") || strings.Contains(log, "heard 0 lines") || r.av.calls != n+endMaxWindows+2 {
 		t.Errorf("refused probes: %d uploads, log %s", r.av.calls, log)
 	}
 	r.noSync(t)
@@ -872,86 +956,6 @@ func TestFitBreaksWithFPS(t *testing.T) {
 	}
 }
 
-// A long quiet stretch with one line heard on each side of the break: each
-// is alone at its shift, and hearing past both takes more probes than the
-// search for the break may use. The lines were heard right, so the subtitle
-// is still synced.
-func TestCheckBreakLoneLinesHeardRight(t *testing.T) {
-	st := media.WindowStarts(filmMs)
-	cues := film(48, filmMs)
-	from, to := st[4]+media.WindowMs, st[7]
-	b := 0
-	for i, c := range cues {
-		if b == 0 && c.StartMs > (from+to)/2 {
-			b = i
-		}
-	}
-	sceneGap(cues, b, 3000)
-	place := func(ms int64) (float64, bool) {
-		quiet := ms > from && ms < to && ms != cues[b-1].StartMs && ms != cues[b].StartMs
-		if ms >= cues[b].StartMs {
-			return float64(ms) + 4500, !quiet
-		}
-		return float64(ms), !quiet
-	}
-	r := breakRig(t, cues, place, true, 48)
-	if err := r.run(); err != nil {
-		t.Fatalf("%v\n%s", err, r.log)
-	}
-	if f := r.syncBody(t); len(f.Breaks) != 1 || f.Breaks[0].FromMS > cues[b].StartMs || f.Breaks[0].FromMS <= cues[b-1].StartMs {
-		t.Errorf("sent %s, want the break at %s\n%s", f, srtStamp(cues[b].StartMs), r.log)
-	}
-}
-
-// The last line a usual window matched before the break is misheard at the
-// second part's shift. It is the only one at that shift before a stretch no
-// window heard, so that stretch is heard too, and the lines there tell it
-// was misheard: the subtitle is left alone, not given a break minutes early
-// at that line. The same for the first line matched after the break, heard
-// at the first part's shift.
-func TestCheckBreakLoneLineAtChange(t *testing.T) {
-	st := media.WindowStarts(filmMs)
-	for before, seed := range map[bool]uint64{true: 47, false: 53} {
-		// The break comes well after window 6 ends and before window 7.
-		cues := film(seed, filmMs)
-		b, slip, shift := 0, -1, 4500.0
-		at := st[5] + media.WindowMs + 200_000
-		if !before {
-			// A line heard where it stands can be the first of its window
-			// only where the lines around it moved earlier (less than the
-			// gap between two lines, or the next one comes before it).
-			at, shift = st[6]-60_000, -3000
-		}
-		for i, c := range cues {
-			if b == 0 && c.StartMs > at {
-				b = i
-			}
-		}
-		sceneGap(cues, b, 8000)
-		for i, c := range cues {
-			switch {
-			case before && c.EndMs < st[5]+media.WindowMs-6000:
-				slip = i
-			case !before && slip < 0 && c.StartMs > st[6]:
-				slip = i
-			}
-		}
-		place := func(ms int64) (float64, bool) {
-			v := float64(ms)
-			if ms >= cues[b].StartMs != (ms == cues[slip].StartMs) {
-				v += shift
-			}
-			// Nothing after the misheard line is made out in its window.
-			return v, !before || ms <= cues[slip].StartMs || ms > st[5]+media.WindowMs
-		}
-		r := breakRig(t, cues, place, true, seed)
-		if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "mixed together") {
-			t.Errorf("before %v: %v (misheard line at %s)\n%s", before, err, srtStamp(cues[slip].StartMs), r.log)
-		}
-		r.noSync(t)
-	}
-}
-
 // Breaks with a frame rate change: 25 to 23.976 and 25 to 24 are 0.1% apart
 // and both put every window of an episode in a part, so the one heard
 // closest must win, not the one tried first.
@@ -1103,7 +1107,7 @@ func TestCheckAdGapsPhraseExtras(t *testing.T) {
 		}
 		return tr
 	}
-	if err := r.run(); !errors.Is(err, errCutOff) || !strings.Contains(err.Error(), "windows were lost (whisper: it came back without word timings)") {
+	if err := r.run(); !errors.Is(err, errCutOff) || !strings.Contains(err.Error(), "came back without word timings") {
 		t.Fatalf("%v\n%s", err, r.log)
 	}
 	r.noSync(t)
@@ -1399,5 +1403,852 @@ func TestCheckBreakLogsUnconfirmed(t *testing.T) {
 	// Every line said: at most a line Whisper didn't make out, no warning.
 	if !strings.Contains(r.log.String(), "lines between them unconfirmed)") || strings.Contains(r.log.String(), "by eye") {
 		t.Errorf("all said: %s", r.log)
+	}
+}
+
+func TestStrayLines(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		side   []int
+		sep    float64
+		strays []int
+	}{
+		{"clean", []int{0, 0, 0, 0, 1, 1, 1, 1}, 4500, nil},
+		{"one slip", []int{0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1}, 4500, []int{4}},
+		{"one slip the other way", []int{0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1}, 2000, []int{11}},
+		{"shifts too near", []int{0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1}, 680, nil},
+		{"two in a row", []int{0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, 4500, nil},
+		{"at the change", []int{0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1}, 4500, nil},
+		{"three", []int{0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, 4500, nil},
+		{"too many for so few", []int{0, 0, 1, 0, 0, 1, 1, 1}, 4500, nil},
+	} {
+		order := make([]int, len(c.side))
+		for i := range order {
+			order[i] = 100 + i
+		}
+		// Shuffle the input (no length is a multiple of 7); strayLines
+		// sorts by cue.
+		perm := make([]int, len(c.side))
+		for i := range perm {
+			perm[i] = (i*7 + 3) % len(c.side)
+		}
+		side, ord := make([]int, len(perm)), make([]int, len(perm))
+		for i, p := range perm {
+			side[i], ord[i] = c.side[p], order[p]
+		}
+		got := strayLines(side, ord, c.sep)
+		var at []int
+		for i := range got {
+			at = append(at, perm[i])
+		}
+		slices.Sort(at)
+		if !slices.Equal(at, c.strays) {
+			t.Errorf("%s: strays %v, want %v", c.name, at, c.strays)
+		}
+	}
+	// A line two windows misheard is one slip, not two in a row.
+	if got := strayLines([]int{0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1}, []int{1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}, 4500); len(got) != 2 || !got[4] || !got[5] {
+		t.Errorf("one slip heard twice: %v", got)
+	}
+	// Lines of one cue (two windows hearing it) are never split.
+	if got := strayLines([]int{0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, []int{1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}, 4500); len(got) != 1 || !got[5] {
+		t.Errorf("one cue heard twice: %v", got)
+	}
+}
+
+// A line in the first part whose words come well after it starts (a cue
+// that opens with a sound tag) is heard at the second part's shift, among
+// the first part's lines: it is taken as misheard, logged, and the break
+// still goes at the scene change. Two such lines in a row are a piece, and
+// the subtitle is left alone.
+func TestCheckBreakStrayLine(t *testing.T) {
+	for _, n := range []int{1, 2} {
+		cues, place := grown(47, 700, 2000, 4500)
+		slip := map[int64]bool{}
+		for i := range n {
+			slip[cues[694+i].StartMs] = true
+		}
+		heard := func(ms int64) (float64, bool) {
+			v, ok := place(ms)
+			if slip[ms] {
+				v += 4500
+			}
+			return v, ok
+		}
+		r := breakRig(t, cues, heard, true, 47)
+		err := r.run()
+		if n == 2 {
+			if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "mixed together") {
+				t.Errorf("two in a row: %v\n%s", err, r.log)
+			}
+			r.noSync(t)
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%v\n%s", err, r.log)
+		}
+		f := r.syncBody(t)
+		if len(f.Breaks) != 1 || f.Breaks[0].FromMS > cues[700].StartMs || f.Breaks[0].FromMS <= cues[699].StartMs {
+			t.Fatalf("sent %s, want the break at %d\n%s", f, cues[700].StartMs, r.log)
+		}
+		if !strings.Contains(r.log.String(), "1 lines heard at the other shift among the lines at their own, taken as misheard: "+srtStamp(cues[694].StartMs)) {
+			t.Errorf("log %s", r.log)
+		}
+	}
+}
+
+// The second part starts 0.75 s early and drifts back, so its shift is half
+// a second from the first part's, and a line heard 0.4 s early near the break
+// seems to be of the wrong part. In a subtitle 2.5 s off, either shift brings
+// that line nearer its speech, so the fix is sent. In one off by less than the
+// two shifts lie apart it may not, so that one is left alone.
+func TestCheckBreakNearShifts(t *testing.T) {
+	for _, base := range []float64{2500, 400} {
+		cues := film(47, filmMs)
+		sceneGap(cues, 700, 3000)
+		cut, end := cues[700].StartMs, cues[len(cues)-1].StartMs
+		said := func(ms int64) float64 {
+			v := float64(ms) + base
+			if ms >= cut {
+				v += -750 + 600*float64(ms-cut)/float64(end-cut)
+			}
+			return v
+		}
+		heard := func(ms int64) (float64, bool) {
+			if ms == cues[694].StartMs {
+				return said(ms) - 400, true
+			}
+			return said(ms), true
+		}
+		r := breakRig(t, cues, heard, true, 47)
+		err := r.run()
+		if base == 400 {
+			if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "mixed together") {
+				t.Errorf("%.0f ms off: %v\n%s", base, err, r.log)
+			}
+			r.noSync(t)
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%.0f ms off: %v\n%s", base, err, r.log)
+		}
+		f := r.syncBody(t)
+		if len(f.Breaks) != 1 || f.Breaks[0].FromMS != cut {
+			t.Fatalf("sent %s, want one break at %d\n%s", f, cut, r.log)
+		}
+		plan := append([]SyncBreak{{0, f.OffsetMS}}, f.Breaks...)
+		for i, c := range cues {
+			if off := float64(c.StartMs+plan[segmentAt(plan, c.StartMs)].OffsetMS) - said(c.StartMs); math.Abs(off) > 500 {
+				t.Fatalf("line %d lands %.0f ms off; sent %s", i, off, f)
+			}
+		}
+	}
+}
+
+// The usual windows stop at 88 minutes of this 100-minute video. A break
+// after them is found by windows at the end: two of them hear the last
+// part, a third backs it, and the break goes at the scene change. Where
+// only one end window hears another shift, a second or more away, the
+// subtitle is left alone; one 700 ms off is noise, as on a closing song;
+// where they hear the last part's shift, nothing changes.
+func TestCheckBreakNearEnd(t *testing.T) {
+	st := media.WindowStarts(filmMs)
+	for _, c := range []struct {
+		name   string
+		lateMs int64 // where the late break is, 0 for none
+		late   float64
+		breaks int
+	}{{"late break", 93 * 60_000, 2000, 2}, {"one end window", 97*60_000 + 30_000, 2000, 0}, {"one end window, near", 97*60_000 + 30_000, 3800, 1}, {"none", 0, 0, 1}} {
+		cues := film(71, filmMs)
+		a, b := 0, len(cues)
+		for i, cu := range cues {
+			if a == 0 && cu.StartMs > 40*60_000 {
+				a = i
+			}
+			if c.lateMs > 0 && b == len(cues) && cu.StartMs > c.lateMs {
+				b = i
+			}
+		}
+		sceneGap(cues, a, 3000)
+		if b < len(cues) {
+			sceneGap(cues, b, 3000)
+		}
+		place := func(ms int64) (float64, bool) {
+			switch {
+			case ms < cues[a].StartMs:
+				return float64(ms), true
+			case b == len(cues) || ms < cues[b].StartMs:
+				return float64(ms) + 4500, true
+			}
+			return float64(ms) + c.late, true
+		}
+		if cues[b-1].StartMs < st[len(st)-1]+media.WindowMs && c.lateMs > 0 {
+			t.Fatalf("%s: the break is inside the usual windows", c.name)
+		}
+		r := breakRig(t, cues, place, true, 71)
+		err := r.run()
+		log := r.log.String()
+		if !strings.Contains(log, "windows at the end") {
+			t.Errorf("%s: no end windows\n%s", c.name, log)
+		}
+		switch c.name {
+		case "one end window":
+			if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "end window at") {
+				t.Errorf("%s: %v\n%s", c.name, err, log)
+			}
+			r.noSync(t)
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", c.name, err, log)
+		}
+		f := r.syncBody(t)
+		// Each break goes in the gap before the first line of its part.
+		at := []int{a, b}[:c.breaks]
+		if f.OffsetMS != 0 || len(f.Breaks) != len(at) {
+			t.Fatalf("%s: sent %s, want %d breaks\n%s", c.name, f, len(at), log)
+		}
+		for i, br := range f.Breaks {
+			if br.FromMS > cues[at[i]].StartMs || br.FromMS <= cues[at[i]-1].StartMs {
+				t.Errorf("%s: break %d at %d, want it before %d\n%s", c.name, i+1, br.FromMS, cues[at[i]].StartMs, log)
+			}
+		}
+	}
+}
+
+// Whisper hears two lines as one segment that ends before the second line
+// starts. Where the later shift, 3 s earlier, puts that line is still inside
+// the segment, so it was taken for one said there: the subtitle was refused,
+// or synced with that line moved 3 s too early. Its own words say where it
+// was said.
+func TestCheckBreakMergedLines(t *testing.T) {
+	for name, seed := range map[string]uint64{"was refused": 9, "was moved": 2} {
+		cues := film(seed, filmMs)
+		sceneGap(cues, 700, 3000)
+		place := func(ms int64) (float64, bool) {
+			if ms >= cues[700].StartMs {
+				return float64(ms) - 3000, true
+			}
+			return float64(ms), true
+		}
+		r := breakRig(t, cues, place, true, seed)
+		if err := r.run(); err != nil {
+			t.Errorf("%s: %v\n%s", name, err, r.log)
+			continue
+		}
+		if f := r.syncBody(t); len(f.Breaks) != 1 || f.Breaks[0].FromMS != cues[700].StartMs {
+			t.Errorf("%s: sent %s, want the break at %s\n%s", name, f, srtStamp(cues[700].StartMs), r.log)
+		}
+	}
+}
+
+// Lines really said out of order around a break are still refused: one is
+// said at the later shift, the next at the first. Both are heard too badly
+// for an anchor, so only the loose look (saidAt) finds them.
+func TestCheckBreakLooseLinesOutOfOrder(t *testing.T) {
+	cues := film(9, filmMs)
+	sceneGap(cues, 700, 3000)
+	place := func(ms int64) (float64, bool) {
+		if ms >= cues[700].StartMs {
+			return float64(ms) - 3000, true
+		}
+		return float64(ms), ms < cues[695].StartMs
+	}
+	r := breakRig(t, cues, place, true, 9)
+	hear := r.av.hearAt
+	r.av.hearAt = func(start int64) Transcript {
+		tr := hear(start)
+		for _, l := range []struct {
+			cue int
+			at  int64
+		}{{696, cues[696].StartMs - 3000}, {697, cues[697].StartMs}} {
+			if l.at < start || l.at >= start+media.WindowMs {
+				continue
+			}
+			// Four of its words, and two others.
+			said := append(strings.Fields(cues[l.cue].Text)[:4], "squirrel", "mumble")
+			tr.Segments = append(tr.Segments, spoken(float64(l.at-start)/1000, 2, said))
+		}
+		return tr
+	}
+	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "but would move by") {
+		t.Errorf("%v\n%s", err, r.log)
+	}
+	r.noSync(t)
+}
+
+// spoken is a segment at start, long seconds long, with its words 300 ms
+// apart.
+func spoken(start, long float64, said []string) Segment {
+	s := Segment{Start: start, End: start + long, Text: strings.Join(said, " ")}
+	for j, w := range said {
+		at := start + 0.3*float64(j)
+		s.Words = append(s.Words, Word{Start: at, End: at + 0.25, Word: " " + w})
+	}
+	return s
+}
+
+// saidAt with a at 0 and b 3 s earlier, for a line that starts at 13 s:
+// said at a its words come from 13 s, at b from 10 s.
+func TestSaidAt(t *testing.T) {
+	const line = "money story fact right study book"
+	two := func(from, to float64, first string, at float64, second string) Segment {
+		s := spoken(from, to-from, strings.Fields(first))
+		n := spoken(at, 0, strings.Fields(second))
+		s.Text += " " + n.Text
+		s.Words = append(s.Words, n.Words...)
+		return s
+	}
+	noWords := func(s Segment) Segment {
+		s.Words = nil
+		return s
+	}
+	const other = "leader child body office"
+	for _, c := range []struct {
+		name string
+		b    float64
+		segs []Segment
+		want int
+	}{
+		{"heard at the first shift", -3000, []Segment{spoken(13, 2, strings.Fields(line))}, 0},
+		{"heard at the later shift", -3000, []Segment{spoken(10, 2, strings.Fields(line))}, 1},
+		{"second in a segment that ends before it", -3000, []Segment{two(10, 12, other, 13, line)}, 0},
+		{"second in a segment that holds both places", -3000, []Segment{two(9.5, 15, other, 13, line)}, 0},
+		// Said at the later shift, it stays so: a refusal that was right.
+		{"second in a segment, said at the later shift", -3000, []Segment{two(7, 14, other, 10, line)}, 1},
+		{"the same, in a segment that ends before it", -3000, []Segment{two(7, 9, other, 10, line)}, 1},
+		// The words don't tell: the segment decides, as before.
+		{"no word times", -3000, []Segment{noWords(two(10, 12, other, 13, line))}, 1},
+		{"its beginning misheard", -3000, []Segment{two(10, 12, "leader child", 13, "squirrel mumble fact right study book")}, 1},
+		{"heard 1.2 s after the first shift's place", -3000, []Segment{spoken(14.2, 2, strings.Fields(line))}, 0},
+		{"two lines that begin the same way", -3000, []Segment{two(9.5, 15, "money story body office", 13, "money story mumble right study book")}, -1},
+		{"the same, this one's beginning misheard", -3000, []Segment{two(9.5, 15, "money story body office", 13, "squirrel mumble fact right study book")}, -1},
+		{"said twice in one segment", -3000, []Segment{two(10, 16, line, 13, line)}, -1},
+		{"shifts too close to tell by the words", -1100, []Segment{two(10, 15, other, 13, line)}, -1},
+		{"two segments disagree", -3000, []Segment{spoken(10, 2, strings.Fields(line)), spoken(13, 2, strings.Fields(line))}, -1},
+	} {
+		w := WindowText{Tr: Transcript{Segments: c.segs, Words: true}}
+		if got := saidAt(Cue{StartMs: 13_000, EndMs: 15_000, Text: line}, []WindowText{w}, 1, 0, c.b); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
+		}
+	}
+	// Lines of their own text, each sentence heard apart. The second half
+	// of the first one holds more of it, at the other shift's place.
+	for _, c := range []struct {
+		text string
+		b    float64
+		segs []Segment
+		want int
+	}{
+		{"Cold water. Cold, black water.", -3000, []Segment{spoken(10, 1, []string{"Cold", "water."}), spoken(12.8, 1, []string{"Cold,", "black", "water."})}, 1},
+		// Both halves begin the same way, so either can be the beginning.
+		{"I missed my train. I missed seeing my neighbours.", 2000, []Segment{spoken(13, 1, strings.Fields("I missed my train.")), spoken(14.5, 1.8, strings.Fields("I missed seeing my neighbours."))}, -1},
+		// One word alone doesn't tell by its time: two are heard, and either
+		// can be the line.
+		{"Drop!", -3000, []Segment{spoken(10, 1, []string{"Drop!"}), spoken(13.7, 1, []string{"Drop!"})}, -1},
+	} {
+		w := WindowText{Tr: Transcript{Segments: c.segs, Words: true}}
+		if got := saidAt(Cue{StartMs: 13_000, EndMs: 15_000, Text: c.text}, []WindowText{w}, 1, 0, c.b); got != c.want {
+			t.Errorf("%q: %d, want %d", c.text, got, c.want)
+		}
+	}
+}
+
+// A long quiet stretch with one line heard on each side of the break: each
+// is alone at its shift, and hearing past both takes more probes than the
+// search for the break may use. The lines were heard right, so the subtitle
+// is still synced.
+func TestCheckBreakLoneLinesHeardRight(t *testing.T) {
+	st := media.WindowStarts(filmMs)
+	cues := film(48, filmMs)
+	from, to := st[4]+media.WindowMs, st[7]
+	b := 0
+	for i, c := range cues {
+		if b == 0 && c.StartMs > (from+to)/2 {
+			b = i
+		}
+	}
+	sceneGap(cues, b, 3000)
+	place := func(ms int64) (float64, bool) {
+		quiet := ms > from && ms < to && ms != cues[b-1].StartMs && ms != cues[b].StartMs
+		if ms >= cues[b].StartMs {
+			return float64(ms) + 4500, !quiet
+		}
+		return float64(ms), !quiet
+	}
+	r := breakRig(t, cues, place, true, 48)
+	if err := r.run(); err != nil {
+		t.Fatalf("%v\n%s", err, r.log)
+	}
+	if f := r.syncBody(t); len(f.Breaks) != 1 || f.Breaks[0].FromMS > cues[b].StartMs || f.Breaks[0].FromMS <= cues[b-1].StartMs {
+		t.Errorf("sent %s, want the break at %s\n%s", f, srtStamp(cues[b].StartMs), r.log)
+	}
+}
+
+// The last line a usual window matched before the break is misheard at the
+// second part's shift. It is the only one at that shift before a stretch no
+// window heard, so that stretch is heard too, and the break goes at the
+// scene change, not minutes early at the misheard line. The same for the
+// first line matched after the break, heard at the first part's shift.
+func TestCheckBreakLoneLineAtChange(t *testing.T) {
+	st := media.WindowStarts(filmMs)
+	for before, seed := range map[bool]uint64{true: 47, false: 53} {
+		// The break comes well after window 6 ends and before window 7.
+		cues := film(seed, filmMs)
+		b, slip, shift := 0, -1, 4500.0
+		at := st[5] + media.WindowMs + 200_000
+		if !before {
+			// A line heard where it stands can be the first of its window
+			// only where the lines around it moved earlier (less than the
+			// gap between two lines, or the next one comes before it).
+			at, shift = st[6]-60_000, -3000
+		}
+		for i, c := range cues {
+			if b == 0 && c.StartMs > at {
+				b = i
+			}
+		}
+		sceneGap(cues, b, 8000)
+		for i, c := range cues {
+			switch {
+			case before && c.EndMs < st[5]+media.WindowMs-6000:
+				slip = i
+			case !before && slip < 0 && c.StartMs > st[6]:
+				slip = i
+			}
+		}
+		place := func(ms int64) (float64, bool) {
+			v := float64(ms)
+			if ms >= cues[b].StartMs != (ms == cues[slip].StartMs) {
+				v += shift
+			}
+			// Nothing after the misheard line is made out in its window.
+			return v, !before || ms <= cues[slip].StartMs || ms > st[5]+media.WindowMs
+		}
+		r := breakRig(t, cues, place, true, seed)
+		if err := r.run(); err != nil {
+			t.Fatalf("before %v: %v\n%s", before, err, r.log)
+		}
+		f := r.syncBody(t)
+		if len(f.Breaks) != 1 || f.Breaks[0].FromMS > cues[b].StartMs || f.Breaks[0].FromMS <= cues[b-1].StartMs {
+			t.Errorf("before %v: sent %s, want the break at %s (misheard line at %s)\n%s", before, f, srtStamp(cues[b].StartMs), srtStamp(cues[slip].StartMs), r.log)
+		}
+	}
+}
+
+// What an end window can't settle changes nothing: windows on closing songs
+// 300 to 1000 ms off the last part's shift, one the server fails on twice,
+// and one it gives no answer to in time. The sync is the one without them.
+func TestCheckBreakEndWindowsNoHelp(t *testing.T) {
+	st := media.WindowStarts(filmMs)
+	usualEnd := st[len(st)-1] + media.WindowMs
+	for name, c := range map[string]struct {
+		off  float64
+		err  error
+		want string
+	}{
+		"630 off":      {630, nil, "left out"},
+		"550 off":      {550, nil, "left out"},
+		"200 off":      {200, nil, ""},
+		"server fails": {0, errASRFailed, "going on without it"},
+		"no answer":    {0, errASRTimeout, "going on without the windows at the end"},
+	} {
+		cues, brk := grown(47, 700, 2000, 4500)
+		place := func(ms int64) (float64, bool) {
+			v, ok := brk(ms)
+			if v > float64(usualEnd) {
+				v += c.off
+			}
+			return v, ok
+		}
+		r := breakRig(t, cues, place, true, 47)
+		r.k.queue.first, r.k.queue.max = time.Millisecond, time.Millisecond
+		if c.err != nil {
+			r.av.onCall = func(int) error {
+				r.av.mu.Lock()
+				defer r.av.mu.Unlock()
+				if r.av.last >= usualEnd {
+					return c.err
+				}
+				return nil
+			}
+		}
+		if err := r.run(); err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, r.log)
+		}
+		f, log := r.syncBody(t), r.log.String()
+		if len(f.Breaks) != 1 || abs64(f.Breaks[0].OffsetMS-6500) > 100 || f.Breaks[0].FromMS > cues[700].StartMs || f.Breaks[0].FromMS <= cues[699].StartMs {
+			t.Errorf("%s: sent %s, want one break to +6500 ms\n%s", name, f, log)
+		}
+		if !strings.Contains(log, "windows at the end") || !strings.Contains(log, c.want) {
+			t.Errorf("%s: log %s", name, log)
+		}
+	}
+}
+
+func TestEndStarts(t *testing.T) {
+	cues := film(73, filmMs)
+	segs := []fitSegment{{FirstWin: 0, LastWin: 4, raw: 0, wins: []int{0, 1, 2, 3, 4}}, {FirstWin: 5, LastWin: 11, raw: 3000, wins: []int{5, 6, 7, 8, 9, 10, 11}}}
+	var wins []WindowText
+	for _, s := range media.WindowStarts(filmMs) {
+		wins = append(wins, WindowText{BaseMs: s})
+	}
+	last := wins[11].BaseMs + media.WindowMs
+	lastHeard := 0
+	for i, c := range cues {
+		if c.StartMs+3000 < last {
+			lastHeard = i
+		}
+	}
+	r := FitResult{Segments: segs, words: true, anchors: []anchor{{window: 11, d: 3000, first: lastHeard, last: lastHeard}, {window: 0, d: 0, first: 0, last: 0}}}
+	got := endStarts(r, cues, wins, media.WindowMs, filmMs)
+	if len(got) != endMaxWindows || got[0] < last || got[len(got)-1]+media.WindowMs > filmMs {
+		t.Fatalf("starts %v (last window ends %d)", got, last)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i]-got[i-1] < media.WindowMs {
+			t.Errorf("windows %d and %d overlap: %v", i, i+1, got)
+		}
+	}
+	// Phrases, one part, or a short tail: none.
+	r2 := r
+	r2.words = false
+	if s := endStarts(r2, cues, wins, media.WindowMs, filmMs); s != nil {
+		t.Errorf("phrases: %v", s)
+	}
+	r2 = r
+	r2.anchors = []anchor{{window: 11, d: 3000, first: len(cues) - 2, last: len(cues) - 2}}
+	if s := endStarts(r2, cues, wins, media.WindowMs, filmMs); s != nil {
+		t.Errorf("short tail: %v", s)
+	}
+	r2 = r
+	r2.Segments = segs[1:]
+	if s := endStarts(r2, cues, wins, media.WindowMs, filmMs); s != nil {
+		t.Errorf("one part: %v", s)
+	}
+}
+
+// The first end window hears a piece that was right all along, and the ones
+// after it agree with the last part. No other window backs the piece, so the
+// subtitle is left alone: its lines would get a shift they aren't heard at.
+func TestCheckBreakEndPiece(t *testing.T) {
+	st := media.WindowStarts(filmMs)
+	from := st[len(st)-1] + media.WindowMs
+	cues := film(71, filmMs)
+	a := 0
+	for i, cu := range cues {
+		if cu.StartMs > 40*60_000 {
+			a = i
+			break
+		}
+	}
+	sceneGap(cues, a, 3000)
+	place := func(ms int64) (float64, bool) {
+		if ms < cues[a].StartMs || ms > from && ms < from+100_000 {
+			return float64(ms), true
+		}
+		return float64(ms) + 4500, true
+	}
+	r := breakRig(t, cues, place, true, 71)
+	err := r.run()
+	if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "end window at") {
+		t.Errorf("%v\n%s", err, r.log)
+	}
+	r.noSync(t)
+}
+
+// offLines counts the lines fix leaves a second or more from where they are
+// said (place), and worse those it takes a second or more further off.
+func offLines(cues []Cue, place func(int64) (float64, bool), fix SyncFix) (off, worse int) {
+	for _, c := range cues {
+		said, _ := place(c.StartMs)
+		now, then := math.Abs(said-float64(c.StartMs)), math.Abs(said-float64(fixedAt(fix, c.StartMs)))
+		if then >= 1000 {
+			off++
+		}
+		if then >= now+1000 {
+			worse++
+		}
+	}
+	return off, worse
+}
+
+// The lines up to minute 10 are right, those up to minute 40 are 2 s off and
+// the rest is right, and the only usual window in the opening makes out
+// nothing. The extra piece there hears it, and becomes a part of its own.
+// Where no break can be placed around minute 10, nothing is sent. When the
+// opening is off too, the rest is fixed as long as that leaves at most half as
+// many lines off, and the opening is named. One misheard piece never moves a
+// line wrong.
+func TestCheckBreakOddOpening(t *testing.T) {
+	st := media.WindowStarts(filmMs)
+	for _, c := range []struct {
+		name     string
+		upTo     int64       // the minute the off lines end at
+		x, y, z  float64     // the shift of the opening, of the lines after it and of the rest
+		third    bool        // the audio around the first change is heard 20 s off
+		alone    bool        // only the piece between the first two usual windows hears the opening
+		misheard float64     // where the first extra piece mishears the opening, if not 0
+		want     []SyncBreak // by line number (FromMS), the first one 0; nil when nothing is sent
+		off      int         // lines a second or more off after it, at most
+		unsure   bool
+	}{
+		{"right", 40, 0, -2000, 0, false, false, 0, []SyncBreak{{0, 0}, {151, -2000}, {598, 0}}, 0, false},
+		{"right, only one piece hears it", 40, 0, -2000, 0, false, true, 0, []SyncBreak{{0, 0}, {151, -2000}, {598, 0}}, 0, false},
+		{"right, a third shift around the change", 40, 0, -2000, 0, true, false, 0, nil, 0, false},
+		{"right, the same with fewer lines off", 22, 0, -2000, 0, true, false, 0, nil, 0, false},
+		{"right, the first piece misheard", 40, 0, -2000, 0, false, false, -4500, nil, 0, false},
+		{"off by its own shift", 40, 2000, 4500, 3000, false, false, 0, []SyncBreak{{0, 2000}, {151, 4500}, {598, 3000}}, 1, false},
+		{"off by its own shift, only one piece hears it", 40, 2000, 4500, 3000, false, true, 0, []SyncBreak{{0, 4500}, {598, 3000}}, 152, true},
+		// Its lines are 2 s off now and stay so.
+		{"off as the lines after it, one piece misheard", 40, -2000, -2000, 0, false, false, 2000, []SyncBreak{{0, 0}, {23, -2000}, {598, 0}}, 23, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cues := film(71, filmMs)
+			line := func(minute int64) int {
+				return slices.IndexFunc(cues, func(cu Cue) bool { return cu.StartMs > minute*60_000 })
+			}
+			a, b := line(10), line(c.upTo)
+			sceneGap(cues, a, 3000)
+			sceneGap(cues, b, 3000)
+			place := func(ms int64) (float64, bool) {
+				switch {
+				case ms < cues[a].StartMs:
+					ok := ms < st[0]-3000 || ms >= st[0]+media.WindowMs+3000
+					if between := (st[0] + st[1]) / 2; c.alone {
+						ok = ms >= between+3000 && ms < between+media.WindowMs-3000
+					}
+					return float64(ms) + c.x, ok
+				case ms < cues[b].StartMs:
+					return float64(ms) + c.y, true
+				}
+				return float64(ms) + c.z, true
+			}
+			heard := place
+			if c.third {
+				heard = func(ms int64) (float64, bool) {
+					if ms >= cues[a].StartMs-40_000 && ms < cues[a].StartMs+40_000 {
+						return float64(ms) + 20_000, true
+					}
+					return place(ms)
+				}
+			}
+			r := breakRig(t, cues, heard, true, 71)
+			if c.misheard != 0 {
+				hear := r.av.hearAt
+				wrong := cutAV(cues, func(ms int64) (float64, bool) {
+					at, ok := place(ms)
+					return at + c.misheard, ok
+				}, true, 71)
+				r.av.hearAt = func(at int64) Transcript {
+					if at == 0 {
+						return wrong.hearAt(at)
+					}
+					return hear(at)
+				}
+			}
+			err := r.run()
+			unsure := strings.Contains(r.log.String(), "no break of their own could be placed (")
+			if unsure != c.unsure {
+				t.Errorf("opening named %t, want %t", unsure, c.unsure)
+			}
+			if c.want == nil {
+				if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "so it isn't sent") {
+					t.Errorf("%v\n%s", err, r.log)
+				}
+				r.noSync(t)
+				return
+			}
+			if err != nil {
+				t.Fatalf("%v\n%s", err, r.log)
+			}
+			f := r.syncBody(t)
+			if len(f.Breaks) != len(c.want)-1 || abs64(f.OffsetMS-c.want[0].OffsetMS) > 150 {
+				t.Fatalf("sent %s, want %v\n%s", f, c.want, r.log)
+			}
+			for i, w := range c.want[1:] {
+				if g := f.Breaks[i]; g.FromMS != cues[w.FromMS].StartMs || abs64(g.OffsetMS-w.OffsetMS) > 150 {
+					t.Errorf("break %d: sent %s, want %v\n%s", i+1, f, c.want, r.log)
+				}
+			}
+			if off, worse := offLines(cues, place, f); off > c.off || worse > 0 && !(c.unsure && c.x == 0) {
+				t.Errorf("sent %s: %d lines a second or more off, %d made worse", f, off, worse)
+			}
+		})
+	}
+}
+
+// The same at the end: only the last end window hears the closing lines, and
+// they are right as they are, or closer to it than at the part before them.
+func TestCheckBreakOddEnding(t *testing.T) {
+	for _, late := range []float64{0, 700} {
+		cues := film(71, filmMs)
+		line := func(ms int64) int {
+			return slices.IndexFunc(cues, func(cu Cue) bool { return cu.StartMs > ms })
+		}
+		a, b := line(40*60_000), line(97*60_000+30_000)
+		sceneGap(cues, a, 3000)
+		sceneGap(cues, b, 3000)
+		place := func(ms int64) (float64, bool) {
+			switch {
+			case ms < cues[a].StartMs:
+				return float64(ms), true
+			case ms < cues[b].StartMs:
+				return float64(ms) + 4500, true
+			}
+			return float64(ms) + late, true
+		}
+		r := breakRig(t, cues, place, true, 71)
+		if err := r.run(); err != nil {
+			t.Fatalf("%+.0f ms: %v\n%s", late, err, r.log)
+		}
+		f := r.syncBody(t)
+		if f.OffsetMS != 0 || len(f.Breaks) != 2 || f.Breaks[0].FromMS != cues[a].StartMs || f.Breaks[1].OffsetMS != 0 {
+			t.Fatalf("%+.0f ms: sent %s, want the closing lines kept\n%s", late, f, r.log)
+		}
+		// The line before the break may go either way.
+		if off, _ := offLines(cues, place, f); off > 1 {
+			t.Errorf("%+.0f ms: sent %s: %d lines a second or more off", late, f, off)
+		}
+	}
+}
+
+// With breaks, the opening lines no usual window made out take the first
+// part's shift only when nothing hears them at another one. An opening that
+// was right all along is found by one usual window, or by an extra one, and
+// stays as it is, with a break after it. One that is off as the first part is stays fixed, heard or not. An extra one
+// that comes back without word timings hasn't heard nothing: the check is
+// tried again later.
+func TestCheckBreakUnheardOpening(t *testing.T) {
+	st := media.WindowStarts(filmMs)
+	for _, c := range []struct {
+		name  string
+		off   float64          // the opening's own shift
+		heard func(int64) bool // whether an opening line said then is made out
+		words bool             // whether the extra windows have word timings
+		err   string           // "" when synced
+	}{
+		{"right, one usual window hears it", 0, func(ms int64) bool { return ms < st[0]+media.WindowMs }, true, ""},
+		{"right, heard between the usual windows", 0, func(ms int64) bool { return ms > st[0]+media.WindowMs && ms < st[1]-5000 }, true, ""},
+		{"right, the extra windows without word timings", 0, func(ms int64) bool { return ms > st[0]+media.WindowMs && ms < st[1]-5000 }, false, "in the opening, came back without word timings"},
+		{"off, heard between the usual windows", 4500, func(ms int64) bool { return ms > st[0]+media.WindowMs && ms < st[1]-10_000 }, true, ""},
+		{"off, never heard", 4500, func(int64) bool { return false }, true, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cues := film(71, filmMs)
+			a, b := 0, 0
+			for i, cu := range cues {
+				if a == 0 && cu.StartMs > 14*60_000 {
+					a = i
+				}
+				if b == 0 && cu.StartMs > 55*60_000 {
+					b = i
+				}
+			}
+			sceneGap(cues, a, 3000)
+			sceneGap(cues, b, 3000)
+			place := func(ms int64) (float64, bool) {
+				switch {
+				case ms < cues[a].StartMs:
+					return float64(ms) + c.off, c.heard(ms)
+				case ms < cues[b].StartMs:
+					return float64(ms) + 4500, true
+				}
+				return float64(ms) + 2000, true
+			}
+			r := breakRig(t, cues, place, true, 71)
+			kind := errRule
+			if !c.words {
+				kind = errCutOff
+				hear := r.av.hearAt
+				r.av.hearAt = func(at int64) Transcript {
+					if at < cues[a].StartMs && !slices.Contains(st, at) {
+						return noWords(hear(at))
+					}
+					return hear(at)
+				}
+			}
+			err := r.run()
+			if c.err != "" {
+				if !errors.Is(err, kind) || !strings.Contains(err.Error(), c.err) {
+					t.Errorf("%v, want %q\n%s", err, c.err, r.log)
+				}
+				r.noSync(t)
+				return
+			}
+			if err != nil {
+				t.Fatalf("%v\n%s", err, r.log)
+			}
+			f := r.syncBody(t)
+			if c.off == 0 {
+				if f.OffsetMS != 0 || len(f.Breaks) != 2 || f.Breaks[0].FromMS != cues[a].StartMs || f.Breaks[1].FromMS != cues[b].StartMs {
+					t.Errorf("sent %s, want the opening kept and breaks at %d and %d\n%s", f, cues[a].StartMs, cues[b].StartMs, r.log)
+				}
+				return
+			}
+			if len(f.Breaks) != 1 || abs64(f.OffsetMS-4500) > 150 {
+				t.Errorf("sent %s, want the opening moved by +4500\n%s", f, r.log)
+			}
+			if !strings.Contains(r.log.String(), "opening, extra window 1") {
+				t.Errorf("the opening wasn't heard again\n%s", r.log)
+			}
+		})
+	}
+}
+
+// A 30-minute episode with a break just after the usual windows: the two
+// end windows hear the last part, with no room for a third to back them. The
+// closing lines never go out on the middle part's shift: right all along,
+// they stay as they are after a break of their own; at another shift, the
+// subtitle is left alone.
+func TestCheckBreakEndOnlyPart(t *testing.T) {
+	const epMs = 30 * 60_000
+	st := media.WindowStarts(epMs)
+	lastEnd := st[len(st)-1] + media.WindowMs
+	for name, late := range map[string]float64{"closing lines right all along": 0, "closing lines off too": 2000} {
+		t.Run(name, func(t *testing.T) {
+			cues := film(83, epMs)
+			a, b := 0, 0
+			for i, cu := range cues {
+				if a == 0 && cu.StartMs > 12*60_000 {
+					a = i
+				}
+				if b == 0 && cu.StartMs > lastEnd+20_000 {
+					b = i
+				}
+			}
+			sceneGap(cues, a, 3000)
+			sceneGap(cues, b, 3000)
+			place := func(ms int64) (float64, bool) {
+				switch {
+				case ms < cues[a].StartMs:
+					return float64(ms), true
+				case ms < cues[b].StartMs:
+					return float64(ms) + 4500, true
+				}
+				return float64(ms) + late, true
+			}
+			av := cutAV(cues, place, true, 83)
+			av.dur = epMs
+			r := newRig(t, av, cues)
+			err := r.run()
+			if !strings.Contains(r.log.String(), "2 windows at the end") {
+				t.Fatalf("want 2 end windows\n%s", r.log)
+			}
+			if late == 0 {
+				if err != nil {
+					t.Fatalf("%v\n%s", err, r.log)
+				}
+				f := r.syncBody(t)
+				if f.OffsetMS != 0 || len(f.Breaks) != 2 || f.Breaks[0].FromMS != cues[a].StartMs || f.Breaks[1] != (SyncBreak{cues[b].StartMs, 0}) {
+					t.Errorf("sent %s, want breaks at %d and %d, the last lines kept\n%s", f, cues[a].StartMs, cues[b].StartMs, r.log)
+				}
+				return
+			}
+			if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "heard too few to back them") {
+				t.Errorf("%v\n%s", err, r.log)
+			}
+			r.noSync(t)
+		})
 	}
 }

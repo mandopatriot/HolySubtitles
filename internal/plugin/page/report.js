@@ -47,7 +47,7 @@
   // saved before 2.1, which said "words timings".
   function timingFix(s) { return String(s).replace(/\b(word|phrase)s timings\b/g, '$1 timings'); }
   // quoted puts a subtitle line in quotes, without the line's own outer
-  // quotes first, so “"And did you get” reads “And did you get”.
+  // quotes first, so “"Is the tide out” reads “Is the tide out”.
   function quoted(text) { return '“' + String(text).replace(/^\s*["“”„]+|["“”]+\s*$/g, '') + '”'; }
   // compactName shortens a long file name when the plugin has no better
   // name for it: "Night Ferry (2023) - S01E01 - Slipway

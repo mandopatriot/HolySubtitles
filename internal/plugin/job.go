@@ -223,6 +223,13 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 			return err
 		}
 		wins = more
+		if wins, err = k.hearQuiet(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins); err != nil {
+			return err
+		}
+		// Its end windows count in the report whatever they decide.
+		if wins, err = k.hearEnds(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins); err != nil {
+			return err
+		}
 	}
 	r := fitSubtitle(cues, c.Language, wins)
 	repFit = &r
@@ -277,10 +284,7 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	}
 	fix := SyncFix{OffsetMS: r.OffsetMs, FromFPS: r.FromFPS, ToFPS: r.ToFPS}
 	if len(r.Segments) > 1 {
-		if err := k.confirmParts(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, wins, r); err != nil {
-			return err
-		}
-		if fix.Breaks, err = k.placeBreaks(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins, r); err != nil {
+		if fix, wins, r, err = k.fixWithBreaks(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins, r); err != nil {
 			return err
 		}
 	}
@@ -319,6 +323,10 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	return nil
 }
 
+// syncGrace is how long a Sync call may run on after its job was ended. A
+// stop leaves the plugin 5 seconds.
+const syncGrace = 3 * time.Second
+
 // machineNote says how far off a machine translation is and why it stays so.
 // HolyArrs replaces one as soon as it finds a subtitle a person made, but its
 // search leaves out every subtitle with a Sync fix, so a sync would keep the
@@ -337,10 +345,6 @@ func machineNote(r FitResult) string {
 	}
 	return "it needs " + need + ", but a machine translation isn't synced: HolyArrs would then keep it for good instead of one a person made. To keep it anyway, re-time it with HolyArrs's Sync fix"
 }
-
-// syncGrace is how long a Sync call may run on after its job was ended. A
-// stop leaves the plugin 5 seconds.
-const syncGrace = 3 * time.Second
 
 // misfit reports a subtitle the integrity check flagged, and turns it down
 // when turn_down_misfits is on, it doesn't match the speech or ends early,
@@ -521,7 +525,11 @@ func (k *checker) window(ctx context.Context, who string, v video, t media.Track
 	if lead, ok := wordLeadFrom(ctx); ok && err == nil {
 		tr = moveWords(tr, lead)
 	}
-	return WindowText{BaseMs: win.BaseMs, Tr: latinHeard(tr), Err: err}
+	w := WindowText{BaseMs: win.BaseMs, Tr: latinHeard(tr), Err: err}
+	if win.Capped {
+		w.cutMs = win.DurationMs()
+	}
+	return w
 }
 
 // unchanged checks, just before the sync, that the subtitle is still the one

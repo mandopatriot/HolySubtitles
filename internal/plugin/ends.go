@@ -1,10 +1,15 @@
 package plugin
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"slices"
+	"sort"
+
+	"whisper-subtitles/internal/media"
 )
 
 // windowShifts is the median shift of each usable window.
@@ -53,14 +58,15 @@ func (r FitResult) lostPart(wins []WindowText) bool {
 }
 
 // askedEnds are the usable windows ws from each end inwards, up to the
-// first that agrees with its part.
+// first that agrees with its part, one keepEnds gave a part of its own aside.
 func (r FitResult) askedEnds(ws []int, heard map[int]float64) (out []int) {
 	back := slices.Clone(ws)
 	slices.Reverse(back)
 	for _, end := range [][]int{ws, back} {
 		for _, w := range end {
 			out = append(out, w)
-			if part, _ := r.shiftAt(w); math.Abs(heard[w]-part) <= fitInlierTolMs {
+			kept := slices.ContainsFunc(r.Segments, func(g fitSegment) bool { return g.kept && slices.Contains(g.wins, w) })
+			if part, _ := r.shiftAt(w); !kept && math.Abs(heard[w]-part) <= fitInlierTolMs {
 				break
 			}
 		}
@@ -69,23 +75,27 @@ func (r FitResult) askedEnds(ws []int, heard map[int]float64) (out []int) {
 }
 
 // oddEnd says why the first or last usable window speaks against the fix:
-// its lines would end up fitTolMs or more further off than they are now. A
+// its lines would end up fitTolMs or more further off than they are now, or
+// as betterAsIs says with a fix that leaves fewer lines right than now. A
 // subtitle that is right again after a late cut is heard by that window
 // alone, and segmentize takes a lone one for noise. Two windows that hear a
 // shift each are noise to it as well, so the ones further in are asked too
-// (askedEnds). An end that is off already may get up to that much worse, for
-// the lines the fix puts right.
+// (askedEnds). keepEnds gives the outermost a part of its own where a break
+// can keep it in place, so for that one this is for a frame-rate change and
+// for phrase timings. An end that is off already may get up to that much
+// worse, for the lines the fix puts right.
 func (r FitResult) oddEnd() (why string, ok bool) {
 	heard, asIs := windowShifts(r.anchors), windowShifts(r.before)
 	ws := slices.Sorted(maps.Keys(heard))
 	if len(ws) == 0 {
 		return "", false
 	}
+	helps := r.FitAfter >= r.FitBefore
 	for _, w := range r.askedEnds(ws, heard) {
 		// Too few lines matched as they are count as right now (0).
 		_, sent := r.shiftAt(w)
 		now, after := math.Abs(asIs[w]), math.Abs(heard[w]-sent)
-		if after-now >= fitTolMs {
+		if after-now >= fitTolMs || !helps && worseOff(now, after) {
 			return fmt.Sprintf("window %d, at an end of the subtitle, heard its lines %.0f ms off, and the fix would leave them %.0f ms off; no fix is sent that moves an end away from its speech", w+1, now, after), true
 		}
 	}
@@ -180,4 +190,203 @@ func (r FitResult) wrongPart(cues []Cue, subLang string, wins []WindowText) (why
 	}
 	first := slices.Min(slices.Collect(maps.Keys(far)))
 	return fmt.Sprintf("only part of it is in sync: %d windows, the first window %d, heard its lines %+.0f ms off, more than the %d ms a sync can move them", len(far), first+1, far[first].d, fitMaxOffsetMs), true
+}
+
+// worseStepMs is how much further off lines under fitTolMs off may get
+// before that counts, when it takes them to fitTolMs or more. People hardly
+// notice half a second, but do notice a second.
+const worseStepMs = 500
+
+// worseOff says whether lines that were now ms off are clearly worse at
+// after: fitTolMs or more further off, or over that line for the first time
+// by worseStepMs or more.
+func worseOff(now, after float64) bool {
+	return after-now >= fitTolMs || now < fitTolMs && after >= fitTolMs && after-now >= worseStepMs
+}
+
+// betterAsIs says whether lines heard at shift d (with no frame-rate change)
+// are better left alone than moved by sent, which would leave them worseOff.
+func betterAsIs(d, sent float64) bool {
+	return worseOff(math.Abs(d), math.Abs(d-sent))
+}
+
+// Windows at an end that heard too few lines each to count say together that
+// it stays as it is: with quietEndLines lines, or with quietEndRight in two
+// windows or more when all are within the minimum shift of where they are.
+const (
+	quietEndLines = 4
+	quietEndRight = 2
+)
+
+// keepEnds gives an end of the subtitle a part of its own where the lines
+// heard there would be worse off with the part beside it (betterAsIs), such
+// as an opening that was right all along: those of the first or last usable
+// window, or a few in the windows past the last line heard at that part's
+// shift (quietEndLines). That is too few to move lines by, so the end's stay
+// as they are: they are never worse off for it, also when the windows misheard.
+// segs are the parts with no frame-rate change, which would move every line.
+func keepEnds(segs []fitSegment, anchors []anchor) []fitSegment {
+	if len(segs) == 0 {
+		return segs
+	}
+	heard := windowShifts(anchors)
+	ws := slices.Sorted(maps.Keys(heard))
+	// The part that the windows in are, when enough of their lines agree.
+	own := func(in func(w int) bool, quiet bool, beside fitSegment) []fitSegment {
+		var ds []float64
+		for _, a := range anchors {
+			if in(a.window) {
+				ds = append(ds, a.d)
+			}
+		}
+		if len(ds) == 0 {
+			return nil
+		}
+		m := median(ds)
+		lines, wins, agree := map[int]bool{}, map[int]bool{}, 0
+		for _, a := range anchors {
+			if in(a.window) && math.Abs(a.d-m) <= fitInlierTolMs {
+				lines[a.first], wins[a.window] = true, true
+				agree++
+			}
+		}
+		need := fitMinAnchors
+		if quiet {
+			if need = quietEndLines; agree == len(ds) && len(wins) > 1 && math.Abs(m) < fitMinShiftWordsMs {
+				need = quietEndRight
+			}
+		}
+		if len(lines) < need || quiet && 2*agree <= len(ds) || !betterAsIs(m, float64(beside.OffsetMs)) {
+			return nil
+		}
+		g := fitSegment{raw: m, wins: slices.Sorted(maps.Keys(wins)), kept: true}
+		g.FirstWin, g.LastWin = g.wins[0], g.wins[len(g.wins)-1]
+		return []fitSegment{g}
+	}
+	end := func(usable int, past func(w int) bool, beside fitSegment) []fitSegment {
+		if past(usable) {
+			if g := own(func(w int) bool { return w == usable }, false, beside); g != nil {
+				return g
+			}
+		}
+		// Windows with a line at the part's own shift, and those before
+		// them, are still that part's.
+		still := func(w int) bool {
+			return slices.ContainsFunc(anchors, func(a anchor) bool {
+				return past(a.window) && math.Abs(a.d-beside.raw) <= fitInlierTolMs && (a.window == w || past(w) && !beyond(w, a.window, beside))
+			})
+		}
+		return own(func(w int) bool { return past(w) && !still(w) }, true, beside)
+	}
+	g := segs[0]
+	segs = append(end(ws[0], func(w int) bool { return w < g.FirstWin }, g), segs...)
+	h := segs[len(segs)-1]
+	return append(segs, end(ws[len(ws)-1], func(w int) bool { return w > h.LastWin }, h)...)
+}
+
+// beyond says whether window w lies further from part g than window o does.
+func beyond(w, o int, g fitSegment) bool {
+	if w < g.FirstWin {
+		return w < o
+	}
+	return w > o
+}
+
+// staysPut says whether part i, at an end, stays as it is: with nothing
+// moved there, nothing has to back its shift.
+func (r FitResult) staysPut(i int) bool {
+	return r.k == 1 && r.Segments[i].OffsetMs == 0 && (i == 0 || i == len(r.Segments)-1)
+}
+
+// oddPiece is what heard the opening at another shift than the first part's:
+// the shift, and the extra windows that did (none when it was a usual one).
+type oddPiece struct {
+	at   float64
+	wins []WindowText
+}
+
+// partError is a refusal over one part of the video, or over the break after
+// it; part is -1 when it is over neither.
+type partError struct {
+	error
+	part int
+}
+
+func (e partError) Unwrap() error { return e.error }
+
+// fixWithBreaks works out what to send for a fit with parts: it confirms the
+// parts, hears the opening again (confirmOpening) and places the breaks. An
+// opening heard at a shift of its own becomes a part, with a break after it.
+// Where that can't be done safely, nothing is sent when the opening is right
+// as it is: no count of lines told the fixes that help there from those that
+// don't. An opening that is off too moves with the part after it, as long as
+// that helps (openingUnsure). It gives the windows and the fit used, for the
+// report, with any error.
+func (k *checker) fixWithBreaks(ctx context.Context, who string, v video, t media.Track, lang, subLang string, durMs int64, cues []Cue, wins []WindowText, r FitResult) (SyncFix, []WindowText, FitResult, error) {
+	place := func(r FitResult, wins []WindowText) (fix SyncFix, err error) {
+		if err = k.confirmParts(ctx, who, v, t, lang, subLang, durMs, wins, r); err == nil {
+			fix = SyncFix{OffsetMS: r.OffsetMs, FromFPS: r.FromFPS, ToFPS: r.ToFPS}
+			fix.Breaks, err = k.placeBreaks(ctx, who, v, t, lang, subLang, durMs, cues, wins, r)
+		}
+		return fix, err
+	}
+	odd, err := k.confirmOpening(ctx, who, v, t, lang, subLang, durMs, cues, wins, r)
+	if err != nil {
+		return SyncFix{}, wins, r, err
+	}
+	if odd == nil {
+		fix, err := place(r, wins)
+		return fix, wins, r, err
+	}
+	all := append(slices.Clone(wins), odd.wins...)
+	sort.SliceStable(all, func(a, b int) bool { return all[a].BaseMs < all[b].BaseMs })
+	if own := fitSubtitle(cues, subLang, all); own.Sync && len(own.Segments) > len(r.Segments) {
+		fix, err := place(own, all)
+		if pe := (partError{}); !errors.As(err, &pe) || pe.part != 0 {
+			return fix, all, own, err
+		}
+		k.logf("%s: the opening can't be kept apart: %v", who, err)
+		outcomeOf(ctx).Unconfirmed = 0 // at breaks that aren't sent
+	}
+	if g := r.Segments[0]; r.k == 1 && math.Abs(odd.at) < fitTolMs && betterAsIs(odd.at, float64(g.OffsetMs)) {
+		head, _ := unheardEnds(r.Segments, r.anchors, len(cues))
+		return SyncFix{}, all, r, fmt.Errorf("%w: the first %d lines, up to %s, were heard at %+d ms, so they are right as they are, and no break could be placed after them; the fix would move them by %+d ms, so it isn't sent",
+			errRule, head, clockWord(cues[head-1].StartMs), int64(math.Round(odd.at/10)*10), g.OffsetMs)
+	}
+	fix, err := place(r, wins)
+	if err == nil {
+		err = k.openingUnsure(ctx, who, cues, r, fix, odd.at)
+	}
+	return fix, all, r, err
+}
+
+// openingUnsure decides on a fix that moves the opening with the first part
+// though a window heard it at another shift, heard. It goes out only when it
+// leaves at most half as many lines fitTolMs or more off as there are now,
+// with every opening line counted as off, and the pages say which lines
+// those are.
+func (k *checker) openingUnsure(ctx context.Context, who string, cues []Cue, r FitResult, fix SyncFix, heard float64) error {
+	head, _ := unheardEnds(r.Segments, r.anchors, len(cues))
+	plan := append([]SyncBreak{{0, fix.OffsetMS}}, fix.Breaks...)
+	now := 0
+	for i, c := range cues {
+		shift := heard
+		if i >= head {
+			shift = r.Segments[segmentAt(plan, c.StartMs)].raw
+		}
+		if math.Abs(float64(r.scale(c.StartMs)-c.StartMs)+shift) >= fitTolMs {
+			now++
+		}
+	}
+	first, last := cues[0].StartMs, cues[head-1].StartMs
+	off := int64(math.Round(heard)) - fix.OffsetMS
+	lines := fmt.Sprintf("the first %d lines, up to %s, were heard at %+d ms, not at the first part's %+d ms", head, clockWord(last), int64(math.Round(heard/10)*10), fix.OffsetMS)
+	if 2*head > now {
+		return fmt.Errorf("%w: %s, and no break of their own could be placed; the fix would leave %d lines a second or more off, now %d, so it isn't sent", errRule, lines, head, now)
+	}
+	out := outcomeOf(ctx)
+	out.Unsure = fmt.Sprintf("the lines from %s to %s may be %s%s; %s, and no break of their own could be placed (%d lines were a second or more off before)",
+		clockWord(fixedAt(fix, first)), clockWord(fixedAt(fix, last)), secsWord(off), earlyLate(off), lines, now)
+	k.logf("%s: %s", who, out.Unsure)
+	return nil
 }

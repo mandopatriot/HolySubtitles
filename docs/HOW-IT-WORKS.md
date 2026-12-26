@@ -11,6 +11,7 @@ subtitle made for another cut needs.
 
 - [Subtitles written from the audio](#subtitles-written-from-the-audio)
 - [Sync](#sync)
+  - [Little speech](#little-speech)
   - [Another cut](#another-cut)
   - [Timing: words or phrases](#timing-words-or-phrases)
   - [What it checks](#what-it-checks)
@@ -63,7 +64,8 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   split it into other segments the second time, so one that reaches across the
   cut adds only the words the piece before didn't have. When two or more words
   that both pieces heard still end up in neither one's lines, the log says how
-  many and where. The smallest track in that language is used: by stated bitrate when every
+  many and where. The
+  smallest track in that language is used: by stated bitrate when every
   such track states one, else by codec, the usually smaller first (a lossy
   one before a lossless one), then fewer channels. Mono and stereo ones
   other than the only one the file marks as default are left out first, since
@@ -118,7 +120,8 @@ pieces of the video's sound (away from the end credits; fewer for a short
 video, see below), asks your Whisper
 server what is said and when, and matches that against the subtitle's lines.
 Where neighbouring pieces disagree and one side has too few pieces to tell,
-it listens to more (see below).
+it listens to more (see [Another cut](#another-cut)). It also does in a film
+with [little speech](#little-speech).
 If the subtitle is early, late, or made for another frame rate, and the
 pieces agree, it uses HolyArrs's own Sync fix. The old file goes to the
 holding folder and History shows the change. If it is not sure, it leaves
@@ -143,6 +146,22 @@ it, so they follow the server's own setting. A server that refuses the
 option gets the upload again without it, and sync sends no `clean_audio`
 from then on, until the plugin restarts.
 
+### Little speech
+
+A fix needs five pieces that hear the same shift (six for a frame-rate
+change), and three quarters of the pieces that count, those with three or
+more matched lines. In a film with little speech too few pieces may count,
+even when they agree. Where at least three agree, with that share, and only
+the number falls short, the plugin listens to one more piece at a time, at
+most four. Each goes where the subtitle has the most lines, in a stretch of
+the film where no piece has backed the shift yet, and the lines are looked
+for at the shift the others heard. It stops once enough pieces agree. If a
+new piece hears another shift, or four aren't enough, the subtitle is left
+alone.
+
+That is rare: of 47 films and episodes in testing it concerned one film.
+Such a check takes up to a third longer.
+
 ### Another cut
 
 A subtitle made for another cut of the video, such as the extended edition,
@@ -155,17 +174,27 @@ subtitle whose pieces are heard at different shifts is left alone, and the
 log names the parts; it is never given one shift for all of them.
 When three or more pieces in a row agree on one shift and three or more on
 another, the plugin sends HolyArrs a break where the shift changes. One
-piece that disagrees with its neighbours never makes a break. When it is the
-first or the last piece with matched lines, or comes next to one there that
-disagrees as well, and the fix would leave its lines
-a second or more further off than they are now, the subtitle is left alone:
-that end may be right already. An end that is off already can still get up to
-a second worse, for the rest that is put right. Two
-shifts closer than the minimum (0.3 seconds with word timings, 1 second with
+piece that disagrees with its neighbours never makes a break, with one
+exception: when it is the first or the last piece with matched lines, and the
+fix would leave its lines clearly worse off, that end may be right already.
+Clearly worse is a second or more further off than now, or from under a second
+to a second or more by at least half of one. With word timings that end then
+gets a break of its own and stays exactly as it is, and the rest is fixed. So
+does a long quiet end, where each piece heard only a line or two: four lines
+or more, most of which agree, are enough to leave it as it is. Where the break
+can't be placed, the subtitle is left alone. So it is with phrase timings or a
+frame-rate change, which moves every line, when an end would get a second or
+more further off, and when the piece next to an end that stays disagrees as
+well. An end that is a second off already can still get up to a second worse,
+for the rest that is put right.
+
+Two shifts closer than the minimum (0.3 seconds with word timings, 1 second with
 phrase timings) count as one. Where only two pieces in a row heard enough,
 because the pieces around them were quiet, the plugin listens to an extra
 piece in that stretch: if it agrees, it is the third; if it hears another
-shift, or no extra piece hears enough, the subtitle is left alone. A
+shift, or no extra piece hears enough, the subtitle is left alone. Two at the
+start or the end that need no shift don't need a third, since nothing is moved
+there. A
 stretch that two or more of its own pieces contradict is never given a
 shift they don't hear; the subtitle is left alone instead.
 
@@ -185,8 +214,8 @@ rounds at most. A part
 needs about 4½ minutes for three separate pieces, so a shorter one (such as
 a short recap) still can't be one, and its subtitle is left alone. A
 subtitle with a recap the video doesn't have is left alone too, since its
-lines would go before the start. A video whose pieces all agree is heard in
-the usual twelve.
+lines would go before the start. A video where enough pieces
+agree is heard in the usual twelve.
 
 Breaks also work together with a frame-rate change, such as a 25 fps
 subtitle of another cut: the shifts are measured after the frame-rate
@@ -222,11 +251,49 @@ enough to take the whole difference, as an ad break is: then the break goes
 after that gap and no line is left out. Either way, lines that are only sound notes,
 such as (SIGHS) or [door slams], just before the break move with the part
 they lead into, unless that would leave out a line heard in the audio. A line
-the plugin heard in the audio is never left out or moved by the wrong shift:
-if every place would do that, or a piece in between hears three or more
+the plugin heard in the audio is never left out or moved by the wrong shift
+(except one or two misheard ones, below): if every place would do that, or a piece in between hears three or more
 lines agreeing on a third shift, the subtitle is left alone. A line Whisper didn't
 make out can still be left out, if it falls inside a stretch where the
 subtitle has more than the video.
+
+Whisper doesn't split speech as the subtitle does: two lines can come back
+as one phrase, or one line as two. So which shift a line near a break was
+said at is read from when its own first words come, where shifts are 1.2
+seconds or more apart and the words make it clear, and otherwise from where
+the phrase starts and ends. If a line heard at one shift then falls on the
+other's side, the subtitle is left alone.
+
+Whisper now and then gives a line's words the wrong time. One or two lines
+heard at the other shift among many at their own, never two in a row, are
+taken as misheard when the shifts are a second or more apart. The same goes
+for nearer shifts when both are larger than the distance between them, as in
+a subtitle 2.5 seconds late whose second half is half a second later still:
+either shift then brings such a line nearer its speech. The log names them,
+and the report counts them as unsure.
+
+The usual pieces stop before the credits. In a subtitle with breaks where
+more than 5% of the lines come after the last line heard, up to three more
+pieces listen there. Two or more that agree on another shift are a part of
+their own. One alone at a shift a second or more away leaves the subtitle
+alone, unless its lines are better left as they are (above), and one 0.3 to 1
+second off is left out, since closing songs read like that. Where Whisper
+fails on a piece there or gives no answer in time, the check goes on without
+it.
+
+The opening is checked the same way when more than 5% of the lines come
+before the first line heard at the first part's shift, with up to three more
+pieces. When a piece there hears its lines a second or more from that shift,
+the opening gets a break of its own: it stays as it is where that is better,
+and moves by its own shift where three pieces agree on it. If that can't be
+done and the opening is right as it is, the subtitle is left alone, so no
+right opening is moved. An opening that is off too moves with the first part,
+but only when the whole fix leaves at most half as many lines a second or more
+off as there are now, with the whole opening counted as off. The status page
+and the report then say which lines may be wrong, from when to when and by how
+much. When one of the pieces is lost, or comes back without word timings, the
+sync is tried again later. Lines nothing can make out, such as over a battle or in another
+language, move with the first part.
 
 The log line for each break says how many lines between the last one heard
 before it and the first one heard after it were unconfirmed at either
@@ -243,10 +310,10 @@ stopped by the time limit, by the Whisper server or HolyArrs failing (a full
 disk there, too), by a video that stopped being readable partway, by a
 Library folder that is away or empty as it starts (a NAS that is off, say), or
 while HolyArrs moves its title to another Library folder, is tried again by
-itself, after 30 minutes and then after 2 hours, and then given
-up. So is each subtitle of a long show that its check didn't reach within the
-time limit; when that leaves hundreds, they are queued 250 at a time, and none
-is dropped. A subtitle that was checked and left alone is not tried again. A video
+itself, after 30 minutes and then after 2 hours, and then given up. So is
+each subtitle of a long show that its check didn't reach within the time
+limit; when that leaves hundreds, they are queued 250 at a time, and none is
+dropped. A subtitle that was checked and left alone is not tried again. A video
 renamed in HolyArrs while its sync waits is still checked, under its new name.
 HolyArrs takes 600 calls a minute from a plugin; a sync that meets that limit
 waits for the next minute and goes on.
@@ -264,12 +331,14 @@ waits for the next minute and goes on.
   `INTEL_WORD_TIMESTAMPS`, once it is set to `true`.
 - **Whisper's word times run early.** Whisper engines that time words by
   lining their attention up with the audio (DTW: Faster-Whisper,
-  openai-whisper, Whisper Pro ASR's INTEL-WHISPER) put every word about 0.17
-  seconds before it is spoken. The plugin moves those words 0.17 seconds
-  later, less what the server says it already did
-  (`word_lead_corrected_sec`), so a correct subtitle is left alone and a late
-  one is moved by the right amount. Parakeet's own word times are left as
-  they are.
+  openai-whisper, Whisper Pro ASR's INTEL-WHISPER) put every word a little
+  before it is spoken: about 0.17 seconds with large-v3, 0.08 with
+  large-v3-turbo. Whisper Pro ASR adds its model's own amount back and says
+  so (`word_lead_corrected_sec`), and the plugin takes those words as they
+  are. Any other server's words it moves 0.17 seconds later, since the answer
+  doesn't name the model, so with turbo there they end up about 0.09 seconds
+  late. That way a correct subtitle is left alone and a late one is moved by
+  the right amount. Parakeet's own word times are left as they are.
 - **WhisperX's word times run late.** WhisperX lines its words up with a
   separate alignment model, which puts them late. On 10 subtitles
   (whisper-asr-webservice with `ASR_ENGINE=whisperx`, large-v3) they read a
@@ -574,7 +643,9 @@ Downloads and History, and can be moved from there. It shows:
   with **Check only** on, left alone and why, doesn't fit the speech, turned
   down or would turn down, or failed), the shift, any
   frame-rate change, the breaks, and the most lines unconfirmed at any one
-  break. Five or more are flagged as worth checking by eye. On HolyArrs
+  break. Five or more are flagged as worth checking by eye. A sync that may
+  have moved the opening wrong says which lines and by how much (see [Another
+  cut](#another-cut)). On HolyArrs
   1.4.0 and newer, selecting a subtitle's name opens its title in the
   Library, and **Report** opens the subtitle's newest report (see
   [Reports](#reports)).
