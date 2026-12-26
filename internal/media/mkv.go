@@ -65,6 +65,9 @@ const (
 	idTagString   = 0x4487
 	idChapters    = 0x1043A770
 	idAttachments = 0x1941A469
+
+	idVoid  = 0xEC
+	idCRC32 = 0xBF
 )
 
 // isSegmentChild reports ids that end an unknown-size Cluster.
@@ -711,6 +714,18 @@ func (m *MKV) Extract(t Track, startMs, durMs, maxBytes int64, w io.Writer) (Win
 			continue
 		}
 		if c.ID != idCluster {
+			if !isSegmentChild(c.ID) && c.ID != idVoid && c.ID != idCRC32 {
+				// One wrong byte can make a cluster look like something else.
+				// Passed over, it would leave a hole nobody is told of.
+				end := int64(0)
+				if c.Size != unknownSize {
+					end = c.End()
+				}
+				if err = broken(end, corrupt("element %#x at %d is none of a video's", c.ID, pos)); err != nil {
+					return win, err
+				}
+				continue
+			}
 			if c.Size == unknownSize {
 				break
 			}

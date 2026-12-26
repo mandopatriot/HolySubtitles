@@ -197,9 +197,10 @@ func TestCheckMisfitReported(t *testing.T) {
 	if !out.Misfit || out.TurnedDown || out.WouldTurnDown {
 		t.Errorf("outcome %+v", out)
 	}
-	// Only the 12 windows were heard: nothing more was asked for it.
-	if r.av.calls != 12 {
-		t.Errorf("%d uploads, want 12", r.av.calls)
+	// The 12 windows, and two of them again without a language (fits):
+	// nothing more was asked for it.
+	if r.av.calls != 14 {
+		t.Errorf("%d uploads, want 14", r.av.calls)
 	}
 	if e := syncEntryFor(r.c, out, err, timeZero); e.Outcome != "doesn't fit" || !strings.HasPrefix(e.Note, "doesn't fit the speech: ") {
 		t.Errorf("status entry %+v", e)
@@ -245,6 +246,7 @@ func TestCheckMisfitNotTurnedDown(t *testing.T) {
 	}{
 		{"check only", halfway, func(r *checkRig) { r.k.checkOnly = true }, "(check only: would turn it down)", "would turn down"},
 		{"chosen by a person", halfway, func(r *checkRig) { r.c.Fetched = false }, "(only reported: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down)", "doesn't fit"},
+		{"waited for room", halfway, func(r *checkRig) { r.c.Late = true }, "(only reported: this check had to wait for room in the queue)", "doesn't fit"},
 		{"only too sparse", func(c []Cue) []Cue { return keepOneIn(c, 25) }, func(*checkRig) {}, "(only reported: a subtitle that is only too sparse is never turned down)", "doesn't fit"},
 		{"HolyArrs refuses", halfway, func(r *checkRig) { r.ft.turnDownErr = http.StatusBadRequest },
 			"(turning it down failed: HolyArrs answered 400: only a subtitle HolyArrs fetched from a site can be turned down)", "doesn't fit"},

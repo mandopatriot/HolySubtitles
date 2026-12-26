@@ -46,9 +46,11 @@ func (h *HolyArrs) Title(ctx context.Context, titleID int64) (TitleInfo, error) 
 }
 
 // jobsLocked are the jobs that wait or run. Running jobs stay in Pending
-// until they end; inFlight is added too so that never matters here.
+// until they end; inFlight is added too so that never matters here. One that
+// was put off and waits is left out: asked for anew, it isn't late any more.
 func (a *app) jobsLocked() []Job {
-	return slices.Concat(slices.Collect(maps.Keys(a.inFlight)), a.st.Pending, a.st.Left)
+	waiting := slices.DeleteFunc(slices.Concat(a.st.Pending, a.st.Left), func(j Job) bool { return j.Late })
+	return slices.AppendSeq(waiting, maps.Keys(a.inFlight))
 }
 
 // titleBusyLocked says whether a check of the whole title waits or runs. One

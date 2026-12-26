@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -192,7 +194,10 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	// A subtitle that plainly doesn't fit the speech is not synced: it is
 	// reported, and turned down when the owner asked for that.
 	if !c.Forced {
-		ig := checkIntegrity(cues, c.Language, wins)
+		var ig integrity
+		if ig, wins, err = k.fits(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins); err != nil {
+			return err
+		}
 		repFit, repIG = &ig.fit, &ig
 		if c.Machine {
 			ig = ig.without(integNoMatch)
@@ -366,6 +371,8 @@ func (k *checker) misfit(ctx context.Context, c Candidate, loc Located, sum [32]
 		why += " (only reported: a subtitle that is only too sparse is never turned down)"
 	case !c.Fetched:
 		why += " (only reported: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down)"
+	case c.Late:
+		why += " (only reported: this check had to wait for room in the queue)"
 	case k.checkOnly:
 		if err := k.unchanged(ctx, c, loc, sum); err != nil {
 			out.Misfit = false // what was checked is gone: nothing to report of it
@@ -480,6 +487,49 @@ func (k *checker) listen(ctx context.Context, who string, v video, t media.Track
 		wins = append(wins, w)
 	}
 	return wins, nil
+}
+
+// closeLanguages says whether a and b are languages Whisper takes for each
+// other, so hearing one of them is no proof that it isn't the other.
+func closeLanguages(a, b string) bool {
+	a, b = media.BaseLanguage(a), media.BaseLanguage(b)
+	return slices.ContainsFunc([][]string{{"hr", "bs", "sr"}, {"no", "nn"}, {"ms", "id"}, {"hi", "ur"}}, func(l []string) bool {
+		return slices.Contains(l, a) && slices.Contains(l, b)
+	})
+}
+
+// askOpen hears window w again without telling the server a language: told
+// one, it answers in that one whatever is said. A close one counts as the one
+// it was told, and as surely from half sure on: between such languages Whisper
+// splits its certainty. Not for Nynorsk, which it often calls music. A lost
+// answer ends the check for now, as for any window. A refused one (Err) says
+// nothing about what is spoken there.
+func (k *checker) askOpen(ctx context.Context, who string, v video, t media.Track, w WindowText, durMs int64) (WindowText, error) {
+	who = fmt.Sprintf("%s, window at %s again without its language", who, srtStamp(w.BaseMs))
+	open := k.window(ctx, who, v, t, w.BaseMs, durMs, "")
+	if err := ctx.Err(); err != nil {
+		return open, err
+	}
+	if errors.Is(open.Err, errASRTimeout) {
+		return open, open.Err
+	}
+	// A server that fails on this piece has heard it once already.
+	if n, first := lostWindows([]WindowText{open}); n > 0 && !errors.Is(open.Err, errASRFailed) {
+		return open, fmt.Errorf("%w: a window heard again was lost (%v)", errCutOff, first)
+	}
+	if open.Err != nil {
+		k.logf("%s: not heard: %v", who, open.Err)
+	} else {
+		k.logf("%s: heard %s %.2f", who, cmp.Or(open.Tr.Language, "no language"), open.Tr.Probability)
+	}
+	if open.Err == nil && closeLanguages(open.Tr.Language, w.Tr.Language) {
+		music := media.BaseLanguage(open.Tr.Language) == "nn"
+		open.Tr.Language = w.Tr.Language
+		if open.Tr.Probability >= 0.5 && !music {
+			open.Tr.Probability = max(open.Tr.Probability, w.Tr.Probability)
+		}
+	}
+	return open, nil
 }
 
 // window cuts one window to a file in the data folder, uploads it and

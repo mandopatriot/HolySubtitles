@@ -20,6 +20,8 @@ type Candidate struct {
 	Score      *int
 	// Again: this plugin synced it before, and it is checked once more.
 	Again bool
+	// Late: the check waited for room in a full queue (Job.Late).
+	Late bool
 	// Held is set when this row may have been put back by HolyArrs's undo
 	// of a Sync fix: the held original of that fix, inside the Library
 	// folder. An undo deletes it, so the row is left alone when it is gone

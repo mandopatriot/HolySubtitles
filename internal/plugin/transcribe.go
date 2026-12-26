@@ -346,7 +346,8 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 		ch, ok := m.cache.chunk(id, i)
 		if ok && ch.Start == start {
 			reused++
-			if ch.Settled && settled == nil {
+			// Another server may time its words another way.
+			if ch.Settled && settled == nil && ch.Server == serverHash(m.server) {
 				settled = &wordTiming{lead: ch.Lead, why: ch.Timing, sure: true}
 				lastTiming = ch.Timing
 			}
@@ -524,16 +525,23 @@ func (m *maker) chunk(ctx context.Context, v video, t media.Track, lang string, 
 	switch {
 	case win.BrokenTo > 0:
 		// The video can't be read from here to BrokenTo, where the next
-		// chunk starts: this one keeps all it heard.
-		ownEnd, next = math.MaxInt64, min(max(win.BrokenTo, start+1000), dur)
+		// chunk starts: this one keeps all it heard. A line that starts
+		// after the sound is made up.
+		ownEnd, next = win.EndMs, min(max(win.BrokenTo, start+1000), dur)
 	case last:
 		ownEnd = math.MaxInt64 // the last chunk keeps everything after start
 	default:
 		ownEnd = cutInPause(tr, win.BaseMs, ownEnd, win.EndMs)
 		next = ownEnd
 	}
+	if win.BaseMs >= start {
+		prev, left = nil, nil // no sound from before the cut is in it, so nothing is heard again
+	}
 	kept, dropped, fillers := ownSegments(tr, win.BaseMs, start, ownEnd, prev, left)
-	ch := chunkFile{Start: start, Next: next, Segs: kept, Timing: timing, Lead: lead, Settled: sure}
+	if win.BrokenTo > 0 {
+		endBy(kept, win.EndMs)
+	}
+	ch := chunkFile{Start: start, Next: next, Segs: kept, Timing: timing, Lead: lead, Settled: sure, Server: serverHash(m.server)}
 	if win.BrokenAtStart && win.BaseMs-start > 1000 { // no chunk before it met this damage
 		ch.damaged(start, win.BaseMs)
 	}
@@ -544,7 +552,7 @@ func (m *maker) chunk(ctx context.Context, v video, t media.Track, lang string, 
 	for _, s := range byStart(tr.Segments) {
 		if seg := segAt(s, win.BaseMs); !notSpeech(s) && seg.Text != "" {
 			heard = append(heard, seg)
-			if seg.StartMs >= ownEnd {
+			if seg.StartMs >= ownEnd && win.BrokenTo == 0 {
 				ch.Left = append(ch.Left, seg)
 			}
 		}
@@ -563,6 +571,22 @@ func (m *maker) chunk(ctx context.Context, v video, t media.Track, lang string, 
 		ch.Notes = append(ch.Notes, fmt.Sprintf("%d segments ran past the audio and were dropped", tr.Overruns))
 	}
 	return ch, nil
+}
+
+// endBy ends the segments said before end no later than that: Whisper can have
+// the last line run on past the sound, over what the video has damaged after it.
+func endBy(segs []tSeg, end int64) {
+	for i, s := range segs {
+		if s.StartMs >= end {
+			continue
+		}
+		segs[i].EndMs = min(s.EndMs, end)
+		for j, w := range s.Words {
+			if w.StartMs < end {
+				segs[i].Words[j].EndMs = min(w.EndMs, end)
+			}
+		}
+	}
 }
 
 // cutInPause is where a chunk planned to end at end ends: in the middle of
@@ -778,6 +802,9 @@ func (s tSeg) from(words []tWord, from int) tSeg {
 	if !hasWords(rest.Text) {
 		return tSeg{}
 	}
+	// Words move with their server's timing (moveWords) and the segment's
+	// end doesn't: a short word alone could end before it starts.
+	rest.EndMs = max(rest.EndMs, words[len(words)-1].EndMs, rest.StartMs+1)
 	for _, w := range s.Words {
 		if w.StartMs >= rest.StartMs {
 			rest.Words = append(rest.Words, w)

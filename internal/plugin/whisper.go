@@ -85,6 +85,11 @@ const (
 	// the usual 15 to 30 s for 90 s of audio. A near-silent window once hung
 	// the server in language detection; a call over this is not retried.
 	asrUploadTimeout = 9*time.Minute + 40*time.Second
+	// asrIdle is how long a connection without a request is kept. uvicorn, which
+	// HolyWhisper and others run on, closes one after 5 s, and an upload sent at
+	// that very moment is lost: it goes out again only after asrRetryWait, and a
+	// language check's not at all.
+	asrIdle = 4 * time.Second
 	// asrChunkTimeout is one transcription chunk's call: up to 2 min of
 	// audio, which INTEL-WHISPER decodes in about 15 s.
 	asrChunkTimeout = asrUploadTimeout
@@ -135,7 +140,7 @@ func uploadName(ctx context.Context) string {
 
 func newWhisper(base string) *Whisper {
 	return &Whisper{Base: base, RetryWait: asrRetryWait,
-		HTTP: &http.Client{Timeout: asrUploadTimeout, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment},
+		HTTP: &http.Client{Timeout: asrUploadTimeout, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, IdleConnTimeout: asrIdle},
 			// Followed, an upload would arrive as a GET without its audio.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }

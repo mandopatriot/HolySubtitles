@@ -26,7 +26,7 @@ func TestNotDialogueNames(t *testing.T) {
 		"Bahasa Inggris - Deskripsi Audio", "Bahasa Inggeris - Perihalan Audio", "Tiếng Anh – Mô tả âm thanh",
 		"Mo ta am thanh", "ไทย - เสียงบรรยายภาพ", "日本語 - 音声ガイド", "영어 - 화면 해설", "한국어-음성 설명",
 		"英语 - 音频描述", "英語 - 口述影像",
-		"French (France) AD", "AD 2.0", "English [AD]",
+		"French (France) AD", "AD 2.0", "English [AD]", "English DVS",
 		// As discs and releases name it.
 		"Audiodescripció", "Audiokommentár", "Audiókommentár", "バリアフリー日本語音声ガイド", "화면해설", "음성해설",
 		"음성 코멘터리", "导演评论音轨", "導演評論音軌", "导评音轨", "Audiobook",

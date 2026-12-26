@@ -285,7 +285,13 @@ they lead into, unless that would leave out a line heard in the audio. A line
 the plugin heard in the audio is never left out or moved by the wrong shift
 (except one or two misheard ones, below). If every place would do that, or if a
 piece in between hears three or more
-lines agreeing on a third shift, the subtitle is left alone. A line Whisper didn't
+lines agreeing on a third shift, the subtitle is left alone. It is also left alone
+when five or more lines there, songs and sound notes aside, lie where the pieces
+heard no speech at all: the shift could change anywhere among them. The same goes for
+a scene in another language. When the pieces that heard words, but none of the
+lines, hold five or more of them together, the one with the most is sent once
+more without the audio track's language to find that out, and another one only
+when that leaves it open, four at most. A line Whisper didn't
 make out can still be left out, if it falls inside a stretch where the
 subtitle has more than the video.
 
@@ -294,14 +300,19 @@ as one phrase, or one line as two. So for a line near a break, the plugin looks
 at when the line's own first words come. That tells its shift where the two are
 1.2 seconds or more apart and the words make it clear. Otherwise it goes by where
 the phrase starts and ends. If a line heard at one shift then falls on the
-other's side, the subtitle is left alone.
+other's side, the subtitle is left alone, unless it is a single misheard one
+(below).
 
 Whisper now and then gives a line's words the wrong time. One or two lines
 heard at the other shift among many at their own, never two in a row, are
 taken as misheard when the shifts are a second or more apart. The same goes
 for nearer shifts when both are larger than the distance between them, as in
 a subtitle 2.5 seconds late whose second half is half a second later still:
-either shift then brings such a line nearer its speech. The log names them,
+either shift then brings such a line nearer its speech. A line near a break
+that doesn't match well enough to be sure, and is found only by its own first
+words or its phrase, counts less: one of these can be taken as misheard, when
+two or more lines between it and the break were heard at the other shift. With
+a second line that disagrees, the subtitle is left alone. The log names them,
 and the report counts them as unsure.
 
 The usual pieces stop before the credits. In a subtitle with breaks where
@@ -454,6 +465,12 @@ A subtitle doesn't fit the speech when:
   another piece there heard nobody: a song in long credits looks like that.
   A piece counts as covered when the subtitle's words within 3 s of what was
   heard are at least a fifth as many as the words heard.
+  Before it says so, the plugin sends two of those pieces (or the only one)
+  again without the language of the audio track, and the others only when that
+  leaves it open. A song in another language would otherwise come back as words
+  in the film's. Croatian, Serbian and Bosnian, both kinds of Norwegian,
+  Indonesian and Malay, and Hindi and Urdu count as one here, since Whisper
+  mixes them up.
 - **it is too sparse:** all its lines hold under a quarter as many words
   as were heard. A subtitle HolyArrs marks as forced is never checked this
   way, or any other way here.
@@ -531,8 +548,12 @@ sites (3 of them hearing-impaired) was flagged.
   subtitles can be written from the audio, but aren't checked, synced or
   turned down: these languages put no spaces between words, so a line
   can't be matched to the speech yet. The log says so, and no audio is
-  sent. It takes both the subtitle's language and its script: a subtitle
-  marked as Japanese but mostly in Latin letters is checked as usual.
+  sent. It takes both the subtitle's language and its script. Either more
+  than half of its letters are of such a script, or a tenth of them are and
+  more than half of its lines on screen have a row that is mostly in it, as
+  with a translation in a row of its own. Tags don't count, and lines that
+  start together count as one. A subtitle marked as Japanese but mostly in
+  Latin letters is checked as usual.
 - The same word written with other letters still matches. An accent kept
   as its own character after the letter, as in some Vietnamese subtitles,
   counts as the accented letter, and Serbian in its Latin alphabet
@@ -688,8 +709,12 @@ Downloads and History, and can be moved from there. It shows:
   can't be used, it says so. The address is not shown.
 - **The queue:** syncs waiting and running, subtitles waiting to be written
   and the one being written, and language checks waiting. When more than
-  500 syncs wait, the oldest are dropped, and for a week the page says how
-  many. What a long show left at its time limit doesn't count toward that.
+  500 syncs wait, the oldest are put off until there is room: they come after
+  everything else, and the page says how many. As that can take days, such a
+  check still shifts a subtitle that is off, but one that doesn't fit the
+  speech is only reported, never turned down. When more than 2,000 are
+  put off, the oldest are dropped, and for a week the page says how many. What
+  a long show left at its time limit doesn't count toward that.
 - **Recent syncs:** the newest 50, each with the shift, any
   frame-rate change, the breaks, and the most lines unconfirmed at any one
   break. Five or more are flagged as worth checking by eye. The outcome is one
@@ -706,7 +731,7 @@ Downloads and History, and can be moved from there. It shows:
   is under 70, lowest first: the 20 lowest, and **Show all** for up to 100.
   It leaves out checks that failed and subtitles turned down or written again
   since, and those without a score: too little speech was heard, or an older
-  version of the plugin (up to 2.1.4) found that it hardly matched, which
+  version of the plugin (up to 2.1.5) found that it hardly matched, which
   counts only once it is checked again. One that HolyArrs replaced or
   removed leaves the list the next time the plugin reads its title, such as
   when HolyArrs saves another. Each

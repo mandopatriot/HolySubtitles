@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -768,11 +769,19 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 		// heardWins those windows, for the lines no anchor settles.
 		var heardSpans [][2]float64
 		var heardWins []WindowText
+		var quiet []WindowText // those nobody spoke in
+		var blank []WindowText // those with words, and none of a line's
 		for w := a.LastWin; w <= b.FirstWin; w++ {
+			if silent(wins[w]) {
+				quiet = append(quiet, wins[w])
+			}
 			switch {
 			case wins[w].Err == nil && heardIn(wins[w], subLang):
 				heardSpans = append(heardSpans, [2]float64{float64(wins[w].BaseMs), float64(wins[w].endMs(durMs))})
 				heardWins = append(heardWins, wins[w])
+				if !slices.ContainsFunc(r.anchors, func(x anchor) bool { return x.window == w }) {
+					blank = append(blank, wins[w])
+				}
 			case r.unsureWithoutWords(wins[w]): // a probe may hear it with them
 			case r.heardUnsure(wins[w], a.raw, b.raw):
 				// The fit left this one out, so its lines aren't in r.anchors.
@@ -818,19 +827,19 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 		// stray holds the lines taken as misheard (strayLines): their
 		// cue order puts them among the other shift's lines.
 		var stray map[int]bool
+		// Nearer shifts don't tell each line apart surely. But where both
+		// move their lines further than the two lie apart, a line on the
+		// wrong side still ends nearer its speech than it is now.
+		apart := math.Abs(a.raw - b.raw)
+		if r.k == 1 && min(math.Abs(a.raw), math.Abs(b.raw)) > apart {
+			apart = max(apart, fitTolMs)
+		}
 		bracket := func() error {
 			lastA, firstB = nil, nil
 			sides := make([]int, len(pool))
 			order := make([]int, len(pool))
 			for i, m := range pool {
 				sides[i], order[i] = m.side, int(cues[m.first].StartMs)
-			}
-			apart := math.Abs(a.raw - b.raw)
-			// Nearer shifts don't tell each line apart surely. But where both
-			// move their lines further than the two lie apart, a line on the
-			// wrong side still ends nearer its speech than it is now.
-			if r.k == 1 && min(math.Abs(a.raw), math.Abs(b.raw)) > apart {
-				apart = max(apart, fitTolMs)
 			}
 			stray = strayLines(sides, order, apart)
 			for i := range pool {
@@ -956,10 +965,14 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			}
 			switch {
 			case silent(w):
+				quiet = append(quiet, w)
 				k.logf("%s: heard no speech", name)
 			case noSureSpeech(w) && na+nb+len(other) == 0:
 				k.logf("%s: heard no speech in a language Whisper is sure of (%s %.2f)", name, w.Tr.Language, w.Tr.Probability)
 			default:
+				if na+nb+len(other) == 0 && heardIn(w, subLang) {
+					blank = append(blank, w)
+				}
 				k.logf("%s: heard %d lines at %+d ms, %d at %+d ms, %d at neither", name, na, a.OffsetMs, nb, b.OffsetMs, len(other))
 			}
 			switch n, at := thirdShift(other, a.raw, b.raw); {
@@ -995,10 +1008,29 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 		// b's that no anchor settles are looked for, loosely, at both.
 		// Loose matches are protected like anchors: one at a's shift is never
 		// left out, and each must move with the shift it was said at.
+		// But one of them alone among lines at the other shift is a slip
+		// (looseSlip), and moves with those.
 		lastSaidA, firstSaidB := lastA.first, firstB.first
 		saidA, saidB := map[int]bool{}, map[int]bool{}
+		loose := make([]int, firstB.first) // by line: 0 for a, 1 for b, -1 for neither
+		for c := range loose {
+			loose[c] = -1
+			if c > lastA.first {
+				loose[c] = saidAt(cues[c], heardWins, r.k, a.raw, b.raw)
+			}
+		}
+		if len(misheard) == 0 { // a second line that disagrees, and the place isn't clear
+			sides, order := make([]int, len(pool)), make([]int, len(pool))
+			for i, m := range pool {
+				sides[i], order[i] = m.side, m.first
+			}
+			if c := looseSlip(sides, order, loose, apart); c >= 0 {
+				k.logf("%s: break %d: the line at %s, heard loosely at the other shift among the lines at their own, taken as misheard", who, s, srtStamp(cues[c].StartMs))
+				loose[c] = -1 // heard at neither, so it counts as unconfirmed
+			}
+		}
 		for c := lastA.first + 1; c < firstB.first; c++ {
-			switch saidAt(cues[c], heardWins, r.k, a.raw, b.raw) {
+			switch loose[c] {
 			case 0:
 				saidA[c] = true
 				heardA[c] = true
@@ -1011,6 +1043,59 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 					firstSaidB = c
 				}
 			}
+		}
+		between := cues[lastSaidA+1 : firstSaidB]
+		unsaid := func(ws ...WindowText) int { return r.unsaid(between, ws, a.OffsetMs, b.OffsetMs, durMs) }
+		// Told a language, the server writes down a scene in another one as
+		// words of the one it was told, and no line matches them. Where the
+		// windows like that hold enough of these lines together (one alone
+		// can't when the shift changes by more than a window), the one with
+		// the most at either shift is asked again without a language. When it
+		// is another one, they all are; when it isn't, that window is out and
+		// the rest are looked at. Noise it can't place in a language is no
+		// such scene, and where a server that says 1 for everything named one,
+		// a second window has to name the same.
+		named := map[string]bool{}
+		unasked := slices.Clone(blank)
+		for n := 0; n < breakAskMax && lang != "" && len(unasked) > 0 && unsaid(quiet...) < breakUnconfirmedWarn &&
+			unsaid(slices.Concat(quiet, blank)...) >= breakUnconfirmedWarn; n++ {
+			holds := func(w WindowText) (n int) {
+				for _, c := range between {
+					for _, off := range []int64{a.OffsetMs, b.OffsetMs} {
+						if r.scale(c.StartMs)+off >= w.BaseMs && r.scale(c.EndMs)+off <= w.endMs(durMs) {
+							n++
+						}
+					}
+				}
+				return n
+			}
+			most := slices.MaxFunc(unasked, func(x, y WindowText) int { return cmp.Compare(holds(x), holds(y)) })
+			w, err := k.askOpen(ctx, fmt.Sprintf("%s, break %d", who, s), v, t, most, durMs)
+			if err != nil {
+				return nil, err
+			}
+			if w.Err != nil {
+				break // it says nothing, and the next one would hardly do better
+			}
+			same := func(x WindowText) bool { return x.BaseMs == most.BaseMs }
+			unasked = slices.DeleteFunc(unasked, same)
+			tongue := media.BaseLanguage(w.Tr.Language)
+			switch {
+			case silent(w):
+				quiet = append(quiet, most)
+				blank = slices.DeleteFunc(blank, same)
+			case heardIn(w, subLang) || noSureSpeech(w):
+				blank = slices.DeleteFunc(blank, same)
+			case w.Tr.Probability < 1 || tongue != "" && named[tongue]:
+				quiet, blank, unasked = append(quiet, blank...), nil, nil
+			default:
+				named[tongue] = true
+			}
+		}
+		if n := unsaid(quiet...); n >= breakUnconfirmedWarn {
+			part = -1 // no fix without this break goes out instead
+			return nil, rule("break %d: nobody was heard saying %d of the lines between %s and %s where they should be said, so nothing tells where the shift changes", s, n,
+				srtStamp(cues[lastSaidA].StartMs), srtStamp(cues[firstSaidB].StartMs))
 		}
 		from, ok := cutBetween(cues, lastSaidA, firstSaidB, a.OffsetMs, b.OffsetMs, heardA, r.scale)
 		if !ok && (lastSaidA != lastA.first || firstSaidB != firstB.first) {
@@ -1188,9 +1273,40 @@ func strayLines(side, order []int, sep float64) map[int]bool {
 	return out
 }
 
+// looseSlip gives the one line heard only loosely (loose, by line: saidAt)
+// that is taken as misheard, or -1. The surely heard lines at a break (side
+// 0 or 1 at line order[i]) and the loose ones between them are looked at
+// together, by strayLines' own test: so at least two others between the
+// place the shift changes and the line say it is wrong, and it is at most
+// breakStrayShare of all. Two such lines are no slip: they can be a piece.
+func looseSlip(side, order, loose []int, sep float64) int {
+	side, order = slices.Clone(side), slices.Clone(order)
+	sure := len(side)
+	for c, i := range loose {
+		if i >= 0 {
+			side, order = append(side, i), append(order, c)
+		}
+	}
+	out := strayLines(side, order, sep)
+	if len(out) != 1 {
+		return -1
+	}
+	for i := range out {
+		if i >= sure {
+			return order[i]
+		}
+	}
+	return -1
+}
+
 // breakUnconfirmedWarn is how many unconfirmed lines at a break get a log
-// line of their own, to check by eye.
+// line of their own, to check by eye. With as many where nobody spoke
+// (unsaid), no break is placed.
 const breakUnconfirmedWarn = 5
+
+// breakAskMax is how many windows at one break are asked again without a
+// language: each is another piece of sound for the server.
+const breakAskMax = 4
 
 // unconfirmedBetween counts the lines after last and before first (the last
 // line heard at the earlier shift and the first at the later) that no
@@ -1200,6 +1316,24 @@ func unconfirmedBetween(last, first int, saidA, saidB map[int]bool) int {
 	n := 0
 	for c := last + 1; c < first; c++ {
 		if !saidA[c] && !saidB[c] {
+			n++
+		}
+	}
+	return n
+}
+
+// unsaid counts the lines with words that lie, at shift a and at shift b, in
+// a window nobody spoke in (quiet). The server missed them, or nobody says
+// them: either way the break could go anywhere among them. Sung lines don't
+// count, since a song can come back as silence from a server that works.
+func (r FitResult) unsaid(lines []Cue, quiet []WindowText, a, b, durMs int64) (n int) {
+	in := func(c Cue, off int64) bool {
+		return slices.ContainsFunc(quiet, func(w WindowText) bool {
+			return r.scale(c.StartMs)+off >= w.BaseMs && r.scale(c.EndMs)+off <= w.endMs(durMs)
+		})
+	}
+	for _, c := range lines {
+		if len(tokenList(c.Text)) > 0 && !strings.ContainsAny(c.Text, refNotes) && in(c, a) && in(c, b) {
 			n++
 		}
 	}

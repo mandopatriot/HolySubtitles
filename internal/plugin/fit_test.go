@@ -252,12 +252,108 @@ func TestUnspaced(t *testing.T) {
 		want       bool
 	}{
 		{"ja", "俺はもう家に帰るよ", true}, {"zh-TW", "我要回家了 OK", true}, {"th", "ฉันจะกลับบ้านแล้ว", true},
-		{"ko", "나는 이제 집에 갈게", false}, {"en", "俺はもう家に帰るよ", false}, {"ja", "I am going home now", false}, {"ja", "", false},
+		{"ko", "나는 이제 집에 갈게", false}, {"en", "俺はもう家に帰るよ", false}, {"ja", "I am going home now", false}, {"ja", "...", false},
+		// Tags are no text, and one line of two is enough.
+		{"ja", `<font color="#ffff00">俺はもう</font>`, true}, {"ja", `{\an8}{\fad(200,200)}俺は`, true}, {"ja", `<font color="#ffff00">Go home</font>`, false},
+		{"zh", "我要回家了\nI am going home now, don't worry", true}, {"zh", "I am going home now, don't worry\n<i>我要回家了</i>", true},
+		{"zh", "我&nbsp;&nbsp;要", true}, {"ja", "I am going home now, 俺", false},
+		{"ja", "スーパーマーー Go", true}, {"ja", "ｶﾞｰ go", true}, {"zh", `我要回家了\NI am going home now, don't worry`, true},
 	} {
-		if got := unspaced([]Cue{{Text: c.text}}, c.lang); got != c.want {
+		if got := unspaced(readText(t, "srt", c.text), c.lang); got != c.want {
 			t.Errorf("%s %q: %t, want %t", c.lang, c.text, got, c.want)
 		}
 	}
+	const home, en = `{\an8\fnArial Unicode MS}我要回家了`, `{\fs12}I am going home now, don't worry`
+	for _, c := range []struct {
+		name string
+		text []string
+		want bool
+	}{
+		{"both in one event", []string{home + `\N` + en, en + `\n` + home}, true},
+		{"an event each, at one time", []string{home, "=" + en, home, "=" + en}, true},
+		{"English, with a sign or two", []string{en, en, "=" + home, en, en}, false},
+	} {
+		if got := unspaced(readText(t, "ass", c.text...), "zh"); got != c.want {
+			t.Errorf("ass, %s: %t, want %t", c.name, got, c.want)
+		}
+	}
+	// Many short events of something else among the lines: most letters say it.
+	zh, latin := []Cue{}, []Cue{}
+	for i := range int64(350) {
+		zh = append(zh, readText(t, "ass", "我要回家了，你不用担心我")[0])
+		zh[i].StartMs = i * 10_000
+	}
+	for _, short := range []string{"ka", `{\p1}m 0 0 l 10 0 10 10`} {
+		latin = nil
+		for i := range int64(500) {
+			latin = append(latin, readText(t, "ass", short)[0])
+			latin[i].StartMs = i*7_000 + 3_000
+		}
+		if !unspaced(slices.Concat(zh, latin), "zh") {
+			t.Errorf("350 Chinese lines and 500 of %q don't count as Chinese", short)
+		}
+	}
+	// A song's signs, each an event, in an English one marked as Chinese; and
+	// a real pair with long English lines.
+	song, pair := []Cue{}, []Cue{}
+	for i := range int64(400) {
+		c := readText(t, "ass", "我要")[0]
+		c.StartMs = i * 9_000
+		song = append(song, c)
+		if i < 350 {
+			c = readText(t, "ass", en)[0]
+			c.StartMs = i*11_000 + 4_000
+			song = append(song, c)
+		}
+		c = readText(t, "ass", `她昨天晚上没有回家，我们都很担心\NShe didn't come home last night and all of us were terribly worried about her`)[0]
+		c.StartMs = i * 9_000
+		pair = append(pair, c)
+	}
+	if unspaced(song, "zh") || !unspaced(pair, "zh") {
+		t.Errorf("English with a song's signs: %t; a pair: %t", unspaced(song, "zh"), unspaced(pair, "zh"))
+	}
+	// Its translation a few ms later is no line of its own.
+	near := readText(t, "ass", home, "="+en, home, "="+en)
+	near[1].StartMs += 40
+	near[3].StartMs -= fitSameStartMs
+	if !unspaced(near, "zh") {
+		t.Error("a translation 40 ms later counts as a line of its own")
+	}
+	if near[1].StartMs, near[3].StartMs = near[1].StartMs+500, near[3].StartMs-500; unspaced(near, "zh") {
+		t.Error("lines half a second apart count as one")
+	}
+	// A few Japanese signs in an English subtitle marked as Japanese.
+	signs := []string{"I am going home now", "駅", "Don't worry about me", "I will be fine", "出口\nExit", "See you there"}
+	if unspaced(readText(t, "srt", signs...), "ja") {
+		t.Error("an English subtitle with Japanese signs counts as Japanese")
+	}
+}
+
+// readText is a subtitle with these texts, 2 s apart; "=" before one puts it
+// at the time of the one before.
+func readText(t *testing.T, format string, texts ...string) []Cue {
+	t.Helper()
+	var b strings.Builder
+	if format == "ass" {
+		b.WriteString("[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+	}
+	at := 0
+	for i, s := range texts {
+		s, same := strings.CutPrefix(s, "=")
+		if !same {
+			at += 2
+		}
+		if format == "ass" {
+			fmt.Fprintf(&b, "Dialogue: 0,0:00:%02d.00,0:00:%02d.00,Default,,0,0,0,,%s\n", at, at+1, s)
+		} else {
+			fmt.Fprintf(&b, "%d\n00:00:%02d,000 --> 00:00:%02d,000\n%s\n\n", i+1, at, at+1, s)
+		}
+	}
+	cues, err := readCues([]byte(b.String()), format)
+	if err != nil || len(cues) != len(texts) {
+		t.Fatalf("%d cues of %d: %v", len(cues), len(texts), err)
+	}
+	return cues
 }
 
 // subgen's phrases (Transcript.Subgen in every window that counts) take

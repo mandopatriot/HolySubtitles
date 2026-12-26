@@ -918,13 +918,15 @@ func TestCheckNamesUploads(t *testing.T) {
 // marked as English is still judged.
 func TestCheckUnspacedLanguage(t *testing.T) {
 	cues := film(35, filmMs)
-	for i := range cues {
-		cues[i].Text = "俺はもう家に帰るよ\u3000心配しないで"
-	}
+	const ja = "俺はもう家に帰るよ\u3000心配しないで"
 	for _, c := range []struct {
-		lang     string
-		turnDown bool
-	}{{"ja", false}, {"en", true}} {
+		lang, text string
+		turnDown   bool
+	}{{"ja", ja, false}, {"en", ja, true}, {"ja", `<font color="#ffff00">` + ja + "</font>", false},
+		{"zh", "我要回家了\nI am going home now, don't worry", false}} {
+		for i := range cues {
+			cues[i].Text = c.text
+		}
 		av := newFakeAV(film(36, filmMs), 1, 0)
 		r := newRig(t, av, cues)
 		r.c.Language, r.ft.row.Language, r.c.Fetched, r.k.turnDown = c.lang, c.lang, true, true
@@ -941,7 +943,7 @@ func TestCheckUnspacedLanguage(t *testing.T) {
 		err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc)
 		if !errors.Is(err, errRule) || out.TurnedDown != c.turnDown || (av.calls > 0) != c.turnDown ||
 			strings.Contains(err.Error(), "without spaces") == c.turnDown {
-			t.Errorf("%s: turned down %t after %d uploads: %v", c.lang, out.TurnedDown, av.calls, err)
+			t.Errorf("%s %q: turned down %t after %d uploads: %v", c.lang, c.text, out.TurnedDown, av.calls, err)
 		}
 	}
 }
@@ -975,6 +977,7 @@ func TestCheckOddEnd(t *testing.T) {
 		r := newRig(t, newFakeAV(cues, c.k, c.b), cues)
 		w := hearWords(cues, filmMs, 1, c.off, "en", 31)[c.window]
 		r.av.heard[w.BaseMs] = w.Tr
+		r.av.hearAt = din // around it no line is made out
 		out := &syncOutcome{}
 		err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc)
 		if c.sync {

@@ -1,0 +1,351 @@
+package plugin
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"whisper-subtitles/internal/media"
+)
+
+// answerAV answers some pieces its own way: answer gets the piece's start and
+// the language the server is told, and says no for a piece it leaves alone.
+type answerAV struct {
+	*fakeAV
+	answer func(start int64, lang string) (tr Transcript, err error, ok bool)
+}
+
+func (a answerAV) Transcribe(ctx context.Context, path, lang string) (Transcript, error) {
+	tr, err := a.fakeAV.Transcribe(ctx, path, lang)
+	if err == nil {
+		if own, err, ok := a.answer(a.last, lang); ok {
+			return own, err
+		}
+	}
+	return tr, err
+}
+
+// said is an answer with n words in one stretch a few seconds in.
+func said(lang string, prob float64, n int, words bool) Transcript {
+	s := Segment{Start: 10, End: 60}
+	for i := range n {
+		s.Text += otherVocab[i%len(otherVocab)] + " "
+	}
+	tr := Transcript{Language: lang, Probability: prob, Duration: 90, Segments: []Segment{s}, Words: words}
+	if words {
+		tr.WordTiming = ptr("asr")
+	}
+	return tr
+}
+
+// Lines a little early are left alone, also when the window at an end reads
+// the other way: that window backs no shift for all the others.
+func TestEarlyLinesStayWithAnOddEnd(t *testing.T) {
+	cues := film(43, filmMs)
+	for _, odd := range []int{0, 11} {
+		wins := hearWords(cues, filmMs, 1, 600, "en", 43)
+		wins[odd] = hearWords(cues, filmMs, 1, -450, "en", 43)[odd]
+		if r := fitSubtitle(cues, "en", wins); r.Sync || !r.inSync {
+			t.Errorf("window %d: %s", odd+1, r)
+		}
+	}
+}
+
+// The scene in another language again, where the shift changes by more than
+// one piece holds: no piece has five of its lines at both shifts, but all of
+// them together do.
+func TestLongBreakInAnotherLanguage(t *testing.T) {
+	for _, c := range []struct {
+		prob  float64
+		music int // the question that gets "la"
+	}{{0.98, 0}, {1, 0}, {1, 2}} { // 1: a server that can't say how sure it is
+		untold := 0
+		cues, at := film(26, filmMs), media.WindowStarts(filmMs)
+		from, to := at[5], at[6]
+		cut := from + media.WindowMs + 60_000
+		av := newFakeAV(nil, 1, 0)
+		av.heard, av.hearAt = nil, func(start int64) Transcript {
+			r := lcg(uint64(start) + 7)
+			return hearWindow(cues, start, func(ms int64) (float64, bool) {
+				if ms < cut {
+					return float64(ms) + 2000, true
+				}
+				return float64(ms) + 122_000, true
+			}, "en", &r, true).Tr
+		}
+		r := newRig(t, av, cues)
+		french := otherLanguage(film(77, filmMs))
+		r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
+			if start <= from || start >= to {
+				return Transcript{}, nil, false
+			}
+			x := lcg(uint64(start) + 3)
+			tr := hearWindow(french, start, func(ms int64) (float64, bool) { return float64(ms), true }, "fr", &x, true).Tr
+			tr.Probability = c.prob
+			if lang != "" {
+				tr.Language, tr.Probability = lang, 1
+			} else if untold++; untold == c.music {
+				tr.Language = "la"
+			}
+			return tr, nil, true
+		}}
+		err := r.run()
+		r.noSync(t)
+		if err == nil || !strings.Contains(err.Error(), "nobody was heard saying") {
+			t.Errorf("%+v: %v, told %q\n%s", c, err, av.langs, r.log)
+		}
+	}
+}
+
+// A server that can't say how sure it is calls noise a language with a
+// probability of 1, and another one in each piece. That is no scene in
+// another language: the fix is the same as from a server that isn't sure.
+// Noise that gets a name a second time, next to the first or not, counts as
+// such a scene, and the subtitle is left alone.
+func TestBreakNoiseNamedForSure(t *testing.T) {
+	cues, at := film(26, filmMs), media.WindowStarts(filmMs)
+	from := at[5]
+	var fix []string
+	for _, c := range []struct {
+		names []string
+		prob  float64
+		fixes int
+	}{
+		{[]string{"nn", "cy", "la", "mi"}, 0.3, 1},
+		{[]string{"nn", "cy", "la", "mi"}, 1, 1},
+		{[]string{"nn", "cy", "la", "nn"}, 1, 0},
+	} {
+		av := newFakeAV(nil, 1, 0)
+		av.heard, av.hearAt = nil, func(start int64) Transcript {
+			r := lcg(uint64(start) + 7)
+			return hearWindow(cues, start, func(ms int64) (float64, bool) {
+				if ms < from+media.WindowMs+60_000 {
+					return float64(ms) + 2000, true
+				}
+				return float64(ms) + 6000, true
+			}, "en", &r, true).Tr
+		}
+		r, untold := newRig(t, av, cues), 0
+		r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
+			if start <= from || start >= at[6] {
+				return Transcript{}, nil, false
+			}
+			if lang != "" {
+				return said(lang, 1, 25, true), nil, true
+			}
+			untold++
+			return said(c.names[(untold-1)%len(c.names)], c.prob, 4, true), nil, true
+		}}
+		err := r.run()
+		r.ft.mu.Lock()
+		sent := r.ft.syncs
+		r.ft.mu.Unlock()
+		if len(sent) != c.fixes || untold != len(c.names) {
+			t.Errorf("%+v: %d fixes sent, asked %d times without a language: %v\n%s", c, len(sent), untold, err, r.log)
+		}
+		if fix == nil {
+			fix = sent
+		} else if len(sent) > 0 && !slices.Equal(sent, fix) {
+			t.Errorf("sent %v, and %v when sure", fix, sent)
+		}
+	}
+}
+
+// Whisper takes Croatian for Serbian and the like. A subtitle that ends early
+// is still turned down then.
+func TestEndsEarlyCloseLanguage(t *testing.T) {
+	for _, c := range []struct {
+		tag, sub, heard string
+		prob            float64
+	}{{"hrv", "hr", "sr", 0.95}, {"hrv", "hr", "bs", 0.95}, {"nor", "no", "nn", 0.95}, {"ind", "id", "ms", 0.95}, {"hin", "hi", "ur", 0.95},
+		{"hrv", "hr", "hr", 0.55}, {"hrv", "hr", "bs", 0.5}} { // the rest of it went to the other two
+		cues := film(26, filmMs)
+		av := newFakeAV(cues, 1, 0)
+		av.tracks[0].Language = c.tag
+		r := newRig(t, av, cues[:len(cues)/2])
+		r.ft.row.Language, r.c.Language = c.sub, c.sub
+		r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
+			tr := av.heard[start]
+			tr.Language, tr.Probability = c.heard, c.prob
+			if lang != "" {
+				tr.Language, tr.Probability = lang, 1
+			}
+			return tr, nil, true
+		}}
+		r.k.turnDown, r.c.Fetched = true, true
+		if err := r.run(); len(r.turnDowns()) != 1 {
+			t.Errorf("%s heard as %s %.2f: not turned down: %v\n%s", c.sub, c.heard, c.prob, err, r.log)
+		}
+	}
+}
+
+// A song in the film's language in one of the last two pieces and music in the
+// other, written down as words when a language is told: one piece isn't enough
+// to turn the subtitle down, whichever of them has more words.
+func TestEndsEarlySongAndMusic(t *testing.T) {
+	cues, at := film(26, filmMs), media.WindowStarts(filmMs)
+	for _, words := range [][2]int{{75, 70}, {70, 80}} {
+		av := newFakeAV(cues, 1, 0)
+		r := newRig(t, av, endingAt(cues, at[10]-20_000))
+		r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
+			switch {
+			case start < at[10]:
+				return Transcript{}, nil, false
+			case start == at[10]:
+				return said("en", 0.95, words[0], true), nil, true
+			case lang != "":
+				return said(lang, 1, words[1], true), nil, true
+			}
+			return said("nn", 0.4, 4, true), nil, true
+		}}
+		r.k.turnDown, r.c.Fetched = true, true
+		if err := r.run(); len(r.turnDowns()) != 0 {
+			t.Errorf("%d and %d words: turned down: %v\n%s", words[0], words[1], err, r.log)
+		}
+	}
+}
+
+// Whisper often names music Norwegian Nynorsk. Half sure of that, it says
+// nothing about a Norwegian track, however close the two languages are.
+func TestEndsEarlySongAndMusicNorwegian(t *testing.T) {
+	cues, at := film(26, filmMs), media.WindowStarts(filmMs)
+	av := newFakeAV(cues, 1, 0)
+	av.tracks[0].Language = "nor"
+	r := newRig(t, av, endingAt(cues, at[10]-20_000))
+	r.ft.row.Language, r.c.Language = "no", "no"
+	r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
+		switch {
+		case start < at[10]:
+			tr := av.heard[start]
+			tr.Language, tr.Probability = "no", 1
+			return tr, nil, true
+		case start == at[10]:
+			return said("no", 0.95, 75, true), nil, true
+		case lang != "":
+			return said(lang, 1, 70, true), nil, true
+		}
+		return said("nn", 0.6, 70, true), nil, true
+	}}
+	r.k.turnDown, r.c.Fetched = true, true
+	if err := r.run(); len(r.turnDowns()) != 0 {
+		t.Errorf("turned down: %v\n%s", err, r.log)
+	}
+}
+
+// A piece asked again that comes back without word timings, as from a server
+// after a crash, doesn't turn the whole check to phrases.
+func TestAskedAgainWithoutWords(t *testing.T) {
+	cues, last := film(26, filmMs), media.WindowStarts(filmMs)[11]
+	av := newFakeAV(cues, 1, 700)
+	r := newRig(t, av, endingAt(cues, last-20_000))
+	r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
+		if start < last {
+			return Transcript{}, nil, false
+		}
+		if lang != "" {
+			return said(lang, 1, 70, true), nil, true
+		}
+		return said("en", 0.95, 15, false), nil, true
+	}}
+	r.k.turnDown, r.c.Fetched = true, true
+	err := r.run()
+	r.ft.mu.Lock()
+	defer r.ft.mu.Unlock()
+	if len(r.ft.syncs) != 1 || len(r.ft.turnDowns) != 0 {
+		t.Errorf("%d fixes sent, turned down %v: %v\n%s", len(r.ft.syncs), r.ft.turnDowns, err, r.log)
+	}
+}
+
+// A server that fails twice on the piece asked again has answered it once
+// already, so nothing is lost and the check goes on.
+func TestAskedAgainServerFails(t *testing.T) {
+	cues, last := film(26, filmMs), media.WindowStarts(filmMs)[11]
+	av := newFakeAV(cues, 1, 2500)
+	r := newRig(t, av, endingAt(cues, last-20_000))
+	r.k.asr = untoldAnswer{otherTongue{av, last - 1, last + 1, otherLanguage(film(77, filmMs))}, fmt.Errorf("%w: HTTP 500", errASRFailed)}
+	r.k.turnDown, r.c.Fetched = true, true
+	err := r.run()
+	r.ft.mu.Lock()
+	defer r.ft.mu.Unlock()
+	if len(r.ft.syncs) != 1 || errors.Is(err, errCutOff) {
+		t.Errorf("%d fixes sent: %v\n%s", len(r.ft.syncs), err, r.log)
+	}
+}
+
+// Words nobody can place, all in the film's language: a few pieces are asked
+// again, not every one there is.
+func TestBreakAsksOnlyAFew(t *testing.T) {
+	cues, at := film(26, filmMs), media.WindowStarts(filmMs)
+	from, to := at[5], at[6]
+	av := newFakeAV(nil, 1, 0)
+	av.heard, av.hearAt = nil, func(start int64) Transcript {
+		r := lcg(uint64(start) + 7)
+		return hearWindow(cues, start, func(ms int64) (float64, bool) {
+			if ms < from+media.WindowMs+60_000 {
+				return float64(ms) + 2000, true
+			}
+			return float64(ms) + 4000, true
+		}, "en", &r, true).Tr
+	}
+	r, other := newRig(t, av, cues), film(77, filmMs)
+	r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
+		if start <= from || start >= to {
+			return Transcript{}, nil, false
+		}
+		x := lcg(uint64(start) + 3)
+		return hearWindow(other, start, func(ms int64) (float64, bool) { return float64(ms), true }, "en", &x, true).Tr, nil, true
+	}}
+	err, untold := r.run(), 0
+	for _, l := range av.langs {
+		if l == "" {
+			untold++
+		}
+	}
+	if untold != breakAskMax {
+		t.Errorf("%d pieces asked again, want %d: %v\n%s", untold, breakAskMax, err, r.log)
+	}
+}
+
+// One piece asked again that gets no answer doesn't end it: two others that
+// stay are proof enough.
+func TestEndsEarlyOneAnswerLost(t *testing.T) {
+	cues, untold := film(26, filmMs), 0
+	av := newFakeAV(cues, 1, 0)
+	av.tracks[0].Language = "eng"
+	r := newRig(t, av, cues[:len(cues)/2])
+	r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
+		if lang == "" {
+			if untold++; untold == 2 {
+				return Transcript{}, fmt.Errorf("%w: HTTP 400", ErrASR), true
+			}
+		}
+		return Transcript{}, nil, false
+	}}
+	r.k.turnDown, r.c.Fetched = true, true
+	if err := r.run(); len(r.turnDowns()) != 1 || untold != 3 {
+		t.Errorf("turned down %v after %d questions: %v\n%s", r.turnDowns(), untold, err, r.log)
+	}
+}
+
+// A server that fails on every such question is asked twice and no more: the
+// question may be what it fails on.
+func TestEndsEarlyNoAnswers(t *testing.T) {
+	cues, untold := film(26, filmMs), 0
+	av := newFakeAV(cues, 1, 0)
+	av.tracks[0].Language = "eng"
+	r := newRig(t, av, cues[:len(cues)/2])
+	r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
+		if lang == "" {
+			untold++
+			return Transcript{}, fmt.Errorf("%w: HTTP 400", ErrASR), true
+		}
+		return Transcript{}, nil, false
+	}}
+	r.k.turnDown, r.c.Fetched = true, true
+	if err := r.run(); len(r.turnDowns()) != 0 || untold != integTailWindows {
+		t.Errorf("turned down %v after %d questions: %v\n%s", r.turnDowns(), untold, err, r.log)
+	}
+}

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -665,8 +667,28 @@ func TestCheckShortPart(t *testing.T) {
 	r.noSync(t)
 
 	// The same, right as it is: its lines stay where they are, so nothing
-	// has to back them and the rest is fixed.
+	// has to back them. But nobody is heard where the last of them should be
+	// said, so nothing tells where the break goes.
 	r = breakRig(t, cues, two(only(0)), true, 67)
+	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "nobody was heard saying") {
+		t.Errorf("silent, right as it is: %v\n%s", err, r.log)
+	}
+	r.noSync(t)
+
+	// With noise there instead of silence, the rest is fixed.
+	r = breakRig(t, cues, two(only(0)), true, 67)
+	said := r.av.hearAt
+	r.av.hearAt = func(at int64) Transcript {
+		if tr := said(at); len(tr.Segments) > 0 {
+			return tr
+		}
+		return din(at)
+	}
+	for at, tr := range r.av.heard {
+		if len(tr.Segments) == 0 {
+			r.av.heard[at] = din(at)
+		}
+	}
 	if err := r.run(); err != nil {
 		t.Fatalf("quiet, right as it is: %v\n%s", err, r.log)
 	}
@@ -1148,16 +1170,19 @@ func TestRefineStarts(t *testing.T) {
 	}
 }
 
-// A break in a stretch with no speech at all, such as a battle with no
-// lines: Whisper answers the probes there with nothing and no sure
-// language. The silence counts as heard, so the break is placed rather
-// than left alone for having no new place to listen.
+// A break in a stretch with no speech at all, such as a song: Whisper
+// answers the probes there with nothing and no sure language. The silence
+// counts as heard, so the break is placed rather than left alone for having
+// no new place to listen.
 // Noise Whisper writes down but can't place in a language (music, a battle)
 // is heard the same way.
 func TestCheckBreakSilentStretch(t *testing.T) {
 	for _, noise := range []bool{false, true} {
 		cues, two := grown(83, 700, 2000, 4500)
 		q0, q1 := cues[680].StartMs, cues[720].StartMs
+		if !noise {
+			sung(cues[680:720])
+		}
 		place := func(ms int64) (float64, bool) {
 			if ms >= q0 && ms < q1 {
 				return 0, false
@@ -1171,7 +1196,7 @@ func TestCheckBreakSilentStretch(t *testing.T) {
 			if len(tr.Segments) == 0 {
 				tr.Language, tr.Probability = "nn", 0.2
 				if noise {
-					tr.Segments = []Segment{{Start: 3, End: 9, Text: "clang roar clang clang"}}
+					tr = din(st)
 				}
 			}
 			return tr
@@ -1298,6 +1323,131 @@ func TestCheckBreakUnsureWithoutWords(t *testing.T) {
 	}
 }
 
+// din is a piece of noise that Whisper writes down but can't place in a
+// language.
+func din(int64) Transcript {
+	return Transcript{Language: "nn", Probability: 0.2, Segments: []Segment{{Start: 3, End: 9, Text: "clang roar clang clang"}}}
+}
+
+// sung makes the lines a song.
+func sung(cues []Cue) {
+	for i := range cues {
+		cues[i].Text = "♪ " + cues[i].Text + " ♪"
+	}
+}
+
+// Eight minutes of the subtitle's lines, and the server says nobody spoke
+// there: it missed them, so nothing tells where among them the shift changes,
+// and nothing is sent. Notes, a song, a few lines or noise there are normal,
+// and one shift for the whole film needs no such place.
+func TestCheckBreakLinesInSilence(t *testing.T) {
+	notes := func(cues []Cue) {
+		for i := range cues {
+			cues[i].Text = "(DOOR SLAMS)"
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		lines   func([]Cue) // what is done to the lines there
+		every   int         // only one in so many of them is there
+		noise   int64       // from here on noise is heard, not silence
+		grow    float64     // how far the shift changes among them
+		refused bool
+	}{
+		{"speech", nil, 1, filmMs, 4500, true},
+		{"speech, noise in most pieces", nil, 1, 2_700_000, 4500, true},
+		{"speech, noise in every piece", nil, 1, 0, 4500, false},
+		{"notes", notes, 1, filmMs, 4500, false},
+		{"a song", sung, 1, filmMs, 4500, false},
+		{"four lines", nil, 30, filmMs, 4500, false},
+		{"speech, one shift", nil, 1, filmMs, 0, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			all, two := grown(89, 700, 2000, c.grow)
+			q0, q1 := all[640].StartMs, all[760].StartMs
+			if c.lines != nil {
+				c.lines(all[640:760])
+			}
+			var cues []Cue
+			for i, cu := range all {
+				if i < 640 || i >= 760 || (i-640)%c.every == 0 {
+					cues = append(cues, cu)
+				}
+			}
+			r := breakRig(t, cues, func(ms int64) (float64, bool) {
+				if ms >= q0 && ms < q1 {
+					return 0, false
+				}
+				return two(ms)
+			}, true, 89)
+			hear := r.av.hearAt
+			r.av.hearAt = func(at int64) Transcript {
+				if tr := hear(at); len(tr.Segments) > 0 || at < c.noise {
+					return tr
+				}
+				return din(at)
+			}
+			err := r.run()
+			if c.refused {
+				if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "break 1: nobody was heard saying ") {
+					t.Errorf("%v\n%s", err, r.log)
+				}
+				r.noSync(t)
+				return
+			}
+			if err != nil {
+				t.Fatalf("%v\n%s", err, r.log)
+			}
+			f := r.syncBody(t)
+			if (len(f.Breaks) == 1) != (c.grow > 0) {
+				t.Errorf("sent %s", f)
+			}
+			for _, cu := range cues {
+				want := int64(2000)
+				if cu.StartMs >= q1 {
+					want += int64(c.grow)
+				}
+				if in := cu.StartMs >= q0 && cu.StartMs < q1; !in && abs64(fixedAt(f, cu.StartMs)-cu.StartMs-want) > 150 {
+					t.Fatalf("sent %s: the line at %s isn't moved by %d ms\n%s", f, srtStamp(cu.StartMs), want, r.log)
+				}
+			}
+		})
+	}
+}
+
+// Which lines count: with words, not sung, and whole in a silent window at
+// both shifts, 0 and +3 s here.
+func TestUnsaid(t *testing.T) {
+	quiet := []WindowText{{BaseMs: 100_000}, {BaseMs: 190_000, cutMs: 45_000}}
+	for _, c := range []struct {
+		name     string
+		from, to int64
+		text     string
+		want     int
+	}{
+		{"in it", 100_000, 102_000, "home again", 1},
+		{"starts before it", 99_900, 102_000, "home again", 0},
+		{"ends after it at one shift", 185_000, 187_500, "home again", 0},
+		{"in one at the first shift and in the next at the other", 187_000, 189_000, "home again", 1},
+		{"up to where it was heard", 229_000, 232_000, "home again", 1},
+		{"past where it was heard", 229_000, 232_100, "home again", 0},
+		{"a note", 100_000, 102_000, "(SIGHS)", 0},
+		{"sung", 100_000, 102_000, "♪ home again ♪", 0},
+	} {
+		if n := (FitResult{}).unsaid([]Cue{{StartMs: c.from, EndMs: c.to, Text: c.text}}, quiet, 0, 3000, media.WindowMs); n != c.want {
+			t.Errorf("%s: %d, want %d", c.name, n, c.want)
+		}
+	}
+	// With a frame-rate change, where a line is counts after it.
+	line := []Cue{{StartMs: 97_000, EndMs: 98_000, Text: "home again"}}
+	if n := (FitResult{FromFPS: 25, ToFPS: 24}).unsaid(line, quiet, 0, 3000, media.WindowMs); n != 1 {
+		t.Errorf("25 to 24 fps: %d, want 1", n)
+	}
+	if n := (FitResult{}).unsaid(line, quiet, 0, 3000, media.WindowMs); n != 0 {
+		t.Errorf("no change: %d, want 0", n)
+	}
+}
+
 func TestSilent(t *testing.T) {
 	if !silent(WindowText{}) || silent(WindowText{Err: errASRLost}) || silent(WindowText{Tr: Transcript{Segments: []Segment{{Text: "hi"}}}}) {
 		t.Error("silent")
@@ -1320,11 +1470,12 @@ func TestSilent(t *testing.T) {
 	}
 }
 
-// A bracket longer than one window, where nothing is said: the probes
+// A bracket longer than one window, where nobody speaks: the probes
 // cover it between them, and that is enough to place the break.
 func TestCheckBreakLongQuietStretch(t *testing.T) {
 	cues, two := grown(89, 700, 2000, 4500)
 	q0, q1 := cues[640].StartMs, cues[760].StartMs
+	sung(cues[640:760])
 	if q1-q0 < 5*60_000 {
 		t.Fatalf("quiet stretch %d ms, want over 5 minutes", q1-q0)
 	}
@@ -1349,6 +1500,7 @@ func TestCheckBreakLongQuietStretch(t *testing.T) {
 func TestCheckBreakProbesMeet(t *testing.T) {
 	cues, two := grown(89, 700, 2000, 4500)
 	q0, q1 := cues[640].StartMs, cues[760].StartMs
+	sung(cues[640:760])
 	place := func(ms int64) (float64, bool) {
 		if ms >= q0 && ms < q1 {
 			return 0, false
@@ -1675,6 +1827,122 @@ func TestCheckBreakLooseLinesOutOfOrder(t *testing.T) {
 		t.Errorf("%v\n%s", err, r.log)
 	}
 	r.noSync(t)
+}
+
+// Behind a break, the lines up to the next one surely heard are heard only
+// loosely (saidAt). One of them alone at the first shift, after two at the
+// later one, is taken as misheard: it is logged, and the break is sent.
+// After only one, or with a second such line, nothing tells which are
+// right, and the subtitle is left alone.
+func TestCheckBreakLooseSlip(t *testing.T) {
+	const cut, step = 700, -3000
+	for _, c := range []struct {
+		name string
+		said map[int]int64 // by line: the shift its words are loosely heard at
+		want bool
+		// The lines between the last sure one and the first, without those
+		// heard loosely at their own side's shift.
+		unsure int
+	}{
+		{"one slip after two lines", map[int]int64{701: step, 702: step, 703: 0}, true, 11},
+		{"one slip among four lines", map[int]int64{701: step, 702: step, 703: 0, 704: step, 705: step}, true, 9},
+		{"a slip before the break", map[int]int64{695: step, 696: 0, 697: 0, 701: step}, true, 10},
+		{"one slip after one line", map[int]int64{702: step, 703: 0}, false, 0},
+		{"two slips", map[int]int64{701: step, 702: step, 703: 0, 704: step, 705: 0}, false, 0},
+		{"two in a row", map[int]int64{701: step, 702: step, 703: 0, 704: 0}, false, 0},
+	} {
+		cues := film(9, filmMs)
+		sceneGap(cues, cut, -step)
+		place := func(ms int64) (float64, bool) {
+			if ms >= cues[cut].StartMs {
+				return float64(ms) + step, ms >= cues[cut+7].StartMs
+			}
+			return float64(ms), ms < cues[cut-6].StartMs
+		}
+		r := breakRig(t, cues, place, true, 9)
+		hear := r.av.hearAt
+		r.av.hearAt = func(start int64) Transcript {
+			tr := hear(start)
+			for i := cut - 6; i < cut+7; i++ {
+				by, ok := c.said[i]
+				at := cues[i].StartMs + by
+				if !ok || at < start || at >= start+media.WindowMs {
+					continue
+				}
+				// Half of its words, and one or two others: too few to match
+				// surely.
+				line := strings.Fields(cues[i].Text)
+				said := append(line[:(len(line)+1)/2:(len(line)+1)/2], "squirrel", "mumble")
+				if len(line) == 4 {
+					said = said[:3]
+				}
+				tr.Segments = append(tr.Segments, spoken(float64(at-start)/1000, 2, said))
+			}
+			return tr
+		}
+		err := r.run()
+		if !c.want {
+			if !errors.Is(err, errRule) || strings.Contains(r.log.String(), "heard loosely") {
+				t.Errorf("%s: %v\n%s", c.name, err, r.log)
+			}
+			r.noSync(t)
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v\n%s", c.name, err, r.log)
+			continue
+		}
+		slip := 703
+		if _, ok := c.said[695]; ok {
+			slip = 695
+		}
+		f := r.syncBody(t)
+		if len(f.Breaks) != 1 || f.Breaks[0].FromMS != cues[cut].StartMs || math.Abs(float64(f.Breaks[0].OffsetMS-step)) > 100 {
+			t.Errorf("%s: sent %s, want the break at %s\n%s", c.name, f, srtStamp(cues[cut].StartMs), r.log)
+		}
+		if !strings.Contains(r.log.String(), "the line at "+srtStamp(cues[slip].StartMs)+", heard loosely") {
+			t.Errorf("%s: the line isn't named\n%s", c.name, r.log)
+		}
+		// It counts as unconfirmed, with the lines nobody heard.
+		if m := regexp.MustCompile(`first at (\S+); (\d+) lines between them unconfirmed`).FindStringSubmatch(r.log.String()); m == nil {
+			t.Errorf("%s: no count\n%s", c.name, r.log)
+		} else if n, _ := strconv.Atoi(m[2]); n != c.unsure {
+			t.Errorf("%s: %d lines unconfirmed, want %d\n%s", c.name, n, c.unsure, r.log)
+		}
+	}
+}
+
+func TestLooseSlip(t *testing.T) {
+	// Lines 0-9 are surely heard at the first shift, 20-29 at the second.
+	var side, order []int
+	for i := range 10 {
+		side, order = append(side, 0, 1), append(order, i, 20+i)
+	}
+	for _, c := range []struct {
+		name  string
+		sure  int
+		sep   float64
+		loose map[int]int
+		want  int
+	}{
+		{"nothing loose", 20, 3000, nil, -1},
+		{"all in order", 20, 3000, map[int]int{11: 0, 12: 0, 15: 1}, -1},
+		{"after two", 20, 3000, map[int]int{12: 1, 13: 1, 16: 0}, 16},
+		{"before two", 20, 3000, map[int]int{12: 1, 13: 0, 16: 0}, 12},
+		{"one against one", 20, 3000, map[int]int{13: 1, 16: 0}, -1},
+		{"two", 20, 3000, map[int]int{12: 1, 13: 1, 14: 0, 15: 1, 16: 0}, -1},
+		{"two in a row", 20, 3000, map[int]int{12: 1, 13: 1, 14: 1, 15: 0, 16: 0}, -1},
+		{"few lines heard", 6, 3000, map[int]int{12: 1, 13: 1, 16: 0}, -1},
+		{"shifts too near", 20, fitTolMs - 1, map[int]int{12: 1, 13: 1, 16: 0}, -1},
+	} {
+		loose := slices.Repeat([]int{-1}, 20)
+		for l, i := range c.loose {
+			loose[l] = i
+		}
+		if got := looseSlip(side[:c.sure], order[:c.sure], loose, c.sep); got != c.want {
+			t.Errorf("%s: line %d, want %d", c.name, got, c.want)
+		}
+	}
 }
 
 // spoken is a segment at start, long seconds long, with its words 300 ms
@@ -2118,9 +2386,11 @@ func TestCheckBreakOddEnding(t *testing.T) {
 // was right all along is found by one usual window, or by an extra one, and
 // stays as it is, with a break after it. One that is off as the first part is stays fixed, heard or not. An extra one
 // that comes back without word timings hasn't heard nothing: the check is
-// tried again later.
+// tried again later. Where the pieces after a right opening come back silent,
+// nothing tells where it ends, and nothing is sent.
 func TestCheckBreakUnheardOpening(t *testing.T) {
 	st := media.WindowStarts(filmMs)
+	const silence = "nobody was heard saying"
 	for _, c := range []struct {
 		name  string
 		off   float64          // the opening's own shift
@@ -2130,6 +2400,8 @@ func TestCheckBreakUnheardOpening(t *testing.T) {
 	}{
 		{"right, one usual window hears it", 0, func(ms int64) bool { return ms < st[0]+media.WindowMs }, true, ""},
 		{"right, heard between the usual windows", 0, func(ms int64) bool { return ms > st[0]+media.WindowMs && ms < st[1]-5000 }, true, ""},
+		{"right, the rest of it silent", 0, func(ms int64) bool { return ms < st[0]+media.WindowMs }, true, silence},
+		{"right, heard between the usual windows, the rest silent", 0, func(ms int64) bool { return ms > st[0]+media.WindowMs && ms < st[1]-5000 }, true, silence},
 		{"right, the extra windows without word timings", 0, func(ms int64) bool { return ms > st[0]+media.WindowMs && ms < st[1]-5000 }, false, "in the opening, came back without word timings"},
 		{"off, heard between the usual windows", 4500, func(ms int64) bool { return ms > st[0]+media.WindowMs && ms < st[1]-10_000 }, true, ""},
 		{"off, never heard", 4500, func(int64) bool { return false }, true, ""},
@@ -2157,6 +2429,15 @@ func TestCheckBreakUnheardOpening(t *testing.T) {
 				return float64(ms) + 2000, true
 			}
 			r := breakRig(t, cues, place, true, 71)
+			if c.err != silence { // where no line is made out there is noise
+				hear := r.av.hearAt
+				r.av.hearAt = func(at int64) Transcript {
+					if tr := hear(at); len(tr.Segments) > 0 {
+						return tr
+					}
+					return din(at)
+				}
+			}
 			kind := errRule
 			if !c.words {
 				kind = errCutOff

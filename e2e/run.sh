@@ -19,7 +19,7 @@
 # ONLINE=1 uses the real metadata server (each run signs up a new install) and Gestdown instead.
 #
 # Settings (environment):
-#   IMAGE  the HolyArrs image (default: the 1.4.12 release by digest)
+#   IMAGE  the HolyArrs image (default: the 1.4.15 release by digest)
 #   WORK   a scratch folder, removed at the end (default: a new temp folder)
 #   PORT   the host port for HolyArrs, on 127.0.0.1 (default 6268)
 #   NAME   the prefix for containers and the network (default ws-e2e)
@@ -33,7 +33,7 @@
 #   SHIFT  the stub's shift in seconds (default 1.2); any other value must make the check FAIL, which
 #          tests the test
 set -euo pipefail
-IMAGE=${IMAGE:-holyarrs/holyarrs:1.4.12@sha256:fb4b750efd50dbe01359d6505f7106176d36dfb0c48535262869e1fd0355bc82}
+IMAGE=${IMAGE:-holyarrs/holyarrs:1.4.15@sha256:d0b69f2b3e4e901befb5c82790226a7577a009a188f7cf0f6c25921f0313e20d}
 PORT=${PORT:-6268}
 NAME=${NAME:-ws-e2e}
 HERE=$(cd "$(dirname "$0")" && pwd)

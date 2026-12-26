@@ -254,8 +254,10 @@ func TestStateQueue(t *testing.T) {
 		s.push(Job{EventID: int64(i), TitleID: 1})
 	}
 	d := s.push(Job{EventID: maxPending + 1, TitleID: 1})
-	if d == nil || *d != a || len(s.Pending) != maxPending {
-		t.Errorf("over %d jobs: dropped %+v, %d waiting; want the oldest dropped", maxPending, d, len(s.Pending))
+	late := a
+	late.Late = true
+	if d != nil || len(s.Later) != 1 || s.Later[0] != late || len(s.Pending) != maxPending {
+		t.Errorf("over %d jobs: dropped %+v, put off %+v, %d waiting; want the oldest put off", maxPending, d, s.Later, len(s.Pending))
 	}
 	s.done(Job{EventID: 2, TitleID: 1})
 	if len(s.Pending) != maxPending-1 || s.Pending[0].EventID != 3 {

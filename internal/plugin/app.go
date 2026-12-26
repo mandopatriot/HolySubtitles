@@ -319,12 +319,17 @@ const maxRetries = 2
 
 var retryWaits = []time.Duration{30 * time.Minute, 2 * time.Hour}
 
-// next takes the oldest pending job that is due and not already running. When
-// there is none, wait is how long until the next one is due (0: none is).
+// waitingLocked is how many jobs wait or run, also those put off.
+func (a *app) waitingLocked() int { return len(a.st.Pending) + len(a.st.Left) + len(a.st.Later) }
+
+// next takes the oldest pending job that is due and not already running, one
+// that was put off only when there is no other. When there is none, wait is how
+// long until the next one is due (0: none is).
 func (a *app) next() (j Job, ok bool, wait time.Duration) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now().UnixMilli()
+	var late *Job
 	for _, j := range a.st.Pending {
 		if a.inFlight[j] || a.fileRunning(j) {
 			continue
@@ -336,8 +341,18 @@ func (a *app) next() (j Job, ok bool, wait time.Duration) {
 			}
 			continue
 		}
+		if j.Late {
+			if late == nil {
+				late = &j
+			}
+			continue
+		}
 		a.inFlight[j] = true
 		return j, true, 0
+	}
+	if late != nil {
+		a.inFlight[*late] = true
+		return *late, true, 0
 	}
 	return Job{}, false, wait
 }
@@ -367,6 +382,7 @@ func (a *app) finish(j Job, stopped bool, retries []Job) {
 	a.queueLeftLocked()
 	a.queueTitlesLeftLocked()
 	a.queueRechecksLocked()
+	a.queueLaterLocked()
 	for _, r := range retries {
 		last := a.lastTry(r)
 		r.Tries++
@@ -392,6 +408,14 @@ func (a *app) queueLeftLocked() {
 	for len(a.st.Left) > 0 && len(a.st.Pending) < recheckBatch {
 		a.st.push(a.st.Left[0])
 		a.st.Left = a.st.Left[1:]
+	}
+}
+
+// queueLaterLocked queues what a full queue put off, last of all and only
+// while the queue is under recheckBatch. a.mu must be held; the caller saves.
+func (a *app) queueLaterLocked() {
+	for len(a.st.Later) > 0 && len(a.st.Pending) < recheckBatch {
+		a.st.push(a.st.Later[0]) // takes it out of Later
 	}
 }
 
@@ -478,7 +502,7 @@ func stoppedByLimit(ctx context.Context, err error) bool {
 // retryOf is the job that tries c again by itself. The tries of a whole title
 // were at reading it, not at c.
 func retryOf(j Job, c Candidate) Job {
-	r := Job{EventID: j.EventID, TitleID: j.TitleID, Kind: j.Kind, FileID: c.FileID, Path: c.SubRel, SubtitleID: c.SubtitleID, Manual: j.Manual, Tries: j.Tries, Again: j.Again}
+	r := Job{EventID: j.EventID, TitleID: j.TitleID, Kind: j.Kind, FileID: c.FileID, Path: c.SubRel, SubtitleID: c.SubtitleID, Manual: j.Manual, Tries: j.Tries, Again: j.Again, Late: j.Late}
 	if j.wholeTitle() {
 		r.Tries = 0
 	}
@@ -538,7 +562,7 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 		c, err := pickForEvent(files, j, a.set, a.ours(files))
 		if err != nil {
 			a.logf("%s: %v", j, err)
-			if j.Manual {
+			if j.Manual && !j.Late {
 				a.addUnchecked(j, Candidate{FileID: j.FileID, SubRel: j.Path}, err)
 			}
 			return
@@ -556,7 +580,7 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 			}
 			continue
 		}
-		c.TitleID = j.TitleID
+		c.TitleID, c.Late = j.TitleID, j.Late
 		loc, err := locateIn(a.folders, files, c.VideoRel, c.SubRel)
 		if err != nil {
 			a.logf("%s: %s: %v", j, c, err)
@@ -779,7 +803,7 @@ func Main() {
 	}
 	info, _ := debug.ReadBuildInfo()
 	a.logf("whisper-subtitles started (build %s): %d folders, sync %t (%d jobs at once, check only %t, %d jobs waiting), subtitle site %t",
-		buildHash(info), len(folders), set.Sync, set.Jobs, set.CheckOnly, len(a.st.Pending)+len(a.st.Left), a.site != nil)
+		buildHash(info), len(folders), set.Sync, set.Jobs, set.CheckOnly, a.waitingLocked(), a.site != nil)
 	if set.ASRURL == "" {
 		a.logf("set the Whisper server address before subtitles can be checked or written")
 	} else if err := newWhisper(set.ASRURL).withKey(set.APIKey).Ready(ctx); err != nil {
