@@ -15,6 +15,10 @@ import (
 // past it.
 const maxPending = 500
 
+// droppedShown is how long the status page tells of jobs a full queue
+// dropped.
+const droppedShown = 7 * 24 * time.Hour
+
 // Job is one piece of work: a subtitle from an event, or every subtitle of a
 // title for a check_titles run (Manual with FileID 0). A retry is one
 // subtitle again (FileID and Path set), Manual when it came from
@@ -112,6 +116,64 @@ type State struct {
 	// RefreshActs is when each refresh action ran, in Unix ms, for the
 	// day's limit.
 	RefreshActs []int64 `json:"refresh_acts,omitempty"`
+	// Written are saved-subtitle events waiting for noteWritten (sync off,
+	// writing on), oldest first, at most writtenQueue. They are kept so a
+	// stop or a failed HolyArrs read doesn't lose one, and wait through
+	// starts where noteWritten doesn't run; Tries and NotBefore count
+	// failed reads.
+	Written []Job `json:"written,omitempty"`
+	// Dropped is how many jobs a full queue dropped, the last at DroppedAt
+	// (Unix seconds). It is shown, and counted on, for droppedShown.
+	Dropped   int   `json:"dropped,omitempty"`
+	DroppedAt int64 `json:"dropped_at,omitempty"`
+}
+
+// addWritten queues j for noteWritten. A later event for the same subtitle
+// takes the place of the one waiting; when the queue is full the oldest is
+// dropped and returned.
+func (s *State) addWritten(j Job) (dropped *Job) {
+	for i, w := range s.Written {
+		if w.FileID == j.FileID && w.Path == j.Path {
+			s.Written = slices.Delete(s.Written, i, i+1)
+			break
+		}
+	}
+	s.Written = append(s.Written, j)
+	if len(s.Written) > writtenQueue {
+		d := s.Written[0]
+		s.Written = s.Written[1:]
+		return &d
+	}
+	return nil
+}
+
+// nextWritten is the oldest waiting event that is due at now (Unix ms).
+// When none is, wait is how long until one is due (0: none is waiting).
+func (s *State) nextWritten(now int64) (j Job, ok bool, wait time.Duration) {
+	for _, w := range s.Written {
+		d := w.NotBefore - now
+		// Longer than any wait set: the clock was put back.
+		if d <= 0 || d > writtenMaxWait.Milliseconds() {
+			return w, true, 0
+		}
+		if wait == 0 || time.Duration(d)*time.Millisecond < wait {
+			wait = time.Duration(d) * time.Millisecond
+		}
+	}
+	return Job{}, false, wait
+}
+
+// doneWritten removes j, or with retry set puts it back with one more try.
+func (s *State) doneWritten(j Job, retry *Job) {
+	i := slices.Index(s.Written, j)
+	if i < 0 {
+		return // a later event took its place
+	}
+	if retry != nil {
+		s.Written[i] = *retry
+		return
+	}
+	s.Written = slices.Delete(s.Written, i, i+1)
 }
 
 // recheckBatch is how full the queue may get with re-checks, the
@@ -220,9 +282,23 @@ func (s *State) push(j Job) (dropped *Job) {
 		i := max(slices.IndexFunc(s.Pending, func(p Job) bool { return !s.running[p] }), 0)
 		d := s.Pending[i]
 		s.Pending = append(s.Pending[:i:i], s.Pending[i+1:]...)
+		if n, _ := s.droppedNow(); n == 0 {
+			s.Dropped = 0
+		}
+		s.Dropped++
+		s.DroppedAt = time.Now().Unix()
 		return &d
 	}
 	return nil
+}
+
+// droppedNow is how many jobs a full queue dropped and when it last did, or
+// 0 once that is droppedShown ago.
+func (s *State) droppedNow() (n int, at int64) {
+	if time.Since(time.Unix(s.DroppedAt, 0)) >= droppedShown {
+		return 0, 0
+	}
+	return s.Dropped, s.DroppedAt
 }
 
 // done removes j from the queue.

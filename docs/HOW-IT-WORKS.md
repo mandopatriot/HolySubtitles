@@ -29,11 +29,12 @@ Add a subtitle site of kind **Plugin** with the address
 and the site's **Downloads per day** caps how many subtitles it writes.
 
 - **What is offered.** One subtitle for each wanted language spoken in one of
-  the video's audio tracks. Commentary and audio description aren't
-  offered, nor is Irish, Kurdish or Esperanto, which Whisper doesn't have.
-  Bokmål and Norwegian are one language to it, so a track marked as either is
-  offered for both. The plugin knows commentary and audio description by the
-  track's flag or a word in its name, such as "Commentary", so one marked by
+  the video's audio tracks. Commentary, audio description and an isolated
+  score aren't offered, nor is Irish, Kurdish or Esperanto, which Whisper
+  doesn't have. Bokmål and Norwegian are one language to it, so a track marked
+  as either is offered for both. The plugin knows a commentary and the like by
+  the track's flags or a word in its name, in about 35 languages (Commentary,
+  Kommentar, Audiodescripción, AD and the like), so one marked by
   neither can be. A language with only such tracks counts as one the video
   doesn't have. A track marked for the hard of hearing is used like any other.
   Searching reads only the video's header and never calls Whisper.
@@ -47,7 +48,9 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   checks). The first piece that names a language with a confidence of 0.9
   or more settles it; after one that is unsure or heard no speech the next
   goes, up to three, and a language at least two of them name at 0.8 or
-  more is taken. A server that names the language with no confidence
+  more is taken. A confidence of exactly 1 doesn't settle it alone either:
+  the INTEL-WHISPER engine can't tell how sure it is and always says 1.
+  A server that names the language with no confidence
   (subgen) can't settle a check: after its first such answer the plugin
   says so once in the log and sends no more checks until it restarts, so
   untagged tracks aren't offered with it. A later search
@@ -55,7 +58,9 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   track in the same file already has is never taken for an untagged one,
   since that is most likely another mix of the same dialogue. A check that
   named no language is tried again after 7 days, and one the server was too
-  busy for at the next search; checks are kept in the plugin's data folder.
+  busy for at the next search. A server that can't say it is busy only gives no
+  answer: then the check is tried again after 6 hours once, and after that
+  every 7 days. Checks are kept in the plugin's data folder.
 - **How it is written.** When HolyArrs picks an offer, the plugin sends the
   track to Whisper in pieces of about 90 seconds (with 15 seconds more on each
   side, so speech across a cut is heard whole), always with the track's
@@ -108,10 +113,20 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   a person's subtitle turns up later. The plugin never writes into your
   Library.
 - **Restarts.** Each finished piece and each finished subtitle is kept in the
-  plugin's data folder (subtitles for 7 days, at most 200 and 100 MB
-  together; the pieces of an unfinished one for 2 days after it was last
-  worked on), so a restart of the plugin or of HolyArrs picks up where it
-  stopped.
+  plugin's data folder (subtitles for 15 days, at most 200 and 100 MB
+  together; the pieces of an unfinished one for 15 days after it was last
+  worked on, at most 50 of them), so a restart of the plugin or of HolyArrs
+  picks up where it stopped. So does HolyArrs's next try after one that failed,
+  which can come a day or a week later. Pieces in which the server heard
+  nothing at all are asked for again after 2 days.
+- **Films with almost no speech.** They get no subtitle, and the plugin
+  remembers that for 15 days as long as the video and the Whisper server's
+  address stay the same.
+- **What can still go wrong.** Whisper now and then writes a scene twice, the
+  first time some seconds too early. With a server that sends no word times, a
+  short line where two pieces meet can appear twice. When parts of the audio
+  track are missing, without the file being damaged, what comes after the hole
+  is heard, and written, too early.
 
 ## Sync
 
@@ -119,6 +134,8 @@ When HolyArrs saves or upgrades a subtitle, the plugin cuts twelve 90 second
 pieces of the video's sound (away from the end credits; fewer for a short
 video, see below), asks your Whisper
 server what is said and when, and matches that against the subtitle's lines.
+HTML codes in a subtitle, such as `&lrm;` or `&amp;`, are read as what they
+stand for.
 Where neighbouring pieces disagree and one side has too few pieces to tell,
 it listens to more (see [Another cut](#another-cut)). It also does in a film
 with [little speech](#little-speech).
@@ -307,7 +324,7 @@ them up again (the results of language checks are kept too, for at most
 180 days, but a check still waiting isn't: the next search asks for it
 again); one cut off by the restart runs again from its start. A sync
 stopped by the time limit, by the Whisper server or HolyArrs failing (a full
-disk there, too), by a video that stopped being readable partway, by a
+disk there, too), by a video that couldn't be read for a while, or by a
 Library folder that is away or empty as it starts (a NAS that is off, say), or
 while HolyArrs moves its title to another Library folder, is tried again by
 itself, after 30 minutes and then after 2 hours, and then given up. So is
@@ -510,8 +527,9 @@ sites (3 of them hearing-impaired) was flagged.
 
 If the server can't be reached, nothing fails. That is a refused
 connection or a name that doesn't resolve, or a lost connection, a 401 (the
-server wants an API key), a 403, a 404 or a web page (a reverse proxy's answer
-for a stopped server), or a 429, 502, 503 or 504 while `GET /asr` fails too. (Through HolyArrs's proxy a
+server wants an API key, or another one than you set), a 403, a 404 or a web
+page (a reverse proxy's answer for a stopped server), or a 429, 502, 503 or 504
+while `GET /asr` fails too. (Through HolyArrs's proxy a
 stopped server shows up as an empty 403 or a reset connection, never as
 refused.) Then uploads stop, the plugin tries `GET /asr` every 30 seconds
 while an upload waits, and both writing and syncing carry on as soon as it answers. The log says
@@ -592,8 +610,8 @@ page shows how each one went, and the log says
   the owner also lets kids in.
 - These limits are kept in the plugin's data folder, so a restart doesn't
   lift them.
-- With **Line up saved subtitles** off, or no Whisper server address, the
-  page says so and queues nothing.
+- With **Line up saved subtitles** off, or no Whisper server address that
+  can be used, the page says so and queues nothing.
 
 Under **One at a time**, the page also lists the title's subtitles, each
 it can check with its own **Check** button. For a show that is every
@@ -635,23 +653,36 @@ Downloads and History, and can be moved from there. It shows:
 - **The Whisper server:** up, busy (it didn't answer an upload in time, and
   uploads pause for a while) or away (it can't be reached or wants an API
   key, and the plugin checks again every 30 seconds while an upload
-  waits), and what it is doing now: writing a subtitle, syncing one or checking a language. The address
-  is not shown.
+  waits), and what it is doing now: writing a subtitle, syncing one or
+  checking a language. While nothing is uploaded, the open page asks the
+  server itself (`GET /asr`), at most every 30 seconds; no answer within 2
+  seconds shows as **No answer**, as some servers answer nothing while they
+  work for another program. Without a server address, or with one that
+  can't be used, it says so. The address is not shown.
 - **The queue:** syncs waiting and running, subtitles waiting to be written
-  and the one being written, and language checks waiting.
+  and the one being written, and language checks waiting. When more than
+  500 syncs wait, the oldest are dropped, and for a week the page says how
+  many. What a long show left at its time limit doesn't count toward that.
 - **Recent syncs:** the newest 50, each with its outcome (synced, would sync
   with **Check only** on, left alone and why, doesn't fit the speech, turned
-  down or would turn down, or failed), the shift, any
+  down or would turn down, or failed, saying so when it isn't tried
+  again), the shift, any
   frame-rate change, the breaks, and the most lines unconfirmed at any one
   break. Five or more are flagged as worth checking by eye. A sync that may
   have moved the opening wrong says which lines and by how much (see [Another
   cut](#another-cut)). On HolyArrs
   1.4.0 and newer, selecting a subtitle's name opens its title in the
   Library, and **Report** opens the subtitle's newest report (see
-  [Reports](#reports)).
+  [Reports](#reports)). A check that ended before it heard anything has
+  none, so its row has no **Report**.
 - **Could do with a refresh:** the subtitles whose [fit score](#fit-score)
-  is under 70, lowest first, leaving out checks that failed and subtitles
-  turned down or written again since: the 20 lowest, and **Show all** for up to 100. Each
+  is under 70, lowest first: the 20 lowest, and **Show all** for up to 100.
+  It leaves out checks that failed and subtitles turned down or written again
+  since, and those without a score: too little speech was heard, or an older
+  version of the plugin (up to 2.1.4) found that it hardly matched, which
+  counts only once it is checked again. One that HolyArrs replaced or
+  removed leaves the list the next time the plugin reads its title, such as
+  when HolyArrs saves another. Each
   shows its language, who made it (from a site, machine-made, chosen by
   hand, or written from the audio), HolyArrs's own score when it has one,
   how sure the fit score is, what took off the most points, and, on
@@ -678,7 +709,9 @@ first. A message can still hold an approved folder's name, such as
 `movies`, or the server's bare host name, as in a certificate or name
 lookup error. The page loads its data
 again every 15 seconds while you look at it, for 9½ minutes; after that,
-open it again.
+open it again. On HolyArrs 1.4.0 and newer it says beside the time of its last
+update when the plugin doesn't answer, as during a restart. On older ones the
+whole page is reloaded, and can't say so.
 
 On HolyArrs 1.4.0 and newer the page wears the theme you picked in
 HolyArrs, light or dark, its colours and font, and changes with it. It
@@ -829,18 +862,23 @@ button, if it is one of these two kinds (others stay without one):
   which names are used up.
 
 Each asks first, in place. **Refresh the lowest** does the 3 lowest that
-have a button. Before acting the plugin asks HolyArrs for the title's
-subtitles. It goes ahead only if the subtitle is still there, is the one
+have a button, passing over any that are gone since or that it has to leave
+as they are, for a reason below. Before acting the plugin asks HolyArrs for
+the title's subtitles. It goes ahead only if the subtitle is still there, is the one
 it checked (or that check's sync), and is the kind the button is for. The
 file must also still hold what it held then, so a subtitle you repaired or
 replaced by hand stays. A subtitle checked by an older version, which
 didn't note that, has to be checked again first; one the plugin wrote goes
 by the file's time instead, as those are never checked.
-Otherwise it says why and leaves the subtitle as it is. **Write again**
+Otherwise it says why and leaves the subtitle as it is. Pressed once more
+for the same subtitle, such as on a page opened before, it says that it was
+already turned down. **Write again**
 also leaves it while the Whisper server can't be reached, since no new one
 could be written.
 
 Limits: at most 3 a press and 10 in any 24 hours, kept across restarts.
+When HolyArrs is slow, a press starts no further subtitle after 6 seconds
+and says so, since HolyArrs waits 10 seconds for the page.
 Subtitles chosen by hand, machine translations and forced ones are never
 changed. With **Check only** on, a button says what it would do. Each
 action shows under recent syncs, and History names the plugin, the score

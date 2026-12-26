@@ -14,6 +14,7 @@ func TestBaseLanguage(t *testing.T) {
 		"zh-Hant": "zh", "chi": "zh", "zho": "zh", "iw": "he", "cmn": "zh", "cmn-Hans": "zh", "fil": "tl",
 		// Whisper's Norwegian is Bokmål too, and Nynorsk it has apart.
 		"nob": "no", "nb": "no", "nb-NO": "no", "nor": "no", "no": "no", "nno": "nn", "nn-NO": "nn",
+		"mr": "mr", "mar": "mr", "kn": "kn", "kan": "kn", "kn-IN": "kn",
 		// In HolyArrs's table, but not in Whisper.
 		"ga": "", "gle": "", "ku": "", "ckb": "", "epo": "",
 		"und": "", "zxx": "", "mul": "", "": "", "xx": "", "klingon": "",

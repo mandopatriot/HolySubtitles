@@ -34,7 +34,7 @@
   function span(secs) {
     secs = Math.max(0, Math.round(secs));
     if (secs < 60) return secs + ' s';
-    if (secs < 3600) return Math.floor(secs / 60) + ' min ' + (secs % 60 ? (secs % 60) + ' s' : '');
+    if (secs < 3600) return Math.floor(secs / 60) + ' min' + (secs % 60 ? ' ' + (secs % 60) + ' s' : '');
     return Math.floor(secs / 3600) + ' h ' + Math.floor((secs % 3600) / 60) + ' min';
   }
   function when(unix) { try { return new Date(unix * 1000).toLocaleString(); } catch (e) { return ''; } }
@@ -163,12 +163,13 @@
   // HolyArrs can do that (1.4.0 and newer), else plain text.
   // fileName names a row: by label ("Night Ferry · S01E04 · Undertow")
   // when the plugin has one, else by file; the file name shows on hover.
-  function fileName(file, titleID, label) {
+  // key is the row's own, for giving the focus back.
+  function fileName(file, titleID, label, key) {
     var name, text = label || compact(file);
     if (!inline && Number.isSafeInteger(titleID) && titleID > 0) {
       name = el('button', 'name go', text);
       name.type = 'button';
-      name.setAttribute('data-key', titleID + '/' + file);
+      name.setAttribute('data-key', 'name/' + key);
       name.addEventListener('click', function () { openTitle(titleID); });
     } else {
       name = el('div', 'name', text);
@@ -178,21 +179,23 @@
   }
 
   var outcomeCls = { 'synced': 'ok', 'would sync': 'info', 'left alone': 'off', 'failed': 'fail', 'written': 'ok',
-    "doesn't fit": 'wait', 'turned down': 'fail', 'would turn down': 'info' };
+    "doesn't fit": 'wait', 'turned down': 'fail', 'would turn down': 'info', 'written again': 'info' };
   var outcomeWord = { 'synced': 'Synced', 'would sync': 'Would sync', 'left alone': 'Left alone', 'failed': 'Failed', 'written': 'Written',
-    "doesn't fit": "Doesn't fit the speech", 'turned down': 'Turned down', 'would turn down': 'Would turn down' };
+    "doesn't fit": "Doesn't fit the speech", 'turned down': 'Turned down', 'would turn down': 'Would turn down', 'written again': 'Written again' };
 
   function renderServer(d) {
     var s = d.server || {}, st = $('server-state'), det = $('server-detail');
     clear(st); det.textContent = '';
-    var words = { up: ['Up', 'ok'], busy: ['Busy', 'wait'], away: ['Away', 'fail'], unset: ['Not set', 'off'] };
+    var words = { up: ['Up', 'ok'], busy: ['Busy', 'wait'], away: ['Away', 'fail'], silent: ['No answer', 'wait'], unset: ['Not set', 'off'], bad: ['Not usable', 'fail'] };
     var w = words[s.state] || ['Unknown', 'off'];
     st.appendChild(pill(w[0], w[1]));
     var doing = { writing: 'Writing a subtitle', syncing: 'Syncing a subtitle', checking: 'Checking a language' };
     var bits = [];
     if (s.state === 'unset') bits.push('Set the Whisper server address in this plugin’s settings.');
-    if (s.key) bits.push('The server wants an API key, which this version can’t send. Uploads wait until it answers without one.');
+    if (s.state === 'bad') bits.push('The Whisper server address in this plugin’s settings can’t be used. Write it like http://whisper.example.lan:9000, with no user name, ? or #.');
+    if (s.key) bits.push('The server wants an API key: set Whisper API key in the plugin’s settings, or check the one set. Uploads wait until then.');
     else if (s.state === 'away' && s.since) bits.push('Unreachable for ' + span(d.now - s.since) + '. Uploads wait for it, checking every 30 s while one is waiting.');
+    if (s.state === 'silent') bits.push('It didn’t answer the page in time. It may be busy with another program’s work, or not be reachable.');
     if (s.state === 'busy' && s.until) bits.push('It didn’t answer in time. Uploads pause for ' + span(s.until - d.now) + ' more.');
     if (s.state === 'up') bits.push(s.doing ? doing[s.doing] + ' now.' : 'Idle.');
     det.textContent = bits.join(' ');
@@ -223,6 +226,10 @@
       if (now.firstChild) now.appendChild(el('br'));
       now.appendChild(el('span', 'muted', 'Uploads waiting for the server: ' + w.join(', ')));
     }
+    if (q.dropped) {
+      if (now.firstChild) now.appendChild(el('br'));
+      now.appendChild(el('span', 'muted', (q.dropped === 1 ? '1 sync was' : q.dropped + ' syncs were') + ' dropped because the queue was full, last ' + ago(q.dropped_at, d.now) + '. To check a title by hand, add its id to Check these titles.'));
+    }
   }
 
   function renderSyncs(d) {
@@ -235,7 +242,7 @@
     var linked = {};
     xs.forEach(function (x) {
       var li = el('li');
-      li.appendChild(fileName(x.file, x.title_id, x.label));
+      li.appendChild(fileName(x.file, x.title_id, x.label, x.at + '/' + x.language + '/' + x.file));
       li.appendChild(pill(outcomeWord[x.outcome] || x.outcome, outcomeCls[x.outcome] || 'off'));
       // The title's id only when HolyArrs gave no name for it.
       var parts = [ago(x.at, d.now), x.label ? '' : 'Title ' + x.title_id, x.language];
@@ -316,7 +323,9 @@
     p.textContent = String(ans.text || '');
     p.className = 'small ' + ({ done: 'ok', would: 'info', failed: 'fail' }[ans.state] || 'wait');
     p.hidden = false;
-    if (last) renderRefresh(last);
+    if (last) keepFocus(function () { renderRefresh(last); });
+    p.scrollIntoView({ block: 'nearest' }); // it is below the whole list
+    if (document.activeElement === document.body) p.focus(); // Yes is gone
   };
   // confirmBox is the button, or the question with Yes and Cancel.
   function confirmBox(key, label, question, yes) {
@@ -344,10 +353,10 @@
     var ul = $('refresh'), more = $('refresh-more'); clear(ul); clear(more);
     var checkOnly = !!(d.settings && d.settings.check_only), acts = 0;
     var xs = Array.isArray(d.refresh) ? d.refresh : [];
-    if (!xs.length) { ul.appendChild(el('li', 'empty', 'None: every subtitle checked so far scores 70 or more, or too little speech was heard to judge it.')); return; }
+    if (!xs.length) { ul.appendChild(el('li', 'empty', 'None: no score so far is under 70. A subtitle has no score when too little speech was heard, or when an older version of the plugin found that it hardly matched and it hasn’t been checked again.')); return; }
     (refreshAll ? xs : xs.slice(0, refreshShown)).forEach(function (x) {
       var li = el('li');
-      li.appendChild(fileName(x.file, x.title_id));
+      li.appendChild(fileName(x.file, x.title_id, '', 'refresh/' + x.key));
       var score = Number.isFinite(x.score) ? x.score : 0;
       li.appendChild(pill(score + ' / 100', score < 50 ? 'fail' : 'wait'));
       var parts = [x.language, kindWords[x.kind] || x.kind];
@@ -402,19 +411,25 @@
     });
   }
 
-  function render(d) {
-    if (!d || typeof d !== 'object') return;
-    $('content').hidden = false;
-    // A button that had the keyboard focus gets it back after the lists
-    // are built again.
+  // keepFocus gives a button that had the keyboard focus it back after draw
+  // builds the lists again.
+  function keepFocus(draw) {
     var had = document.activeElement, key = had && had.getAttribute && had.getAttribute('data-key');
-    renderServer(d); renderQueue(d); renderRefresh(d); renderSyncs(d); renderMakes(d); renderData(d);
+    draw();
     // Only when the focus was lost: a list that put it back itself keeps it.
     if (key && (!document.activeElement || document.activeElement === document.body)) {
       var again = Array.prototype.filter.call($('content').querySelectorAll('[data-key]'), function (b) { return b.getAttribute('data-key') === key; })[0];
       if (again) again.focus();
     }
-    $('updated').textContent = 'Updated ' + new Date(d.now * 1000).toLocaleTimeString();
+  }
+
+  var updated = '';
+  function render(d) {
+    if (!d || typeof d !== 'object') return;
+    $('content').hidden = false;
+    keepFocus(function () { renderServer(d); renderQueue(d); renderRefresh(d); renderSyncs(d); renderMakes(d); renderData(d); });
+    updated = 'Updated ' + new Date(d.now * 1000).toLocaleTimeString();
+    $('updated').textContent = updated;
   }
 
   function ended() { $('ended').hidden = false; }
@@ -423,12 +438,12 @@
   window.whisperStatusArrived = function (d) { render(d); };
 
   // fetchData loads status-data.js once. A failed load (the plugin
-  // restarting, say) is tried again on the next tick; the page stops when
-  // its address ends.
+  // restarting, say) is tried again on the next tick, and the page says that
+  // what it shows is from before; it stops when its address ends.
   function fetchData() {
     var s = document.createElement('script');
     s.addEventListener('load', function () { s.remove(); schedule(); });
-    s.addEventListener('error', function () { s.remove(); schedule(); });
+    s.addEventListener('error', function () { s.remove(); $('updated').textContent = 'The plugin doesn’t answer. ' + updated; schedule(); });
     s.setAttribute('src', 'status-data.js');
     document.body.appendChild(s);
   }

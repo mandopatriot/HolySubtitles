@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // languages maps ISO 639-1 codes to their ISO 639-2 bibliographic and
@@ -18,8 +19,9 @@ var languages = [][3]string{
 	{"eu", "baq", "eus"}, {"fa", "per", "fas"}, {"fi", "fin", "fin"}, {"fr", "fre", "fra"}, {"ga", "gle", "gle"},
 	{"gl", "glg", "glg"}, {"he", "heb", "heb"}, {"hi", "hin", "hin"}, {"hr", "hrv", "hrv"}, {"hu", "hun", "hun"},
 	{"hy", "arm", "hye"}, {"id", "ind", "ind"}, {"is", "ice", "isl"}, {"it", "ita", "ita"}, {"ja", "jpn", "jpn"},
-	{"ka", "geo", "kat"}, {"kk", "kaz", "kaz"}, {"km", "khm", "khm"}, {"ko", "kor", "kor"}, {"ku", "kur", "kur"},
+	{"ka", "geo", "kat"}, {"kk", "kaz", "kaz"}, {"km", "khm", "khm"}, {"kn", "kan", "kan"}, {"ko", "kor", "kor"}, {"ku", "kur", "kur"},
 	{"lt", "lit", "lit"}, {"lv", "lav", "lav"}, {"mk", "mac", "mkd"}, {"ml", "mal", "mal"}, {"mn", "mon", "mon"},
+	{"mr", "mar", "mar"},
 	{"ms", "may", "msa"}, {"my", "bur", "mya"}, {"nb", "nob", "nob"}, {"ne", "nep", "nep"}, {"nl", "dut", "nld"},
 	{"nn", "nno", "nno"}, {"no", "nor", "nor"}, {"pa", "pan", "pan"}, {"pl", "pol", "pol"}, {"pt", "por", "por"},
 	{"pt", "pob", "pob"}, {"ro", "rum", "ron"}, {"ru", "rus", "rus"}, {"si", "sin", "sin"}, {"sk", "slo", "slk"},
@@ -75,10 +77,47 @@ func BaseLanguage(code string) string {
 }
 
 // notDialogue are words in a track name that mark something other than the
-// film's dialogue: commentaries (coment and commet are misspellings seen in
-// real files, coment also covers comentario), audio description and an
-// isolated score.
-var notDialogue = []string{"comment", "coment", "commet", "kommentar", "description", "descriptive", "described", "audiodeskription", "isolated score"}
+// film's dialogue: commentaries, audio description and an isolated score. A
+// track whose lowercased name contains one is left out. Words are lowercase,
+// in NFC, with an unaccented spelling beside an accented one; one already
+// inside another word here is not repeated (description covers French
+// audiodescription, comment covers commentaire and commenti). A new word needs
+// a place where it names an audio track (a file, a disc, a streaming service),
+// and must fit no track with dialogue: Hungarian narráció alone can be a spoken
+// translation, Korean 해설 any narration, Croatian opis is in philanthropist.
+// HolyWhisper's _NOT_DIALOGUE (modules/core/utils_helpers.py) has the words
+// for speech too.
+var notDialogue = []string{
+	// English, and the words the list started with. coment and commet are
+	// misspellings seen in real files; coment also covers comentario.
+	"comment", "coment", "commet", "kommentar", "description", "descriptive", "described", "audiodeskription",
+	"visually impaired", "isolated score", "isolated music", "isolated m&e", "audiobook",
+	// Spanish and Catalan (descripció is in descripción too), Italian,
+	// Portuguese, Romanian
+	"descripció", "descripcio", "descrizione", "descrição", "descricao", "descriere",
+	// Dutch, German
+	"descriptie", "hörfilm",
+	// An isolated score in German, French, Italian, Spanish, Portuguese
+	"isoliert", "isolée", "isolee", "isolata", "aislada", "isolada",
+	// Norwegian, Danish (synstolkning, synstolket, synstolking); Swedish; Finnish
+	"synstolk", "syntolk", "kuvailutulk", "kommentti",
+	// Polish, Czech, Slovak, Croatian, Serbian, Slovenian
+	"koment", "deskrypc", "audiopopis", "zvukový popis", "zvukovy popis", "zvučni opis", "zvucni opis",
+	// Hungarian, Greek, Turkish
+	"kommentár", "audionarráci", "audionarraci", "περιγραφ", "betimleme",
+	// Russian, Ukrainian
+	"коммент", "комент", "дескрипц", "аудіоопис",
+	// Hebrew, Arabic, Hindi
+	"תיאור קולי", "الوصف الصوتي", "ऑडियो जानकारी",
+	// Indonesian, Malay, Vietnamese, Thai
+	"deskripsi", "perihalan", "mô tả âm thanh", "mo ta am thanh", "บรรยายภาพ",
+	// Japanese
+	"コメンタリー", "音声解説", "音声ガイド",
+	// Korean
+	"코멘터리", "음성해설", "음성 설명", "화면 해설", "화면해설",
+	// Chinese
+	"评论", "評論", "导评", "音频描述", "口述影像",
+}
 
 // Dialogue reports whether t is an audio track carrying the film's own
 // dialogue: enabled, and no commentary or audio description.
@@ -154,7 +193,9 @@ func (t Track) isDialogue() bool {
 			return false
 		}
 	}
-	return true
+	// AD is audio description, in capitals and as a word of its own: "French
+	// (France) AD", not "Ad Verrano".
+	return !slices.Contains(strings.FieldsFunc(t.Name, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), "AD")
 }
 
 // codecRank orders codecs by their usual bitrate, smallest first, for

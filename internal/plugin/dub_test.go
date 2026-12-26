@@ -68,6 +68,23 @@ func TestMisfitOtherVersion(t *testing.T) {
 	}
 }
 
+// Position tags are no words: a subtitle that opens every line with one is
+// fixed as without them.
+func TestCheckPositionTags(t *testing.T) {
+	cues := film(5, filmMs)
+	tagged := slices.Clone(cues)
+	for i := range tagged {
+		tagged[i].Text = `{\an8}` + tagged[i].Text
+	}
+	r := newRig(t, newFakeAV(cues, 1, 3000), tagged)
+	if err := r.run(); err != nil {
+		t.Fatal(err)
+	}
+	if f := r.syncBody(t); abs64(f.OffsetMS-3000) > 100 || len(f.Breaks) > 0 {
+		t.Errorf("sent %s", f)
+	}
+}
+
 // partlySaid is cues with its first fifth as said and the rest in other
 // words, as when a dub and the original's translation agree here and there.
 func partlySaid(cues []Cue) []Cue {
@@ -92,7 +109,11 @@ func TestTooFewOtherVersion(t *testing.T) {
 		if m := out.Report.Fit.Match; m < integMatch || m >= dubLowMatch {
 			t.Fatalf("%.2f of the speech matches, so this doesn't show the case", m)
 		}
-		if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "matched lines (need 4)") || strings.Contains(err.Error(), said) != tc.want {
+		if tc.kind == "fail" { // tried again, or it would be scored by those few
+			if errors.Is(err, errRule) || !stoppedByLimit(context.Background(), err) {
+				t.Errorf("HolyArrs failing: %v, want another try", err)
+			}
+		} else if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "matched lines (need 4)") || strings.Contains(err.Error(), said) != tc.want {
 			t.Errorf("made in %q (%s): %v", tc.made, tc.kind, err)
 		}
 		if len(r.turnDowns())+len(r.ft.syncs) != 0 {

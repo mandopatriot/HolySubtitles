@@ -240,6 +240,31 @@ func TestRunJobSavesReport(t *testing.T) {
 	}
 }
 
+// A row links to its report only while one is kept: a check that ended
+// before it heard anything has none, and older ones are removed.
+func TestStatusReportLinks(t *testing.T) {
+	a, _ := testApp(t, readySettings(), t.TempDir())
+	a.queue.probe = nil
+	for _, id := range []int64{700, 701, 0} {
+		a.status.addSync(syncEntry{At: 1, TitleID: 42, SubtitleID: id, Language: "en", File: "Film.en.srt", Outcome: "failed"})
+	}
+	a.reports.put(&syncReport{SubtitleID: 700, TitleID: 42, Language: "en", File: "Film.en.srt"})
+	links := func() string {
+		s := []int64{}
+		for _, x := range a.statusData().(statusData).Syncs {
+			s = append(s, x.SubtitleID)
+		}
+		return fmt.Sprint(s)
+	}
+	if got := links(); got != "[0 0 700]" {
+		t.Errorf("rows link to %s, want only 700's", got)
+	}
+	a.reports.remove(700)
+	if got := links(); got != "[0 0 0]" {
+		t.Errorf("with the report gone: %s", got)
+	}
+}
+
 // A refused frame-rate change isn't used to match lines: with no fix, a
 // subtitle made for 25 fps is measured as it is, drifting along the video.
 func TestBuildReportNoFixNoScale(t *testing.T) {

@@ -9,18 +9,24 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// Limits on what a make keeps in the data folder.
+// Limits on what a make keeps in the data folder. After a download that failed
+// or took too long, HolyArrs asks again a day later, or 7 days later for a
+// subtitle it has wanted for 3 weeks, so both are kept for longer than two of
+// those.
 const (
-	madeKeep     = 7 * 24 * time.Hour // a finished subtitle, for a second ask
-	madeMax      = 200                // finished subtitles kept at most
-	madeMaxBytes = 100 << 20          // and their .srt files at most this together
-	workKeep     = 2 * 24 * time.Hour // the chunks of an unfinished make
+	madeKeep     = 15 * 24 * time.Hour // a finished subtitle, for a second ask
+	madeMax      = 200                 // finished subtitles kept at most
+	madeMaxBytes = 100 << 20           // and their .srt files at most this together
+	workKeep     = 15 * 24 * time.Hour // the chunks of an unfinished make
+	workMax      = 50                  // unfinished makes kept at most
+	emptyKeep    = 2 * 24 * time.Hour  // a chunk of nothing at all: the server may have been at fault
 	madeDirName  = "made"
 	workDirName  = "work"
 	chunkPattern = "chunk-%03d.json"
@@ -50,12 +56,12 @@ func writeFileAtomic(dir, name string, b []byte) error {
 
 // cleanTempFiles removes the temporary files of writeFileAtomic that a stop
 // left behind, everywhere the plugin writes them: the data folder itself
-// (state, language checks), made and each work folder. It runs at start,
-// when nothing is being written.
+// (state, status, language checks), made, reports and each work folder. It
+// runs at start, when nothing is being written.
 func cleanTempFiles(dataDir string) {
 	// Directory entries, not filepath.Glob: the data folder's own path may
 	// hold pattern characters.
-	dirs := []string{dataDir, filepath.Join(dataDir, madeDirName)}
+	dirs := []string{dataDir, filepath.Join(dataDir, madeDirName), filepath.Join(dataDir, reportsDirName)}
 	workRoot := filepath.Join(dataDir, workDirName)
 	works, _ := os.ReadDir(workRoot)
 	for _, w := range works {
@@ -177,6 +183,61 @@ type chunkFile struct {
 	Settled bool    `json:"settled,omitempty"`
 }
 
+// noAudioNote is a chunk's note about the video, not about an answer: the
+// track has no audio to send.
+const noAudioNote = "no audio"
+
+// nothing says that Whisper heard nothing in the chunk: its answer was empty,
+// no speech and nothing dropped either, or there was no audio to send.
+func (ch chunkFile) nothing() bool {
+	return len(ch.Segs)+len(ch.Left) == 0 && !slices.ContainsFunc(ch.Notes, func(n string) bool {
+		return n != noAudioNote
+	})
+}
+
+// quietFile, in a make's work folder, is a quietNote.
+const quietFile = "quiet.json"
+
+// quietNote says when a whole video was found to have too little speech for a
+// subtitle, and by which server: a hash, as its address can hold a password.
+type quietNote struct {
+	At     time.Time `json:"at"`
+	Server string    `json:"server"`
+}
+
+func serverHash(address string) string {
+	h := sha256.Sum256([]byte(address))
+	return hex.EncodeToString(h[:8])
+}
+
+// putQuiet notes that server heard too little speech in the video of id. Its
+// chunks go, so that the next try hears it afresh.
+func (c *madeCache) putQuiet(id, server string) error {
+	old, _ := os.ReadDir(c.workDir(id))
+	for _, e := range old {
+		if strings.HasPrefix(e.Name(), "chunk-") {
+			os.Remove(filepath.Join(c.workDir(id), e.Name()))
+		}
+	}
+	b, err := json.Marshal(quietNote{At: c.now().UTC(), Server: serverHash(server)})
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(c.workDir(id), quietFile, b)
+}
+
+// quiet says whether, and when, server heard too little speech in the video
+// of id, for workKeep from then on.
+func (c *madeCache) quiet(id, server string) (time.Time, bool) {
+	var q quietNote
+	b, err := os.ReadFile(filepath.Join(c.workDir(id), quietFile))
+	if err != nil || json.Unmarshal(b, &q) != nil || q.Server != serverHash(server) {
+		return time.Time{}, false
+	}
+	age := c.now().Sub(q.At)
+	return q.At, age >= 0 && age <= workKeep
+}
+
 // openWork makes or checks the work folder of id. A folder left by another
 // make (it can't happen short of a hash clash) is cleared.
 func (c *madeCache) openWork(id string, fileID int64, key string) error {
@@ -205,12 +266,16 @@ func (c *madeCache) openWork(id string, fileID int64, key string) error {
 
 // chunk reads finished chunk i of id, or false.
 func (c *madeCache) chunk(id string, i int) (chunkFile, bool) {
-	b, err := os.ReadFile(filepath.Join(c.workDir(id), fmt.Sprintf(chunkPattern, i)))
+	name := filepath.Join(c.workDir(id), fmt.Sprintf(chunkPattern, i))
+	b, err := os.ReadFile(name)
 	if err != nil {
 		return chunkFile{}, false
 	}
 	var ch chunkFile
 	if json.Unmarshal(b, &ch) != nil || ch.Next <= ch.Start {
+		return chunkFile{}, false
+	}
+	if fi, err := os.Stat(name); ch.nothing() && (err != nil || c.now().Sub(fi.ModTime()) > emptyKeep) {
 		return chunkFile{}, false
 	}
 	return ch, true
@@ -226,7 +291,7 @@ func (c *madeCache) putChunk(id string, i int, ch chunkFile) error {
 
 // prune drops finished subtitles older than madeKeep, past the newest
 // madeMax or past madeMaxBytes together (newest kept first), and work
-// folders unused for workKeep.
+// folders unused for workKeep or past the workMax used last.
 func (c *madeCache) prune() error {
 	var errs []error
 	ents, err := os.ReadDir(c.madeDir())
@@ -281,9 +346,15 @@ func (c *madeCache) prune() error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		errs = append(errs, err)
 	}
-	for _, w := range works {
-		fi, err := w.Info()
-		if err != nil || c.now().Sub(fi.ModTime()) > workKeep {
+	used := func(e os.DirEntry) time.Time {
+		if fi, err := e.Info(); err == nil {
+			return fi.ModTime()
+		}
+		return time.Time{}
+	}
+	sort.SliceStable(works, func(i, j int) bool { return used(works[i]).After(used(works[j])) })
+	for i, w := range works {
+		if i >= workMax || c.now().Sub(used(w)) > workKeep {
 			errs = append(errs, os.RemoveAll(filepath.Join(c.dir, workDirName, w.Name())))
 		}
 	}

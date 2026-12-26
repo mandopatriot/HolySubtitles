@@ -90,10 +90,14 @@ func TestSettingsOutOfRange(t *testing.T) {
 		{"JOBS", "0"}, {"JOBS", "5"}, {"JOB_TIMEOUT_MINUTES", "0"}, {"JOB_TIMEOUT_MINUTES", "1441"},
 		{"JOBS", "two"}, {"JOBS", "NaN"}, {"CHECK_ONLY", "yes"}, {"TRANSCRIBE", "on"}, {"SYNC", "1"},
 		{"ASR_URL", "whisper:9000"}, {"ASR_URL", "ftp://whisper"}, {"ASR_URL", "http://u:p@whisper:9000"}, {"ASR_URL", "http://w:9000/?a=1"},
+		{"ASR_URL", "http://w:9000?"}, {"ASR_URL", "http://w:9000/?"}, {"ASR_URL", "http://w:9000/#"}, {"ASR_URL", "http://w:9000/#a"},
 	} {
 		s, warn := readSettings(env(map[string]string{c.key: c.val}))
 		def := defaults()
-		if len(warn) != 1 || !reflect.DeepEqual(s, def) {
+		if c.key == "ASR_URL" { // none, and noted that what is set can't be used
+			def, _ = readSettings(env(map[string]string{"ASR_URL": "whisper"}))
+		}
+		if len(warn) != 1 || !reflect.DeepEqual(s, def) || s.ASRURL != "" {
 			t.Errorf("%s=%q: got %+v, warnings %v; want defaults and one warning", c.key, c.val, s, warn)
 		}
 	}

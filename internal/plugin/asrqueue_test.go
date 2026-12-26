@@ -367,7 +367,7 @@ func TestASRQueueWantsKey(t *testing.T) {
 	if try(); q.state().State != "up" || q.state().WantsKey {
 		t.Errorf("back: %+v", q.state())
 	}
-	if q.wentDown(key); !q.state().WantsKey || !strings.Contains(log.String(), "wants an API key ("+srv.URL+")), which this version can't send; uploads wait") {
+	if q.wentDown(key); !q.state().WantsKey || !strings.Contains(log.String(), "wants an API key: set Whisper API key to its API_KEY, or check the one set ("+srv.URL+")); uploads wait") {
 		t.Errorf("a 401 on an upload: %+v; log %s", q.state(), log)
 	}
 }

@@ -302,6 +302,7 @@ func (m *MKV) readInfo(e elem) error {
 }
 
 func (m *MKV) readTracks(e elem) error {
+	codecData := 0 // bytes kept for the audio tracks so far
 	return m.f.children(e, nil, func(te elem) (int64, error) {
 		if te.ID != idTrackEntry {
 			return 0, nil
@@ -385,6 +386,12 @@ func (m *MKV) readTracks(e elem) error {
 		}
 		if t.Number == 0 || t.Number > 1<<56 {
 			return 0, corrupt("track number %d", t.Number)
+		}
+		if !t.Audio { // never sent, so its codec data isn't needed
+			t.CodecPrivate, t.Encodings = nil, nil
+		}
+		if codecData += len(t.CodecPrivate) + len(t.Encodings); codecData > maxCodecData {
+			return 0, corrupt("the audio tracks' codec data is over the %d byte cap", maxCodecData)
 		}
 		m.Tracks = append(m.Tracks, t)
 		return 0, nil

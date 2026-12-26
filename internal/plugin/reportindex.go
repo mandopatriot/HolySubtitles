@@ -45,6 +45,9 @@ type indexEntry struct {
 	// Action is what the refresh list's button does ("turn down" or
 	// "write again"), set only for the status page (refresh.go).
 	Action string `json:"action,omitempty"`
+	// Gone: HolyArrs no longer had this subtitle when its title was last
+	// read, so the list leaves it out (noteGone).
+	Gone bool `json:"gone,omitempty"`
 }
 
 type reportIndex struct {
@@ -192,6 +195,47 @@ func (s *reportStore) setOutcome(key, outcome string) {
 	}
 }
 
+// noteGone marks the reports of title's subtitles that files, what HolyArrs
+// has of it now, no longer holds: replaced, removed or turned down since.
+func (s *reportStore) noteGone(title int64, files []FileView) {
+	there := map[int64]bool{}
+	for _, f := range files {
+		for _, r := range f.Subtitles {
+			there[r.ID] = there[r.ID] || r.State == "present"
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := false
+	for _, e := range s.loadIndex().Entries {
+		if e.TitleID != title || e.SubtitleID == 0 {
+			continue // or it is written but not saved yet
+		}
+		if gone := !there[e.SubtitleID] && !there[e.NowID]; gone != e.Gone {
+			e.Gone, changed = gone, true
+		}
+	}
+	if changed {
+		s.saveIndex()
+	}
+}
+
+// has says whether a report of the subtitle is kept.
+func (s *reportStore) has(id int64) bool {
+	_, ok := s.entry(strconv.FormatInt(id, 10) + ".json")
+	return ok
+}
+
+// entry is what the index has of the report named key.
+func (s *reportStore) entry(key string) (indexEntry, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.loadIndex().Entries[key]; e != nil {
+		return *e, true
+	}
+	return indexEntry{}, false
+}
+
 // writeTitle is the title of the written subtitle of fileID in lang, from
 // the index: 0 until HolyArrs saved it (app.referenceWritten).
 func (s *reportStore) writeTitle(fileID int64, lang string) int64 {
@@ -230,7 +274,7 @@ func (s *reportStore) refreshList(n int) ([]indexEntry, int) {
 	}
 	out := []indexEntry{}
 	for _, e := range newest {
-		if e.Sure != "none" && e.Score < refreshBelow && e.Outcome != "failed" && e.Outcome != "turned down" && e.Outcome != "written again" {
+		if !e.Gone && e.Sure != "none" && e.Score < refreshBelow && e.Outcome != "failed" && e.Outcome != "turned down" && e.Outcome != "written again" {
 			out = append(out, e)
 		}
 	}

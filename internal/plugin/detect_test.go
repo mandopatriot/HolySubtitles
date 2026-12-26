@@ -128,7 +128,7 @@ func TestDetectVotes(t *testing.T) {
 		{"a window lost", []detectAnswer{lost, en, en}, "en", false},
 		{"no answer", []detectAnswer{lost, lost, lost}, "", true},
 		// A window the server got stuck on ends the check, remembered as not
-		// sure, so no search asks again before detectRetry.
+		// sure, so not every search asks again.
 		{"stuck", []detectAnswer{{"", 0, errASRTimeout}, en, en}, "", false},
 	} {
 		d, _ := newTestDetector(t, &fakeDetect{answers: c.answers})
@@ -160,6 +160,70 @@ func TestDetectBusyNotKept(t *testing.T) {
 	r, err := d.check(context.Background(), detectJob{key: detectKey{Path: "Film.mkv", Track: 2}, full: "x", track: engTrack()})
 	if err == nil || f.calls != 1 {
 		t.Errorf("kept %+v after %d uploads (%v); want an error after 1", r, f.calls, err)
+	}
+}
+
+// A server at work for another program (its /status says so) says nothing
+// about the track either: the check isn't kept, no more windows go out, and the
+// uploads that follow don't pause, since they have to stand in its queue.
+func TestDetectBehindFilm(t *testing.T) {
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/detect-language" {
+			r.URL.Path = "/asr"
+		}
+		(&busyServer{answerAfter: time.Minute, status: queuedBehindFilm}).ServeHTTP(w, r)
+	}))
+	t.Cleanup(hs.Close)
+	w := newWhisper(hs.URL)
+	w.detectLimit = 100 * time.Millisecond
+	d, _ := newTestDetector(t, w)
+	r, err := d.check(context.Background(), detectJob{detectKey{Path: "Film.mkv", Track: 1}, "x", engTrack()})
+	if !errors.Is(err, errASRQueued) || !strings.Contains(err.Error(), "busy with a long job") {
+		t.Errorf("kept %+v (%v), want an error that says the server is busy", r, err)
+	}
+	if d.queue.pause != 0 {
+		t.Errorf("uploads pause for %s", d.queue.pause)
+	}
+}
+
+// A check that got no answer in time is made again after detectLateRetry, and
+// after detectRetry when that one got none either. An answer starts the count
+// over, and ends the pause between uploads.
+func TestDetectLate(t *testing.T) {
+	late := detectAnswer{"", 0, errASRTimeout}
+	silent := detectAnswer{"", 0, nil}
+	d, log := newTestDetector(t, &fakeDetect{answers: []detectAnswer{late, late, silent, silent, silent, late}})
+	d.queue = newASRQueueWith(time.Millisecond, time.Hour)
+	k := detectKey{Folder: "movies", Path: "Film.mkv", Size: 10, MTime: 20, Track: 2}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { d.run(ctx); close(done) }()
+	at := time.Now()
+	clock := func(now time.Time) { d.mu.Lock(); d.now = func() time.Time { return now }; d.mu.Unlock() }
+	for i, c := range []struct {
+		late  int
+		again time.Duration
+		pause time.Duration
+	}{{1, detectLateRetry, time.Millisecond}, {2, detectRetry, 2 * time.Millisecond}, {0, detectRetry, 0}, {1, detectLateRetry, time.Millisecond}} {
+		clock(at)
+		d.ask(k, "x", engTrack())
+		waitFor(t, "the check", func() bool { return d.waiting() == 0 })
+		clock(at.Add(c.again - time.Minute))
+		if r, ok := d.result(k); !ok || r.Late != c.late {
+			t.Errorf("check %d: %+v, known %v just before %s", i+1, r, ok, c.again)
+		}
+		clock(at.Add(c.again + time.Minute))
+		if _, ok := d.result(k); ok {
+			t.Errorf("check %d: not made again after %s", i+1, c.again)
+		}
+		if d.queue.pause != c.pause {
+			t.Errorf("check %d: uploads pause for %s, want %s", i+1, d.queue.pause, c.pause)
+		}
+	}
+	cancel()
+	<-done
+	if !strings.Contains(log.String(), "gave no answer in time; no more windows sent, and checked again after 6h0m0s") {
+		t.Errorf("log %s", log)
 	}
 }
 
@@ -377,7 +441,7 @@ func TestDetectWindowsAre30s(t *testing.T) {
 		t.Fatal("30 s windows")
 	}
 	av := newFilmAV(100 * 60_000)
-	d := newLangDetector(t.TempDir(), &fakeDetect{answers: []detectAnswer{{"en", 0.85, nil}}}, newASRQueue(),
+	d := newLangDetector(t.TempDir(), &fakeDetect{answers: []detectAnswer{{"en", 0.85, nil}, {"fr", 0.85, nil}, {"en", 0.85, nil}}}, newASRQueue(),
 		func(string) (video, io.Closer, error) { return av, io.NopCloser(nil), nil }, func(string, ...any) {})
 	if _, err := d.check(context.Background(), detectJob{full: "x", track: engTrack()}); err != nil {
 		t.Fatal(err)
@@ -417,6 +481,32 @@ func TestDetectStopsWhenSure(t *testing.T) {
 		r, err := d.check(context.Background(), detectJob{full: "x", track: engTrack()})
 		if err != nil || r.Lang != "en" || r.Confidence != 0.92 || f.calls != 2 {
 			t.Errorf("%s first window: %+v %v after %d calls, want en at 0.92 after 2", c.name, r, err, f.calls)
+		}
+	}
+}
+
+// A server whose engine can't tell how sure it is says 1 for every piece, so
+// one piece heard wrong doesn't settle a check: two have to agree.
+func TestDetectAlwaysOne(t *testing.T) {
+	en, ru, silent := detectAnswer{"en", 1, nil}, detectAnswer{"ru", 1, nil}, detectAnswer{"en", 0, nil}
+	for _, c := range []struct {
+		name    string
+		answers []detectAnswer
+		want    string
+		calls   int
+	}{
+		{"both the same", []detectAnswer{en, en, ru}, "en", 2},
+		{"the first one wrong", []detectAnswer{ru, en, en}, "en", 3},
+		{"the second one wrong", []detectAnswer{en, ru, en}, "en", 3},
+		{"no speech in between", []detectAnswer{en, silent, en}, "en", 3},
+		{"only one with speech", []detectAnswer{silent, ru, silent}, "", 3},
+		{"a sure one from another engine", []detectAnswer{ru, {"en", 0.97, nil}, ru}, "en", 2},
+	} {
+		f := &fakeDetect{answers: c.answers}
+		d, _ := newTestDetector(t, f)
+		r, err := d.check(context.Background(), detectJob{full: "x", track: engTrack()})
+		if err != nil || r.Lang != c.want || f.calls != c.calls {
+			t.Errorf("%s: %+v %v after %d calls, want %q after %d", c.name, r, err, f.calls, c.want, c.calls)
 		}
 	}
 }

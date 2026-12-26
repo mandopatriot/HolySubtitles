@@ -9,6 +9,7 @@ Below, `...` stands for the parts that vary.
 | Log line | What it means | What to do |
 | --- | --- | --- |
 | `set the Whisper server address before subtitles can be checked or written` | **Whisper server address** is empty. | Set it (see [Settings](SETTINGS.md#whisper-server-address)). |
+| `setting asr_url=... is not an http or https address ...`, and **Not usable** on the status page | What is set as **Whisper server address** isn't one the plugin can use, often because `http://` is missing. | Write it like `http://whisper.example.lan:9000`, with no user name, `?` or `#`. |
 | `setting ... is not ...; using ...` | A setting is out of range or unreadable, so its default is used. | Fix the value on the settings sheet. |
 | `setting threshold_movies is 101 (check every subtitle) and threshold_movies_v14 is at its default 97, so 101 is used for HolyArrs 1.4 scores too ...` | Checking every movie subtitle carries over to HolyArrs 1.4's scores (see [Score thresholds](SETTINGS.md#score-thresholds)). | Nothing, if that's what you want. Otherwise set **Movies: trust at or above** to any value but 97. |
 | `state.json is damaged ...; kept as state.json.bad, and the plugin starts with an empty queue` | The file that holds the waiting jobs couldn't be read. The waiting checks are lost, and so is which subtitles the plugin synced. Which ones it wrote again is read back from its reports. The subtitles themselves are untouched. | Check the disk. Queue a title again with **Check this title's subtitles** if you miss a check. |
@@ -17,7 +18,7 @@ Below, `...` stands for the parts that vary.
 | `... redirects to another page at the same address, such as a login; set an address that reaches the Whisper server itself` | Something in front of the server, such as a login page, answers instead of it. Uploads wait. | Set the server's own address, or let the plugin past the login. |
 | `Whisper server ... is ready` | The server answered at start. | Nothing. |
 | `Whisper server went away (...); uploads wait, trying GET /asr every 30s` / `Whisper server is back after ...; uploads carry on` | The server stopped answering, then came back. Nothing failed in between. | See [When the Whisper server is away](HOW-IT-WORKS.md#when-the-whisper-server-is-away). |
-| `Whisper server went away (whisper: 401 Unauthorized, the server wants an API key ...), which this version can't send` | The server has an API key set (`API_KEY` on Whisper Pro ASR), and this version of the plugin can't send one. Uploads wait. | Take the key off the server. |
+| `Whisper server went away (whisper: 401 Unauthorized, the server wants an API key ...)` | The server has an API key set (`API_KEY` on Whisper Pro ASR), and the plugin didn't send the right one. Uploads wait. | Set **Whisper API key** in the plugin's settings to the server's key ([Settings](SETTINGS.md#whisper-api-key)). |
 | `Whisper server busy with a long job (...), sending it again to stay in its queue; this upload has waited ...` | The upload's time ran out while the server's `/status` showed another client's work ahead of it or beside it (a whole film, say). The upload is sent again right away to stay in the server's queue, for 75 minutes at most; it times out (and the usual pause follows) only if it is still unanswered then. | Nothing; it carries on when the other job is done. If it often runs into the 75 minutes, more than 10 minutes of other work is always ahead of it: let only one other program send films at a time, or give them a quieter time. |
 | `the Whisper server had nothing else to do and didn't finish this upload within 9m40s, twice, ...` | The server needs longer than HolyArrs lets a plugin's connection stay open (10 minutes). It is stuck, or too slow. | Restart it once. If it comes back, use a smaller model, or a server with a graphics card. |
 | `Whisper gave no answer in time; no uploads for ...` | The server took an upload and didn't answer: it is busy. Uploads pause for 5 minutes, doubling up to an hour. | Check the server's load; the plugin carries on by itself. |
@@ -125,10 +126,13 @@ HolyArrs to have it written afresh.
 | `N words heard in both chunks around T are in neither one's lines` | Whisper heard the speech at a cut between two pieces so differently the second time that some of it wasn't written. Look at the lines around that time. |
 | `answered from a subtitle written before` | A finished subtitle was kept and served again. |
 | `no subtitle written: heard almost no speech` | No lines were heard, or a video over 20 minutes gave fewer than 10. |
+| `no subtitle written: heard almost no speech in ... on ..., and the video is the same` | The video was heard in full on that day. It is heard again 15 days after it, when HolyArrs asks, or before that once the plugin has another Whisper server address. A new model on the same server isn't noticed. |
 | `no offer: the ... container is not supported yet (MKV and WebM are)` | Only MKV, MK3D and WebM are read. |
 | `no ... offer yet from untagged track N: ...; it is being checked` | An untagged track is offered once a language check hears it. |
 | `no ... offer: the ... track runs at N kb/s, too large to send` | The track is too large per second for a 64 MiB piece. |
 | `language check of ..., track N: no language was sure enough ...; checked again after 168h0m0s` | The language check heard no clear language. It is tried again after 7 days, when a search asks for that track. |
+| `language check of ..., track N: Whisper gave no answer in time ...; checked again after ...` | The server is stuck on it, or at work for another program and can't say so. It is tried again after 6 hours, and after a second time every 7 days. |
+| `language check of ..., track N: ... the server is busy with a long job` | Another program's film came first. The next search asks again. |
 
 ## Still stuck
 

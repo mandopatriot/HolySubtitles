@@ -57,9 +57,9 @@ type app struct {
 
 	mu sync.Mutex
 	st State
-	// written takes saved-subtitle events to noteWritten when sync is off;
-	// nil otherwise.
-	written chan Job
+	// written wakes noteWritten when sync is off and writing on, for an
+	// event added to st.Written; nil otherwise.
+	written chan struct{}
 	// labels names titles and episodes for the pages (titlelabel.go).
 	labels *labeler
 	// refreshMu runs one refresh-list action at a time, so its limits hold.
@@ -110,7 +110,7 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 	for _, f := range folders {
 		roots = append(roots, f.Path)
 	}
-	a.scrub = newScrubber([]string{ha.Token}, []string{set.ASRURL, ha.Base}, append(roots, dataDir))
+	a.scrub = newScrubber([]string{ha.Token, set.APIKey}, []string{set.ASRURL, ha.Base}, append(roots, dataDir))
 	a.status = newStatusLog(dataDir, a.scrub, a.logf)
 	a.reports = newReportStore(dataDir, a.logf)
 	if damaged {
@@ -126,22 +126,23 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 	a.pages.refresh = a.refresh
 	k := &checker{ha: ha, queue: q, dataDir: dataDir, checkOnly: set.CheckOnly, turnDown: set.TurnDown, logf: a.logf, open: openVideo}
 	if set.ASRURL != "" {
-		w := newWhisper(set.ASRURL)
+		w := newWhisper(set.ASRURL).withKey(set.APIKey)
 		w.Logf = a.logf
 		k.asr = w
 		q.watchDown(w.Ready, a.logf)
 		if set.Transcribe {
 			a.detect = newLangDetector(dataDir, w, q, openVideo, a.logf)
 			s := &searcher{set: set, folders: folders, tracks: newTrackCache(openVideo), wait: searchWait, logf: a.logf, detect: a.detect, gen: a.gen}
-			mk := &maker{dataDir: dataDir, folders: folders, open: openVideo, asr: w, queue: q, cache: newMadeCache(dataDir), logf: a.logf, detect: a.detect, reports: a.reports}
+			mk := &maker{dataDir: dataDir, folders: folders, open: openVideo, asr: w, server: set.ASRURL, queue: q, cache: newMadeCache(dataDir), logf: a.logf, detect: a.detect, reports: a.reports}
 			a.site = newSiteServer(ha, s, mk, a.logf, a.jobTimeout)
 			a.site.done = func(e makeEntry) { a.status.addMake(e) }
-			if !set.Sync {
-				// No sync worker runs, but a written subtitle HolyArrs saved
-				// still needs its ids in its report (noteWritten).
-				a.written = make(chan Job, writtenQueue)
-			}
 		}
+	}
+	if a.site != nil && !set.Sync || len(a.st.Written) > 0 {
+		// No sync worker runs, but a written subtitle HolyArrs saved still
+		// needs its ids in its report (noteWritten). Ones waiting from
+		// before are noted whatever the settings are now.
+		a.written = make(chan struct{}, 1)
 	}
 	k.synced = a.recordSync
 	a.check = k.check // with no address no worker runs, so it is never called
@@ -172,6 +173,10 @@ func (a *app) poke() {
 func (a *app) queueCheckTitles() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.set.CheckTitlesRaw == "" && a.st.CheckTitlesDone != "" {
+		a.st.CheckTitlesDone = "" // cleared: the same list typed in again is a new one
+		a.saveLocked()
+	}
 	if a.set.CheckTitlesRaw != "" && a.set.CheckTitlesRaw != a.st.CheckTitlesDone {
 		if !a.set.Sync {
 			fmt.Fprintln(a.out, "check_titles: sync is off; nothing queued")
@@ -274,13 +279,16 @@ func (a *app) handleLine(raw []byte) {
 	defer a.mu.Unlock()
 	before := a.st.Highest
 	j, err := a.st.readEvent(raw)
+	took := j != nil // one that came late leaves Highest as it was
 	if j != nil && !a.set.Sync {
 		fmt.Fprintf(a.out, "sync is off; %s not checked\n", j)
-		if a.written != nil && j.FileID > 0 {
+		if a.site != nil && j.FileID > 0 {
+			if d := a.st.addWritten(*j); d != nil { // the next save of that subtitle brings it again
+				fmt.Fprintf(a.out, "written-subtitle queue full: %s's report keeps no ids until its next save\n", d)
+			}
 			select {
-			case a.written <- *j:
-			default: // full: the next save of that subtitle brings it again
-				fmt.Fprintf(a.out, "written-subtitle queue full: %s's report keeps no ids until its next save\n", j)
+			case a.written <- struct{}{}:
+			default:
 			}
 		}
 		j = nil
@@ -296,7 +304,7 @@ func (a *app) handleLine(raw []byte) {
 	case err != nil:
 		fmt.Fprintf(a.out, "%v\n", err)
 	}
-	if j != nil || a.st.Highest != before {
+	if took || a.st.Highest != before {
 		a.saveLocked()
 	}
 	if j != nil {
@@ -398,6 +406,21 @@ func (a *app) giveUp(j Job, note string) string {
 	return note
 }
 
+// addUnchecked gives job j, which ended before c was checked, a row on the
+// status page, where nothing would show it otherwise.
+func (a *app) addUnchecked(j Job, c Candidate, err error) {
+	c.TitleID = j.TitleID
+	e := syncEntryFor(c, &syncOutcome{}, err, time.Now())
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrTwoCopies) {
+		e.Outcome = "left alone"
+	}
+	if errors.Is(err, ErrTwoCopies) {
+		a.reports.remove(c.SubtitleID) // it may be of the other copy
+	}
+	e.Note = scrubPaths(e.Note, c.SubRel, c.VideoRel)
+	a.status.addSync(e)
+}
+
 // worker runs jobs until ctx ends.
 //
 // A stopped job stays queued for the next start, so the stop must be checked
@@ -488,9 +511,21 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 		a.logf("%s: %v", j, err)
 		if stoppedByLimit(ctx, err) {
 			retry = append(retry, j) // nothing was checked: all of it again
+			if !a.lastTry(j) {
+				return retry
+			}
+			err = errors.New(a.giveUp(j, err.Error()))
+		}
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			c := Candidate{FileID: j.FileID, SubRel: j.Path}
+			if c.SubRel == "" {
+				c.SubRel = fmt.Sprintf("title %d", j.TitleID)
+			}
+			a.addUnchecked(j, c, err)
 		}
 		return retry
 	}
+	a.reports.noteGone(j.TitleID, files)
 	var cands []Candidate
 	if j.wholeTitle() {
 		var skipped []string
@@ -503,10 +538,14 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 		c, err := pickForEvent(files, j, a.set, a.ours(files))
 		if err != nil {
 			a.logf("%s: %v", j, err)
+			if j.Manual {
+				a.addUnchecked(j, Candidate{FileID: j.FileID, SubRel: j.Path}, err)
+			}
 			return
 		}
 		cands = []Candidate{c}
 	}
+	told := false       // one row is enough for a title in a folder that isn't approved
 	var away []Job      // retries of subtitles in a folder that is away, or being moved
 	var awayGave func() // the row for when it isn't tried again
 	found := false
@@ -521,26 +560,25 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 		loc, err := locateIn(a.folders, files, c.VideoRel, c.SubRel)
 		if err != nil {
 			a.logf("%s: %s: %v", j, c, err)
-			e := syncEntryFor(c, &syncOutcome{}, err, time.Now())
 			switch {
-			case errors.Is(err, ErrTwoCopies): // it stops every check in both folders
-				e.Outcome, e.Note = "left alone", scrubPaths(e.Note, c.SubRel, c.VideoRel)
-				a.status.addSync(e)
-				a.reports.remove(c.SubtitleID) // it may be of the other copy
 			case errors.Is(err, errFolderAway), errors.Is(err, errMoving):
 				if len(away) == 0 { // one row is enough for a title
-					awayGave = func() {
-						e.Note = a.giveUp(j, scrubPaths(e.Note, c.SubRel, c.VideoRel))
-						a.status.addSync(e)
-					}
+					awayGave = func() { a.addUnchecked(j, c, errors.New(a.giveUp(j, err.Error()))) }
 				}
 				away = append(away, retryOf(j, c))
+			case errors.Is(err, ErrTwoCopies) || j.Manual && !told:
+				// Two copies stop every check in both folders.
+				a.addUnchecked(j, c, err)
+				told = true
 			}
 			continue
 		}
 		found = true
 		if c.Held != "" && !heldThere(a.folders, loc.Folder, c.Held) {
 			a.logf("%s: %s: %v", j, c, errUndone)
+			if j.Manual {
+				a.addUnchecked(j, c, errUndone)
+			}
 			continue
 		}
 		out := &syncOutcome{}
@@ -744,7 +782,9 @@ func Main() {
 		buildHash(info), len(folders), set.Sync, set.Jobs, set.CheckOnly, len(a.st.Pending)+len(a.st.Left), a.site != nil)
 	if set.ASRURL == "" {
 		a.logf("set the Whisper server address before subtitles can be checked or written")
-	} else if err := newWhisper(set.ASRURL).Ready(ctx); err != nil {
+	} else if err := newWhisper(set.ASRURL).withKey(set.APIKey).Ready(ctx); errors.Is(err, errASRKey) {
+		a.logf("%v; jobs wait until it answers", err)
+	} else if err != nil {
 		a.logf("%v; jobs wait and try when they run (add the server as one of your own hosts)", err)
 	} else {
 		a.logf("Whisper server %s is ready", set.ASRURL)
@@ -755,40 +795,84 @@ func Main() {
 	a.logf("whisper-subtitles stopped")
 }
 
+// writtenQueue is how many saved-subtitle events wait for noteWritten.
+const writtenQueue = maxPending
+
+// writtenTries is how many failed HolyArrs reads drop a waiting event, and
+// writtenWait the wait after the first, doubled after each up to
+// writtenMaxWait.
+const (
+	writtenTries   = 8
+	writtenWait    = 30 * time.Second
+	writtenMaxWait = 10 * time.Minute
+)
+
+// noteWritten keeps, with sync off, what a sync job's referenceWritten
+// would: the title and subtitle ids of each subtitle this plugin wrote once
+// HolyArrs saved it, which name it on the status page and let the refresh
+// list write it again, and its reference checks. It changes nothing in
+// HolyArrs. Its events wait in st.Written, so ones still waiting at a stop
+// are noted after the next start.
+func (a *app) noteWritten(ctx context.Context) {
+	for {
+		a.mu.Lock()
+		j, ok, wait := a.st.nextWritten(time.Now().UnixMilli())
+		a.mu.Unlock()
+		if !ok {
+			var due <-chan time.Time
+			var t *time.Timer
+			if wait > 0 {
+				t = time.NewTimer(wait)
+				due = t.C
+			}
+			select {
+			case <-ctx.Done():
+			case <-a.written:
+			case <-due:
+			}
+			if t != nil {
+				t.Stop()
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			continue
+		}
+		files, err := a.ha.TitleSubtitles(ctx, j.TitleID)
+		if ctx.Err() != nil {
+			return // still waiting at the next start
+		}
+		var retry *Job
+		if err != nil {
+			// A 404 too: HolyArrs also answers it when its own read failed.
+			what := j
+			what.Tries = 0 // counted against writtenTries, not a sync's retries
+			if j.Tries+1 >= writtenTries {
+				a.logf("%s: reading it for its written report: %v; dropped after %d tries", what, err, writtenTries)
+			} else {
+				r := j
+				r.Tries++
+				w := min(writtenWait<<(r.Tries-1), writtenMaxWait)
+				r.NotBefore = time.Now().Add(w).UnixMilli()
+				retry = &r
+				a.logf("%s: reading it for its written report: %v; trying again in %s", what, err, w)
+			}
+		} else if err := a.guarded(func() error { a.referenceWritten(files, j); return nil }); err != nil {
+			a.logf("%s: %v", j, err)
+		}
+		a.mu.Lock()
+		a.st.doneWritten(j, retry)
+		a.saveLocked()
+		a.mu.Unlock()
+	}
+}
+
 // referenceWritten adds the reference checks to the written report of the
 // subtitle an event names, when it is one this plugin wrote from the audio
 // and the same video has a subtitle a person made, in any language, to
 // compare with. HolyArrs saves a written subtitle after the make, and only
 // its event names the title, so this is where the other subtitles can be
 // listed.
-// writtenQueue is how many saved-subtitle events wait for noteWritten.
-const writtenQueue = 32
-
-// noteWritten keeps, with sync off, what a sync job's referenceWritten
-// would: the title and subtitle ids of each subtitle this plugin wrote once
-// HolyArrs saved it, which name it on the status page and let the refresh
-// list write it again, and its reference checks. It changes nothing in
-// HolyArrs.
-func (a *app) noteWritten(ctx context.Context) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case j := <-a.written:
-			files, err := a.ha.TitleSubtitles(ctx, j.TitleID)
-			if err != nil {
-				if ctx.Err() == nil {
-					a.logf("%s: reading it for its written report: %v", j, err)
-				}
-				continue
-			}
-			if err := a.guarded(func() error { a.referenceWritten(files, j); return nil }); err != nil {
-				a.logf("%s: %v", j, err)
-			}
-		}
-	}
-}
-
 func (a *app) referenceWritten(files []FileView, j Job) {
 	if a.reports == nil {
 		return

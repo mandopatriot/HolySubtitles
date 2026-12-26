@@ -47,6 +47,37 @@ func TestReadCues(t *testing.T) {
 	}
 }
 
+// HTML codes are read as what they stand for, in every format.
+func TestReadCuesHTML(t *testing.T) {
+	for _, c := range []struct{ format, file, want string }{
+		{"srt", "1\n00:00:01,000 --> 00:00:02,000\n&lrm;(창)\n&lrm;어찌 되었느냐?\n", "\u200e(창) \u200e어찌 되었느냐?"},
+		{"vtt", "WEBVTT\n\n00:01.000 --> 00:02.000\nRock &amp; roll&nbsp;&#39;til dawn\n", "Rock & roll\u00a0'til dawn"},
+		{"ass", "[Events]\nFormat: Start, End, Text\nDialogue: 0:00:01.00,0:00:02.00,&lt;i&gt;Hi&lt;/i&gt;, AT&T\n", "<i>Hi</i>, AT&T"},
+	} {
+		if got, err := readCues([]byte(c.file), c.format); err != nil || len(got) != 1 || got[0].Text != c.want {
+			t.Errorf("%s: %+v, %v; want %q", c.format, got, err, c.want)
+		}
+	}
+}
+
+// A subtitle that opens every line with "&lrm;" is synced as one without.
+func TestFitHTMLCodes(t *testing.T) {
+	cues := film(1, filmMs)
+	var srt strings.Builder
+	for i, c := range cues {
+		fmt.Fprintf(&srt, "%d\n%s --> %s\n&lrm;%s\n\n", i+1, srtStamp(c.StartMs), srtStamp(c.EndMs), c.Text)
+	}
+	coded, err := readCues([]byte(srt.String()), "srt")
+	if err != nil || len(coded) != len(cues) {
+		t.Fatalf("%d cues, %v; want %d", len(coded), err, len(cues))
+	}
+	wins := hearWords(cues, filmMs, 1, 2000, "en", 7)
+	want, got := fitSubtitle(cues, "en", wins), fitSubtitle(coded, "en", wins)
+	if !want.Sync || !got.Sync || got.OffsetMs != want.OffsetMs || got.Anchors != want.Anchors {
+		t.Errorf("with codes: %s\nwithout: %s", got, want)
+	}
+}
+
 func TestTokens(t *testing.T) {
 	got := tokens("JOHN: [MUSIC PLAYING] I'm <i>going</i> home, (SIGHS) now ♪ -MARY ANN: Okay.")
 	want := []string{"i'm", "going", "home", "now", "okay"}

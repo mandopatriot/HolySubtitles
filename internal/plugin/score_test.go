@@ -212,13 +212,13 @@ func TestOldUnspacedScores(t *testing.T) {
 	}
 	save(filepath.Join(dir, reportIndexName), old)
 	list, _ := s.refreshList(refreshMax)
-	if len(list) != 1 || list[0].Language != "en" || list[0].action() != "turn down" {
+	if len(list) != 0 { // nor the English one: it may follow the original (rescore)
 		t.Errorf("listed: %+v", list)
 	}
 	// Judged since, in the wrong script for its language: scored as any other.
 	rep, _ := s.get(1)
 	s.put(rep)
-	if list, _ := s.refreshList(refreshMax); len(list) != 2 {
+	if list, _ := s.refreshList(refreshMax); len(list) != 1 || list[0].action() != "turn down" {
 		t.Errorf("listed after a new check: %+v", list)
 	}
 }

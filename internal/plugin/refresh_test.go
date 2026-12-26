@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -86,6 +87,9 @@ func refreshRig(t *testing.T, set Settings, row SubRow, written bool) (*app, *fa
 	sum := fingerprint(t, filepath.Join(lib, "Film/Film.en.srt"))
 	a.clock = func() time.Time { return time.Unix(1_800_000_000, 0) }
 	a.queue.probe = func(context.Context) error { return nil } // the server answers
+	// Of equal scores the newest goes first, by the second: one time for all.
+	saved := time.Now()
+	a.reports.now = func() time.Time { return saved }
 	if written {
 		a.reports.putWrite(&writeReport{FileID: 70, TitleID: 7, SubtitleID: 700, SHA256: sum, File: "Film.mkv", Language: "en", DurationMs: 3_600_000,
 			Chunks: make([]writeChunk, 40), Counts: map[string]int{"run-on": 50, "lowercase": 50, "stretched": 50},
@@ -142,6 +146,172 @@ func TestRefreshTurnDown(t *testing.T) {
 	}
 }
 
+// HolyArrs waits 10 s for the answer: once it has been slow, no further
+// subtitle is started, and the page says so.
+func TestRefreshStopsInTime(t *testing.T) {
+	for _, c := range []struct {
+		perCall time.Duration
+		last    int64
+		want    string
+	}{{0, 702, "2 subtitles were replaced or removed since the check and left the list."}, {refreshStart, 702, "so 2 more weren't started; press again for them."}, {refreshStart, 701, "so 1 more wasn't started; press again for it."}} {
+		a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+		for id := int64(701); id <= c.last; id++ { // no longer there
+			rep := scoreRep("words", repeat(12, -2500)...)
+			rep.SubtitleID, rep.TitleID, rep.FileID, rep.File, rep.Language, rep.Kind, rep.Outcome = id, 7, id-630, "Film.en.srt", "en", "site", "left alone"
+			rep.LinesMeasured = 300
+			a.reports.put(rep)
+		}
+		at := a.clock()
+		a.clock = func() time.Time { at = at.Add(c.perCall); return at }
+		ans := a.refresh(context.Background(), "all")
+		if strings.Count(ans.Text, "Film.en.srt") != 1 || !strings.Contains(ans.Text, c.want) || len(ft.turnDowns) > 1 {
+			t.Errorf("%v a call: %+v", c.perCall, ans)
+		}
+	}
+}
+
+// goneReport is a report scoring 0 of a subtitle of title that HolyArrs no
+// longer has.
+func goneReport(a *app, id, title int64) {
+	rep := scoreRep("words", repeat(12, -4000)...)
+	rep.SubtitleID, rep.TitleID, rep.FileID, rep.File, rep.Language, rep.Kind, rep.Outcome = id, title, id-630, fmt.Sprintf("Old %d.en.srt", id), "en", "site", "left alone"
+	rep.Fit = &reportFit{Judged: true, Flags: []string{integNoMatch}, Speech: 20}
+	a.reports.put(rep)
+}
+
+// Subtitles that are gone since their check don't keep a press from the
+// lowest that is still there, and leave the list, also after a restart. A
+// title that is gone takes its subtitles with it.
+func TestRefreshPastGone(t *testing.T) {
+	a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+	for id := int64(801); id <= 804; id++ {
+		goneReport(a, id, 7)
+	}
+	goneReport(a, 805, 404)
+	ans := a.refresh(context.Background(), "all")
+	if ans.State != "done" || len(ft.turnDowns) != 1 || !strings.Contains(ans.Text, "Turned down Film.en.srt") || !strings.Contains(ans.Text, "5 subtitles were replaced or removed") {
+		t.Errorf("%+v, turned down %v", ans, ft.turnDowns)
+	}
+	for _, s := range []*reportStore{a.reports, newReportStore(a.dataDir, t.Logf)} {
+		if l, n := s.refreshList(10); n != 0 {
+			t.Errorf("still listed: %+v", l)
+		}
+	}
+	// Only gone ones left: refused, and said why.
+	goneReport(a, 806, 7)
+	if ans := a.refresh(context.Background(), "all"); ans.State != "refused" || !strings.Contains(ans.Text, "1 subtitle was replaced or removed") {
+		t.Errorf("only gone ones: %+v", ans)
+	}
+	// HolyArrs failing says nothing about what is there.
+	goneReport(a, 807, 7)
+	ft.filesFail = true
+	if ans := a.refresh(context.Background(), "all"); ans.State != "failed" {
+		t.Errorf("HolyArrs failing: %+v", ans)
+	}
+	if _, n := a.reports.refreshList(10); n != 1 {
+		t.Errorf("%d listed after HolyArrs failed, want 1", n)
+	}
+}
+
+// A subtitle that matched little of the speech in 2.1.4 or before may be a
+// right one that follows the original: its old score has no button and turns
+// nothing down until it is checked again. One that matched but is late keeps
+// its score.
+func TestRefreshOldScore(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fit   reportFit
+		stays bool
+	}{
+		"nothing matched":        {fit: reportFit{Judged: true, Match: 0.02, Speech: 20, Flags: []string{integNoMatch}}},
+		"a fifth matched":        {fit: reportFit{Judged: true, Match: 0.2, Speech: 20}},
+		"most matched, but late": {fit: reportFit{Judged: true, Match: 0.8, Speech: 20}, stays: true},
+		"the fit wasn't judged":  {stays: true},
+	} {
+		a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+		rep, _ := a.reports.get(700)
+		rep.Fit = &tc.fit
+		a.reports.put(rep)
+		if _, n := a.reports.refreshList(10); n != 1 {
+			t.Fatalf("%s: checked now, %d listed", name, n)
+		}
+		// As 2.1.4 left it: the same report and index under its version.
+		dir := filepath.Dir(a.reports.dir)
+		for _, f := range []string{filepath.Join(a.reports.dir, "700.json"), filepath.Join(dir, reportIndexName)} {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := []byte(fmt.Sprintf(`"version":%d`, scoreVersion))
+			if !bytes.Contains(b, now) {
+				t.Fatalf("%s has no version: %s", f, b)
+			}
+			if err := os.WriteFile(f, bytes.ReplaceAll(b, now, []byte(`"version":4`)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a.reports = newReportStore(a.dataDir, t.Logf)
+		ans := a.refresh(context.Background(), "all")
+		if done := ans.State == "done" && len(ft.turnDowns) == 1; done != tc.stays {
+			t.Errorf("%s: %+v, turned down %v", name, ans, ft.turnDowns)
+		}
+		if rep, _ := a.reports.get(700); !tc.stays && (rep.Score.Sure != "none" || !strings.Contains(rep.Score.Why, "Check it again")) {
+			t.Errorf("%s: score %+v", name, rep.Score)
+		}
+	}
+}
+
+// Subtitles that can't be refreshed don't take the turns of those that can.
+func TestRefreshPastRefused(t *testing.T) {
+	a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+	for id := int64(901); id <= 905; id++ {
+		goneReport(a, id, 7)
+		rep, _ := a.reports.get(id)
+		rep.TitleID = 0 // HolyArrs was never seen saving it
+		a.reports.put(rep)
+	}
+	ans := a.refresh(context.Background(), "all")
+	if ans.State != "done" || len(ft.turnDowns) != 1 || !strings.Contains(ans.Text, "2 more were left as they are too") {
+		t.Errorf("%+v, turned down %v", ans, ft.turnDowns)
+	}
+	if ans := a.refresh(context.Background(), "all"); ans.State != "refused" || len(ft.turnDowns) != 1 {
+		t.Errorf("only those left: %+v", ans)
+	}
+	// Where HolyArrs failed on one, one that is refused doesn't hide it.
+	a, ft = refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+	goneReport(a, 901, 7)
+	rep, _ := a.reports.get(901)
+	rep.TitleID = 0
+	a.reports.put(rep)
+	ft.filesFail = true
+	if ans := a.refresh(context.Background(), "all"); ans.State != "failed" || len(ft.turnDowns) != 0 {
+		t.Errorf("one failed, one refused: %+v", ans)
+	}
+}
+
+// Whatever HolyArrs does next with the title takes a replaced subtitle off
+// the list, though the new one is trusted and not checked. One that is back,
+// as after an undone sync, is listed again.
+func TestReplacedLeavesList(t *testing.T) {
+	score := 99
+	row := siteRow()
+	row.ID, row.Score = 705, &score
+	a, ft := refreshRig(t, Settings{RefreshList: true, ThresholdMovies: 86, ThresholdMovies14: 97}, row, false)
+	a.check = func(context.Context, Candidate, Located) error { t.Error("checked"); return nil }
+	job := Job{EventID: 5, TitleID: 7, Kind: "movie", FileID: 70, Path: "Film/Film.en.srt"}
+	if _, n := a.reports.refreshList(10); n != 1 {
+		t.Fatalf("%d listed at first", n)
+	}
+	a.runJob(context.Background(), job)
+	if l, n := a.reports.refreshList(10); n != 0 {
+		t.Errorf("still listed: %+v", l)
+	}
+	ft.row.ID = 700
+	a.runJob(context.Background(), job)
+	if _, n := a.reports.refreshList(10); n != 1 {
+		t.Errorf("%d listed with the subtitle back, want 1", n)
+	}
+}
+
 func TestRefreshRefusals(t *testing.T) {
 	ctx := context.Background()
 	on := Settings{RefreshList: true}
@@ -177,6 +347,43 @@ func TestRefreshRefusals(t *testing.T) {
 	ft.turnDownErr = 409
 	if ans := a.refresh(ctx, "700"); ans.State != "failed" || len(a.st.RefreshActs) != 0 {
 		t.Errorf("refused by HolyArrs: %+v", ans)
+	}
+}
+
+// A subtitle HolyArrs synced since has a new id, but its report is still
+// filed under the one it was checked by: the row links to that.
+func TestRefreshRowLinksReport(t *testing.T) {
+	a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+	rep, _ := a.reports.get(700)
+	rep.SubtitleID, rep.NowID = 690, 700
+	a.reports.put(rep)
+	a.reports.remove(700)
+	if ans := a.refresh(context.Background(), "690"); ans.State != "done" || len(ft.turnDowns) != 1 {
+		t.Fatalf("answer %+v", ans)
+	}
+	if d := a.statusData().(statusData); len(d.Syncs) != 1 || d.Syncs[0].SubtitleID != 690 {
+		t.Errorf("rows %+v, want one linking to 690", d.Syncs)
+	}
+}
+
+// The second press on a button, or one on a page opened before, says what
+// became of the subtitle, not that it couldn't be refreshed.
+func TestRefreshPressedTwice(t *testing.T) {
+	ctx := context.Background()
+	made, key := madeTranscribed, "v1:t2:en:1000:1700000000"
+	for _, c := range []struct {
+		key, want string
+		written   bool
+	}{{"700", "Film.en.srt (en) was already turned down", false}, {"w70-en", "Film.mkv (en) was already turned down to be written again", true}} {
+		row := siteRow()
+		if c.written {
+			row.Made, row.SiteKey = &made, &key
+		}
+		a, ft := refreshRig(t, Settings{RefreshList: true}, row, c.written)
+		first, second := a.refresh(ctx, c.key), a.refresh(ctx, c.key)
+		if first.State != "done" || second.State != "refused" || !strings.Contains(second.Text, c.want) || len(ft.turnDowns) != 1 {
+			t.Errorf("%s: %+v, then %+v", c.key, first, second)
+		}
 	}
 }
 

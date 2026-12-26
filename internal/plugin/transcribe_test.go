@@ -396,6 +396,140 @@ func TestMakeNoSpeechError(t *testing.T) {
 	}
 }
 
+// HolyArrs asks a week later for a subtitle it has wanted for long: only what
+// was missing goes out again. The first try's server heard nothing in one piece,
+// which is asked for again too, since it may have been the server's fault.
+func TestMakeWeekLater(t *testing.T) {
+	r := newMakeRig(t, 3_600_000)
+	r.av.onCall = func(n int) error {
+		if n == 41 { // the last piece
+			return errASRFailed
+		}
+		return nil
+	}
+	if _, err := r.run(); err == nil {
+		t.Fatal("want a failure at the last piece")
+	}
+	id := madeID(r.req.FileID, r.req.Key)
+	ch, ok := r.m.cache.chunk(id, 20)
+	if !ok {
+		t.Fatal("no chunk 21")
+	}
+	if err := r.m.cache.putChunk(id, 20, chunkFile{Start: ch.Start, Next: ch.Next}); err != nil {
+		t.Fatal(err)
+	}
+	later := func(days int) {
+		r.m.cache.now = func() time.Time { return time.Now().Add(time.Duration(days) * 24 * time.Hour) }
+		if err := r.m.cache.prune(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later(7)
+	r.av.onCall, r.av.calls = nil, 0
+	b, err := r.run()
+	if err != nil || r.av.calls != 2 {
+		t.Fatalf("%d uploads a week later (%v), want 2; %s", r.av.calls, err, r.log)
+	}
+	wantEveryLine(t, b, 3_600_000)
+	// Finished after HolyArrs stopped waiting, it is there a week later.
+	later(14)
+	if _, ok := r.m.cached(r.req); !ok {
+		t.Error("the finished subtitle is gone a week later")
+	}
+}
+
+// fewLines hears one line in the whole film and only noise in the rest.
+type fewLines struct{ calls int }
+
+func (f *fewLines) TranscribeChunk(ctx context.Context, path, lang string) (Transcript, error) {
+	f.calls++
+	tr := Transcript{Language: lang, Probability: 1, Duration: 120}
+	if f.calls == 1 {
+		tr.Segments = []Segment{{Start: 20, End: 22, Text: "Hello there."}}
+	}
+	return tr, nil
+}
+
+// A piece without audio wasn't heard, so it doesn't make a server that hears
+// nothing look like one that works.
+func TestChunkNothing(t *testing.T) {
+	for want, chs := range map[bool][]chunkFile{
+		true:  {{}, {Notes: []string{noAudioNote}}},
+		false: {{Notes: []string{droppedNote + "2"}}, {Notes: []string{droppedNote + "1", noAudioNote}}, {Segs: make([]tSeg, 1)}, {Left: make([]tSeg, 1)}},
+	} {
+		for _, ch := range chs {
+			if ch.nothing() != want {
+				t.Errorf("%+v: %t", ch, !want)
+			}
+		}
+	}
+}
+
+// A film with almost no speech is known to be quiet for 15 days, however
+// often it is asked for. A server that heard nothing at all may be the one at
+// fault: once it works, the film is written within days.
+func TestMakeQuietFilm(t *testing.T) {
+	day := func(r *makeRig, n int) {
+		r.m.cache.now = func() time.Time { return time.Now().Add(time.Duration(n)*24*time.Hour + time.Hour) }
+		if err := r.m.cache.prune(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := newMakeRig(t, 3_600_000)
+	few := &fewLines{}
+	r.m.asr = few
+	if _, err := r.run(); !errors.Is(err, errNoSpeech) {
+		t.Fatalf("got %v", err)
+	}
+	all := few.calls
+	few.calls = 0
+	for _, d := range []int{1, 7, 14} {
+		day(r, d)
+		if _, err := r.run(); !errors.Is(err, errNoSpeech) || few.calls != 0 {
+			t.Fatalf("day %d: %v after %d uploads, want none", d, err, few.calls)
+		}
+	}
+	day(r, 21)
+	if _, err := r.run(); !errors.Is(err, errNoSpeech) || few.calls != all {
+		t.Errorf("day 21: %v after %d uploads, want all %d again, the piece with a line too", err, few.calls, all)
+	}
+
+	r = newMakeRig(t, 3_600_000)
+	r.m.asr = silentASR{}
+	if _, err := r.run(); !errors.Is(err, errNoSpeech) {
+		t.Fatalf("got %v", err)
+	}
+	r.m.asr = r.av
+	day(r, 2)
+	if _, err := r.run(); err != nil {
+		t.Errorf("no subtitle two days after a server that heard nothing: %v", err)
+	}
+}
+
+// The note of a quiet film holds for the server that heard it: another one is
+// asked at once. The server's address isn't written down.
+func TestMakeQuietOtherServer(t *testing.T) {
+	r := newMakeRig(t, 3_600_000)
+	r.m.server = "http://me:secret@whisper.lan:9000"
+	r.m.asr = &fewLines{}
+	if _, err := r.run(); !errors.Is(err, errNoSpeech) {
+		t.Fatalf("got %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(r.m.cache.workDir(madeID(r.req.FileID, r.req.Key)), quietFile)); err != nil || strings.Contains(string(b), "whisper.lan") || strings.Contains(string(b), "secret") {
+		t.Errorf("the note %q (%v) names the server", b, err)
+	}
+	r.m.asr = r.av
+	if _, err := r.run(); !errors.Is(err, errNoSpeech) || r.av.calls != 0 {
+		t.Fatalf("same server: %v after %d uploads", err, r.av.calls)
+	}
+	r.m.server = "http://other.lan:9000"
+	b, err := r.run()
+	if err != nil {
+		t.Fatalf("another server: %v", err)
+	}
+	wantEveryLine(t, b, 3_600_000)
+}
+
 // silentASR hears nothing.
 type silentASR struct{}
 
@@ -541,26 +675,26 @@ func TestCachePrune(t *testing.T) {
 		c.now = func() time.Time { return now }
 		return id
 	}
-	old := put(1, 7*24*time.Hour+time.Minute)
-	fresh := put(2, 7*24*time.Hour-time.Minute)
+	old := put(1, 15*24*time.Hour+time.Minute)
+	fresh := put(2, 15*24*time.Hour-time.Minute)
 	for i := range madeMax {
 		put(100+i, time.Duration(i)*time.Second)
 	}
-	// An unfinished make: one fresh, one left 3 days ago.
+	// An unfinished make: one from 15 days ago, one a little older.
 	if err := c.openWork("w1", 5, "k"); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.openWork("w2", 6, "k"); err != nil {
 		t.Fatal(err)
 	}
-	three := now.Add(-3 * 24 * time.Hour)
-	os.Chtimes(c.workDir("w2"), three, three)
-	os.Chtimes(c.workDir("w1"), now, now)
+	used := func(id string, age time.Duration) { os.Chtimes(c.workDir(id), now.Add(-age), now.Add(-age)) }
+	used("w1", 15*24*time.Hour-time.Minute)
+	used("w2", 15*24*time.Hour+time.Minute)
 	if err := c.prune(); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := c.get(old, 1, "k"); ok {
-		t.Error("over 7 days kept")
+		t.Error("over 15 days kept")
 	}
 	if _, ok := c.get(fresh, 2, "k"); ok {
 		t.Error("201st newest kept")
@@ -573,13 +707,30 @@ func TestCachePrune(t *testing.T) {
 		t.Errorf("%d files kept, want %d", len(ents), 2*madeMax)
 	}
 	if _, err := os.Stat(c.workDir("w1")); err != nil {
-		t.Error("fresh work folder removed")
+		t.Error("work folder of the last 15 days removed")
 	}
 	if _, err := os.Stat(c.workDir("w2")); !os.IsNotExist(err) {
-		t.Error("3 day old work folder kept")
+		t.Error("work folder of over 15 days ago kept")
 	}
-	if madeKeep != 7*24*time.Hour || madeMax != 200 || workKeep != 2*24*time.Hour {
-		t.Error("keep 7 days and 200 subtitles, work folders 2 days")
+	// The unfinished makes used last are kept, workMax of them.
+	for i := range workMax {
+		id := fmt.Sprintf("x%d", i)
+		if err := c.openWork(id, 7, "k"); err != nil {
+			t.Fatal(err)
+		}
+		used(id, time.Duration(i)*time.Hour)
+	}
+	if err := c.prune(); err != nil {
+		t.Fatal(err)
+	}
+	if works, _ := os.ReadDir(filepath.Join(dir, workDirName)); len(works) != workMax {
+		t.Errorf("%d work folders kept, want %d", len(works), workMax)
+	}
+	if _, err := os.Stat(c.workDir("w1")); !os.IsNotExist(err) {
+		t.Error("the work folder used longest ago kept past workMax")
+	}
+	if madeKeep != 15*24*time.Hour || madeMax != 200 || workKeep != 15*24*time.Hour || workMax != 50 || emptyKeep != 2*24*time.Hour {
+		t.Error("keep both 15 days, 200 subtitles, 50 work folders, empty chunks 2 days")
 	}
 }
 

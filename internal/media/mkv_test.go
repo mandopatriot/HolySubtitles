@@ -286,6 +286,50 @@ func TestOpenMKV(t *testing.T) {
 	}
 }
 
+// Only an audio track's codec data is kept, since only audio is sent, and
+// one file's audio tracks keep at most maxCodecData together. What is kept
+// reaches the upload byte for byte.
+func TestCodecDataKept(t *testing.T) {
+	priv := func(n int) []byte { return bytes.Repeat([]byte{byte(n), 0xA5}, maxCodecPrivate/2) }
+	open := func(types ...uint64) (*MKV, error) {
+		var entries []byte
+		for i, typ := range types {
+			var te []byte
+			te = elemUint(te, idTrackNumber, uint64(i+1))
+			// The type comes last: nothing in Matroska says it comes first.
+			te = elemBytes(te, idCodecPriv, priv(i+1))
+			te = elemBytes(te, idEncodings, []byte{0x62, 0x40, 0x80})
+			te = elemUint(te, idTrackType, typ)
+			entries = elemBytes(entries, idTrackEntry, te)
+		}
+		f := minimalMKV(entries)
+		return OpenMKV(bytes.NewReader(f), int64(len(f)))
+	}
+	const video, audio, sub = 1, 2, 17
+	m, err := open(video, audio, sub, sub, sub, audio, audio)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tr := range m.Tracks {
+		if !tr.Audio {
+			if tr.CodecPrivate != nil || tr.Encodings != nil {
+				t.Errorf("track %d is no audio and keeps %d+%d bytes", tr.Number, len(tr.CodecPrivate), len(tr.Encodings))
+			}
+			continue
+		}
+		var out bytes.Buffer
+		if _, err := m.Extract(tr, 0, 1000, 64<<20, &out); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(out.Bytes(), priv(i+1)) || !bytes.Contains(out.Bytes(), []byte{0x6D, 0x80, 0x83, 0x62, 0x40, 0x80}) {
+			t.Errorf("track %d: its codec data is not in the upload", tr.Number)
+		}
+	}
+	if _, err := open(audio, audio, audio, audio, audio); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("five audio tracks at the cap: %v, want refused", err)
+	}
+}
+
 func TestOpenMKVLanguageDefault(t *testing.T) {
 	// Matroska: a track without Language is English; LanguageIETF wins.
 	var te []byte

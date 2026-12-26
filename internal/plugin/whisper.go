@@ -100,6 +100,7 @@ type Whisper struct {
 	Base      string // asr_url, such as http://whisper.example.lan:9000
 	HTTP      *http.Client
 	RetryWait time.Duration
+	key       string // withKey's, to hide it in said
 	// Logf, when set, logs an upload sent again after a dropped connection,
 	// named by uploadName(ctx).
 	Logf func(string, ...any)
@@ -150,6 +151,40 @@ func redirected(resp *http.Response) string {
 		return "redirects to another page at the same address, such as a login; set an address that reaches the Whisper server itself"
 	}
 	return fmt.Sprintf("redirects to %s://%s; set the address it really has as the Whisper server address", to.Scheme, to.Host)
+}
+
+// withKey makes every call to the server carry key (api_key) as X-API-Key,
+// which Whisper Pro ASR checks when its API_KEY is set and other servers
+// ignore; "" leaves w as it is. A redirect to another address doesn't get it.
+func (w *Whisper) withKey(key string) *Whisper {
+	if w.key = key; key != "" {
+		w.HTTP.Transport = keyTransport{next: w.HTTP.Transport, base: w.Base, key: key}
+	}
+	return w
+}
+
+// said is a server's answer as an error gives it: 300 bytes at most, without
+// the key, which a server can repeat. Errors go to the log, the page and
+// HolyArrs.
+func (w *Whisper) said(answer string) string {
+	if w.key != "" {
+		answer = strings.ReplaceAll(answer, w.key, "[hidden]")
+	}
+	answer = strings.TrimSpace(answer)
+	return strings.ToValidUTF8(answer[:min(len(answer), 300)], "") // not half a letter at the cut
+}
+
+type keyTransport struct {
+	next      http.RoundTripper
+	base, key string
+}
+
+func (t keyTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasPrefix(r.URL.String(), t.base+"/") {
+		r = r.Clone(r.Context())
+		r.Header.Set("X-API-Key", t.key)
+	}
+	return t.next.RoundTrip(r)
 }
 
 // Segment is one stretch of speech, in seconds from the start of the upload.
@@ -224,6 +259,10 @@ var errASRBusy = fmt.Errorf("%w", errASRTimeout)
 // failing.
 var errASRDown = fmt.Errorf("%w: the server can't be reached", ErrASR)
 
+// errASRQueued is errASRBusy for a server whose /status shows it at work for
+// another program. The next upload may go out at once, to stand in its queue.
+var errASRQueued = fmt.Errorf("%w", errASRBusy)
+
 // errASRGateway is a 429, 502, 503 or 504 from a proxy in front of the server.
 // It is errASRDown, unless GET /asr answers at once: then the server is up
 // but busy, and the upload counts as errASRBusy (asrQueue.send).
@@ -241,7 +280,7 @@ func (gatewayError) Is(t error) bool { return t == errASRDown || t == ErrASR }
 // server is away. errASRKey, a 401, is a server that wants an API key: it
 // goes the same way, so uploads wait instead of failing one by one.
 var (
-	errASRKey       error = markErr("whisper: 401 Unauthorized, the server wants an API key")
+	errASRKey       error = markErr("whisper: 401 Unauthorized, the server wants an API key: set Whisper API key to its API_KEY, or check the one set")
 	errASRLost      error = markErr("whisper: the connection was lost")
 	errASRForbidden error = markErr("whisper: 403 Forbidden")
 )
@@ -287,10 +326,7 @@ func (w *Whisper) answerStatus(body []byte) error {
 	if json.Unmarshal(body, &a) != nil || a.Segments != nil {
 		return nil
 	}
-	msg := strings.TrimSpace(a.Message)
-	if len(msg) > 300 {
-		msg = msg[:300]
-	}
+	msg := w.said(a.Message)
 	switch strings.ToLower(a.Status) {
 	case "timeout":
 		return fmt.Errorf("%w: %s said it timed out: %s", errASRTimeout, w.Base, msg)
@@ -359,7 +395,7 @@ func (w *Whisper) Ready(ctx context.Context) error {
 	}
 	low := strings.ToLower(string(b))
 	if resp.StatusCode != http.StatusOK || !strings.Contains(low, "ready") && !strings.Contains(low, subgenGet) {
-		return fmt.Errorf("%w: %s/asr answered %d %q", ErrASR, w.Base, resp.StatusCode, strings.TrimSpace(string(b)))
+		return fmt.Errorf("%w: %s/asr answered %d %q", ErrASR, w.Base, resp.StatusCode, w.said(string(b)))
 	}
 	return nil
 }
@@ -593,8 +629,10 @@ func (w *Whisper) postOnce(ctx context.Context, hc *http.Client, endpoint, path 
 	req.ContentLength = int64(len(head)) + fi.Size() + int64(len(tail))
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("Accept", "application/json")
+	// Closed only once the answer is read: before, the rest of the upload
+	// would fail and take the connection, and the answer, with it.
+	defer pr.Close()
 	resp, err := hc.Do(req)
-	pr.Close()
 	if err != nil {
 		if parent.Err() != nil {
 			return nil, false, parent.Err()
@@ -622,10 +660,7 @@ func (w *Whisper) postOnce(ctx context.Context, hc *http.Client, endpoint, path 
 		return nil, true, fmt.Errorf("%w: reading the answer: %v", errASRLost, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		msg := strings.TrimSpace(string(body))
-		if len(msg) > 300 {
-			msg = msg[:300]
-		}
+		msg := w.said(string(body))
 		switch resp.StatusCode {
 		case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 			return nil, false, fmt.Errorf("%w %d for %s: %s", errASRGateway, resp.StatusCode, w.Base, msg)
@@ -959,9 +994,12 @@ func newWindowFile(dataDir string) (*os.File, error) {
 
 // cleanWindowFiles removes window files a stop left behind.
 func cleanWindowFiles(dataDir string) {
-	matches, _ := filepath.Glob(filepath.Join(dataDir, windowPattern))
-	for _, m := range matches {
-		os.Remove(m)
+	// Not filepath.Glob, as in cleanTempFiles.
+	ents, _ := os.ReadDir(dataDir)
+	for _, e := range ents {
+		if ok, _ := filepath.Match(windowPattern, e.Name()); ok && e.Type().IsRegular() {
+			os.Remove(filepath.Join(dataDir, e.Name()))
+		}
 	}
 }
 
@@ -983,7 +1021,11 @@ func (w *Whisper) DetectLanguage(ctx context.Context, path string) (string, floa
 	if w.detectLimit > 0 {
 		c.Timeout = w.detectLimit
 	}
-	body, _, err := w.postFile(ctx, &c, "/detect-language", path, false)
+	var end uploadEnd
+	body, _, err := w.postOnce(ctx, &c, "/detect-language", path, true, &end)
+	if why := end.busy.Load(); errors.Is(err, errASRTimeout) && why != nil {
+		return "", 0, fmt.Errorf("%w (%s): the server is busy with a long job (%s)", errASRQueued, c.Timeout, *why)
+	}
 	if err != nil {
 		return "", 0, err
 	}
