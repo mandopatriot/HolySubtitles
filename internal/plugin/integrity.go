@@ -312,8 +312,9 @@ func checkIntegrity(cues []Cue, subLang string, wins []WindowText) integrity {
 // words first, until two stay or all of them do: two more windows at most for
 // a subtitle that really ends early. One alone doesn't end it while another is
 // left, which may turn out to be music (tailQuiet). A window that gets no
-// answer is no proof either way: the next one is asked, and without two that
-// stay the subtitle isn't said to end early.
+// answer is no proof either way: the next one is asked, but after two of those
+// no more, as the question may be what the server fails on. Without two that
+// stay the subtitle isn't said to end early then.
 func (k *checker) fits(ctx context.Context, who string, v video, t media.Track, lang, subLang string, durMs int64, cues []Cue, wins []WindowText) (integrity, []WindowText, error) {
 	ig, sure, lost := checkIntegrity(cues, subLang, wins), map[int]bool{}, map[int]bool{}
 	for lang != "" && ig.has(integEndsEarly) {
@@ -326,7 +327,7 @@ func (k *checker) fits(ctx context.Context, who string, v video, t media.Track, 
 		if len(sure) >= integTailWindows {
 			break
 		}
-		if most < 0 {
+		if most < 0 || len(lost) >= integTailWindows {
 			if len(lost) > 0 {
 				ig = ig.without(integEndsEarly)
 			}

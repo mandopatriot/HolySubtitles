@@ -302,3 +302,23 @@ func TestEndsEarlyOneAnswerLost(t *testing.T) {
 		t.Errorf("turned down %v after %d questions: %v\n%s", r.turnDowns(), untold, err, r.log)
 	}
 }
+
+// A server that fails on every such question is asked twice and no more: the
+// question may be what it fails on.
+func TestEndsEarlyNoAnswers(t *testing.T) {
+	cues, untold := film(26, filmMs), 0
+	av := newFakeAV(cues, 1, 0)
+	av.tracks[0].Language = "eng"
+	r := newRig(t, av, cues[:len(cues)/2])
+	r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
+		if lang == "" {
+			untold++
+			return Transcript{}, fmt.Errorf("%w: HTTP 400", ErrASR), true
+		}
+		return Transcript{}, nil, false
+	}}
+	r.k.turnDown, r.c.Fetched = true, true
+	if err := r.run(); len(r.turnDowns()) != 0 || untold != integTailWindows {
+		t.Errorf("turned down %v after %d questions: %v\n%s", r.turnDowns(), untold, err, r.log)
+	}
+}
