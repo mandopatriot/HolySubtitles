@@ -52,8 +52,9 @@ function open(name, search, before) {
   doc.createTextNode = s => { const n = new Node('#text', doc); n.text = String(s); return n; };
   doc.root = new Node('#root', doc);
   let at = doc.root;
-  const html = fs.readFileSync(path.join(dir, name + '.html'), 'utf8').replace(/<!--.*?-->|<!doctype.*?>/gs, '');
-  for (const m of html.matchAll(/<(\/?)([a-z0-9]+)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*>|([^<]+)/g)) {
+  const html = fs.readFileSync(path.join(dir, name + '.html'), 'utf8');
+  for (const m of html.matchAll(/<!--.*?-->|<!doctype.*?>|<(\/?)([a-z0-9]+)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*>|([^<]+)/gs)) {
+    if (!m[2] && !m[4]) continue; // a comment or the doctype
     if (m[4]) { if (m[4].trim()) at.appendChild(doc.createTextNode(m[4])); continue; }
     if (m[1]) { at = at.parent; continue; }
     const n = doc.createElement(m[2]);
