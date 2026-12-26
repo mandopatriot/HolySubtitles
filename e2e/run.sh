@@ -1,5 +1,5 @@
 #!/bin/bash
-# End-to-end check of Whisper Subtitles against a real HolyArrs, with a stub
+# End-to-end check of HolySubtitles against a real HolyArrs, with a stub
 # Whisper server (e2e/stub.py) and a generated clip. Nothing here talks to a
 # real Whisper server.
 #

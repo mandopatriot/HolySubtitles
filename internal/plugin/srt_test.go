@@ -327,6 +327,67 @@ func TestBuildSRTGap(t *testing.T) {
 	}
 }
 
+// saidSeg is a phrase from s to e whose words are said one right after the
+// other from "from" to "to".
+func saidSeg(s, e int64, text string, from, to int64) tSeg {
+	p, words := seg(s, e, text), strings.Fields(text)
+	at := func(i int) int64 { return from + (to-from)*int64(i)/int64(len(words)) }
+	for i, w := range words {
+		p.Words = append(p.Words, tWord{StartMs: at(i), EndMs: at(i + 1), Text: " " + w})
+	}
+	return p
+}
+
+// A line starts with its first word when that is said before its phrase
+// starts, and stays 0.3 s after its last one while nothing else is said.
+func TestBuildSRTLineTimes(t *testing.T) {
+	if cueStayMs != 300 || wordStepMs != 1000 {
+		t.Fatal("a line stays 0.3 s after its last word, and words over a second apart don't belong together")
+	}
+	const short = "We left at dawn."
+	const long1 = "The harbour stayed closed until the ice had gone from the bay"
+	const long2 = "and nobody on the island had seen a ship for almost four months"
+	alone := func(s, e int64, text string, first, from, to int64) tSeg { // its first word stands alone
+		p := saidSeg(s, e, text, from, to)
+		p.Words[0].StartMs, p.Words[0].EndMs = first, first+200
+		return p
+	}
+	for _, c := range []struct {
+		name string
+		segs []tSeg
+		want string
+	}{
+		{"first word before the phrase", []tSeg{saidSeg(10_000, 12_000, short, 9_200, 11_200)}, "9200 12000"},
+		{"all words before the phrase", []tSeg{saidSeg(15_760, 15_920, "Yep.", 13_900, 14_200)}, "13900 16760"},
+		{"first word after its start", []tSeg{saidSeg(10_000, 12_000, short, 10_300, 11_900)}, "10000 12200"},
+		{"first word alone, seconds before", []tSeg{alone(10_000, 11_000, "Oh, my word.", 7_000, 9_900, 10_900)}, "10000 11200"},
+		{"no word times", []tSeg{seg(10_000, 12_000, short)}, "10000 12000"},
+		{"the line before is still said", []tSeg{saidSeg(5_000, 9_900, long1, 5_000, 9_500), saidSeg(10_400, 12_000, long2, 9_400, 12_000)}, "5000 9500 | 9584 12300"},
+		{"the line before shows a second", []tSeg{saidSeg(9_000, 9_300, long1, 9_000, 9_300), saidSeg(10_500, 13_000, long2, 9_500, 13_000)}, "9000 10000 | 10084 13300"},
+		{"seven seconds, from the start on", []tSeg{saidSeg(10_000, 16_900, long1, 9_500, 16_500)}, "9900 16900"},
+		{"seven seconds, to the end", []tSeg{saidSeg(10_000, 16_900, long1, 10_000, 16_900)}, "10000 17000"},
+		{"last word after the phrase's end", []tSeg{saidSeg(10_000, 12_000, short, 10_000, 12_500)}, "10000 12800"},
+		{"the next line comes", []tSeg{saidSeg(10_000, 12_000, long1, 10_000, 12_000), saidSeg(12_200, 14_000, long2, 12_200, 14_000)}, "10000 12116 | 12200 14300"},
+		{"the next line's first word comes", []tSeg{saidSeg(10_000, 12_000, long1, 10_000, 12_000), alone(13_500, 15_000, long2, 12_100, 13_500, 15_000)}, "10000 12100 | 13500 15300"},
+		{"a line that isn't written comes", []tSeg{saidSeg(10_000, 12_000, short, 10_000, 12_000), saidSeg(12_100, 13_000, short, 12_100, 13_000), saidSeg(14_000, 15_000, short, 14_000, 15_000)}, "10000 12100"},
+		{"two joined", []tSeg{saidSeg(20_000, 20_400, "Yes.", 20_000, 20_400), saidSeg(20_500, 20_900, "No.", 20_500, 20_900)}, "20000 21200"},
+	} {
+		b, _, err := buildSRT(c.segs, 60_000)
+		if err != nil {
+			t.Fatal(c.name, err)
+		}
+		cues := parseSRTBack(t, b)
+		checkCueLimits(t, cues)
+		var got []string
+		for _, x := range cues {
+			got = append(got, fmt.Sprint(x.StartMs, x.EndMs))
+		}
+		if g := strings.Join(got, " | "); g != c.want {
+			t.Errorf("%s: %s, want %s", c.name, g, c.want)
+		}
+	}
+}
+
 // Three or more of the same line in a row is a loop: kept once.
 func TestBuildSRTLoops(t *testing.T) {
 	var segs []tSeg

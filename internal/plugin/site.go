@@ -169,7 +169,8 @@ func (s *searcher) search(ctx context.Context, ask searchAsk) []offer {
 			ch.Track = t
 		}
 		switch {
-		case ch.Track.BPS > 0 && uploadCapBytes*8*1000/ch.Track.BPS < minWindowMs:
+		// A piece in the middle holds its pads besides the least it writes.
+		case ch.Track.BPS > 0 && uploadCapBytes*8*1000/ch.Track.BPS < minWindowMs+2*chunkPadMs:
 			s.logf("%s: no %s offer: the %s track runs at %d kb/s, too large to send", what, lang, ch.Track.CodecID, ch.Track.BPS/1000)
 			continue
 		}

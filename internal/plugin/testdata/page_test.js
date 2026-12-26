@@ -103,6 +103,8 @@ const tests = {
   'a whole number of minutes reads without a gap before the full stop'() {
     const p = open('status', '', { whisperStatus: status({ server: { state: 'away', since: now - 300 } }) });
     eq(p.$('server-detail').textContent.split('.')[0], 'Unreachable for 5 min', 'away');
+    p.win.whisperStatusArrived(status({ server: { state: 'away', name: true, since: now - 300 } }));
+    eq(p.$('server-detail').textContent.split('.')[0], 'HolyArrs lets no plugin reach an IP address or localhost', 'an address without a name');
     p.win.whisperStatusArrived(status({ server: { state: 'busy', until: now + 90 } }));
     eq(p.$('server-detail').textContent.includes('pause for 1 min 30 s more.'), true, 'busy');
   },
@@ -155,6 +157,15 @@ const tests = {
     const p = open('status', '', { whisperStatus: status() });
     const says = p.$('refresh').textContent;
     eq(says.startsWith('None: no score so far is under 70.') && says.includes('no score'), true, says);
+  },
+  'a written report shows where the video is damaged'() {
+    const p = open('status', '', { whisperStatus: status() }), box = p.doc.createElement('div');
+    const rep = { duration_ms: 180000, chunks: [{ start_ms: 0, end_ms: 90000, unread: [[60000, 90000]] }, { start_ms: 90000, end_ms: 180000 }], damage: 'The video is damaged from 1:00 to 1:30.' };
+    p.win.whisperRenderWriteReport(rep, box);
+    eq(box.querySelectorAll('.fail').length, 1, 'marks on the timeline');
+    eq(box.textContent.includes(rep.damage), true, 'the sentence');
+    p.win.whisperRenderWriteReport({ duration_ms: 180000, chunks: [{ start_ms: 0, end_ms: 180000 }] }, box);
+    eq(box.querySelectorAll('.fail').length, 0, 'marks without damage');
   },
   'a line in Hebrew or Arabic is laid out its own way in a report'() {
     const p = open('status', '', { whisperStatus: status() }), box = p.doc.createElement('div');

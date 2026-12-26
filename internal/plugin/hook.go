@@ -176,7 +176,7 @@ func (s *siteServer) poll(ctx context.Context) {
 			var ae *APIError
 			if errors.As(err, &ae) && (ae.Status == http.StatusUnauthorized || ae.Status == http.StatusForbidden) {
 				if !refused {
-					s.logf("HolyArrs refused the subtitle site hook (%v); approve Write subtitles from the audio for this plugin. Trying again every %s", err, s.authWait)
+					s.logf("HolyArrs refused the subtitle site hook (%v); select Approve new access on the plugin's card. Trying again every %s", err, s.authWait)
 					refused = true
 				}
 				sleepCtx(ctx, s.authWait)
@@ -328,6 +328,11 @@ func (s *siteServer) worker(ctx context.Context) {
 			}
 		} else {
 			e.Outcome, e.Cues = "written", bytes.Count(body, []byte(" --> "))
+			if s.mk.reports != nil {
+				if rep, ok := s.mk.reports.getWrite(t.req.FileID, t.req.Language); ok && rep.Key == t.req.Key {
+					e.Note = rep.Damage
+				}
+			}
 			for _, j := range jobs {
 				s.answer(ctx, j, madeAnswer{Format: "srt", Body: body}, "")
 			}

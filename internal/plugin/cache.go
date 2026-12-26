@@ -181,17 +181,28 @@ type chunkFile struct {
 	Timing  string  `json:"timing,omitempty"`
 	Lead    float64 `json:"lead,omitempty"`
 	Settled bool    `json:"settled,omitempty"`
+	// Unread are the stretches before Next too damaged to read, from and to, ms.
+	Unread [][2]int64 `json:"unread,omitempty"`
 }
 
-// noAudioNote is a chunk's note about the video, not about an answer: the
-// track has no audio to send.
-const noAudioNote = "no audio"
+// Notes of a chunk about the video, not about an answer: the track has no
+// audio to send, or a stretch can't be read.
+const (
+	noAudioNote = "no audio"
+	damagedNote = "the video is damaged from "
+)
+
+// damaged notes a stretch of the chunk that can't be read.
+func (ch *chunkFile) damaged(from, to int64) {
+	ch.Unread = append(ch.Unread, [2]int64{from, to})
+	ch.Notes = append(ch.Notes, fmt.Sprintf(damagedNote+"%s to %s, so nothing is written there", srtStamp(from), srtStamp(to)))
+}
 
 // nothing says that Whisper heard nothing in the chunk: its answer was empty,
 // no speech and nothing dropped either, or there was no audio to send.
 func (ch chunkFile) nothing() bool {
 	return len(ch.Segs)+len(ch.Left) == 0 && !slices.ContainsFunc(ch.Notes, func(n string) bool {
-		return n != noAudioNote
+		return n != noAudioNote && !strings.HasPrefix(n, damagedNote)
 	})
 }
 

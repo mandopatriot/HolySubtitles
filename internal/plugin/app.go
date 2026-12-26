@@ -782,10 +782,8 @@ func Main() {
 		buildHash(info), len(folders), set.Sync, set.Jobs, set.CheckOnly, len(a.st.Pending)+len(a.st.Left), a.site != nil)
 	if set.ASRURL == "" {
 		a.logf("set the Whisper server address before subtitles can be checked or written")
-	} else if err := newWhisper(set.ASRURL).withKey(set.APIKey).Ready(ctx); errors.Is(err, errASRKey) {
-		a.logf("%v; jobs wait until it answers", err)
-	} else if err != nil {
-		a.logf("%v; jobs wait and try when they run (add the server as one of your own hosts)", err)
+	} else if err := newWhisper(set.ASRURL).withKey(set.APIKey).Ready(ctx); err != nil {
+		a.logf("%s", set.notReady(err))
 	} else {
 		a.logf("Whisper server %s is ready", set.ASRURL)
 	}

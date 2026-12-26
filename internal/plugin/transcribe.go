@@ -29,6 +29,7 @@ import (
 const (
 	chunkMs    = 90_000
 	chunkPadMs = 15_000
+	maxUnread  = 10 // a video with more than one part in this many damaged gets no subtitle
 	// cutPauseMs is how far from its planned end a chunk may end instead.
 	cutPauseMs = 7_000
 	// echoSlackMs: a segment at the start of a chunk that starts this much
@@ -328,6 +329,7 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 	var segs, left []tSeg
 	var chunks []writeChunk // for the written report
 	var dropped, fillers int
+	var unread int64
 	heard := false // anything at all, in any chunk
 	start, i, reused := int64(0), 0, 0
 	// The make's word timing, settled by the first chunk that can tell
@@ -372,10 +374,16 @@ func (m *maker) make(ctx context.Context, r makeReq) ([]byte, error) {
 				settled = &wordTiming{lead: ch.Lead, why: ch.Timing, sure: true}
 			}
 		}
+		for _, u := range ch.Unread {
+			unread += u[1] - u[0]
+		}
+		if unread > dur/maxUnread {
+			return nil, rule("%s of the video can't be read, the last at %s: the file is damaged", time.Duration(unread)*time.Millisecond, srtStamp(ch.Next))
+		}
 		heard = heard || !ch.nothing()
 		dropped += countNote(ch.Notes, droppedNote)
 		fillers += countNote(ch.Notes, fillerNote)
-		chunks = append(chunks, writeChunk{StartMs: ch.Start, EndMs: ch.Next, Dropped: countNote(ch.Notes, droppedNote), Fillers: countNote(ch.Notes, fillerNote)})
+		chunks = append(chunks, writeChunk{StartMs: ch.Start, EndMs: ch.Next, Dropped: countNote(ch.Notes, droppedNote), Fillers: countNote(ch.Notes, fillerNote), Unread: ch.Unread})
 		segs, left = append(segs, ch.Segs...), ch.Left
 		start, i = ch.Next, i+1
 	}
@@ -426,20 +434,35 @@ func countNote(notes []string, prefix string) int {
 // the speech kept so far, for the echo rule, and left what the chunk before
 // heard past its end.
 func (m *maker) chunk(ctx context.Context, v video, t media.Track, lang string, start, dur int64, prev, left []tSeg, settled *wordTiming) (chunkFile, error) {
-	from := max(0, start-chunkPadMs)
-	f, err := newWindowFile(m.dataDir)
-	if err != nil {
-		return chunkFile{}, err
+	cut := func(from int64) (string, media.Window, error) {
+		f, err := newWindowFile(m.dataDir)
+		if err != nil {
+			return "", media.Window{}, err
+		}
+		win, err := v.Extract(t, from, start+m.piece()+chunkPadMs-from, uploadCapBytes, f)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		return f.Name(), win, err
 	}
-	defer os.Remove(f.Name())
-	win, err := v.Extract(t, from, start+m.piece()+chunkPadMs-from, uploadCapBytes, f)
-	if cerr := f.Close(); err == nil {
-		err = cerr
+	upload, win, err := cut(max(0, start-chunkPadMs))
+	defer func() { os.Remove(upload) }()
+	if err == nil && win.BrokenTo > 0 && win.EndMs <= start {
+		// Only what was heard before the damaged spot: this chunk starts
+		// after it.
+		os.Remove(upload)
+		upload, win, err = cut(start)
 	}
 	if err != nil {
 		return chunkFile{}, err
 	}
 	ownEnd := start + m.piece()
+	if win.Blocks == 0 && win.BrokenTo > 0 {
+		// Damaged from here to past the window's end, as at the film's start.
+		ch := chunkFile{Start: start, Next: min(max(win.BrokenTo, start+1000), dur)}
+		ch.damaged(start, ch.Next)
+		return ch, nil
+	}
 	if win.Blocks == 0 {
 		// No audio here (a gap in the track): nothing to hear.
 		return chunkFile{Start: start, Next: min(ownEnd, dur), Notes: []string{noAudioNote}}, nil
@@ -457,7 +480,7 @@ func (m *maker) chunk(ctx context.Context, v video, t media.Track, lang string, 
 	for {
 		err = m.queue.send(ctx, prioMake, nil, giveUp, func() error {
 			var err error
-			tr, err = m.asr.TranscribeChunk(ctx, f.Name(), lang)
+			tr, err = m.asr.TranscribeChunk(ctx, upload, lang)
 			return err
 		})
 		if !errors.Is(err, errASRTimeout) {
@@ -498,14 +521,25 @@ func (m *maker) chunk(ctx context.Context, v video, t media.Track, lang string, 
 		timing, lead = settled.why, settled.lead
 	}
 	next := dur
-	if last {
+	switch {
+	case win.BrokenTo > 0:
+		// The video can't be read from here to BrokenTo, where the next
+		// chunk starts: this one keeps all it heard.
+		ownEnd, next = math.MaxInt64, min(max(win.BrokenTo, start+1000), dur)
+	case last:
 		ownEnd = math.MaxInt64 // the last chunk keeps everything after start
-	} else {
+	default:
 		ownEnd = cutInPause(tr, win.BaseMs, ownEnd, win.EndMs)
 		next = ownEnd
 	}
 	kept, dropped, fillers := ownSegments(tr, win.BaseMs, start, ownEnd, prev, left)
 	ch := chunkFile{Start: start, Next: next, Segs: kept, Timing: timing, Lead: lead, Settled: sure}
+	if win.BrokenAtStart && win.BaseMs-start > 1000 { // no chunk before it met this damage
+		ch.damaged(start, win.BaseMs)
+	}
+	if win.BrokenTo > 0 {
+		ch.damaged(min(win.EndMs, next), next)
+	}
 	var heard []tSeg
 	for _, s := range byStart(tr.Segments) {
 		if seg := segAt(s, win.BaseMs); !notSpeech(s) && seg.Text != "" {

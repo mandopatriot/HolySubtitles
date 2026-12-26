@@ -549,7 +549,17 @@ type Window struct {
 	Blocks int
 	Bytes  int64 // size of the .mka written
 	Capped bool  // stopped early at the byte cap
+	// BrokenTo is where the file can be read again when a damaged spot ended
+	// the window at EndMs: a piece with a hole in it would be heard too early
+	// after the hole. EndOfFile when nothing after it can be; 0 as a rule.
+	// With no blocks at all, the damage begins before the window's first one.
+	BrokenTo int64
+	// BrokenAtStart says that damage hid what comes before BaseMs.
+	BrokenAtStart bool
 }
+
+// EndOfFile is a time after any video's end.
+const EndOfFile = math.MaxInt64
 
 // DurationMs of a window as written.
 func (w Window) DurationMs() int64 { return w.EndMs - w.BaseMs }
@@ -564,6 +574,63 @@ func (m *MKV) clusterStart(startMs int64) int64 {
 		return m.firstCluster
 	}
 	return m.cues[0].pos
+}
+
+// maxDamagedCues is how many cues in a row may point at something unreadable.
+const maxDamagedCues = 200
+
+// pastDamage finds the first cluster after the damage at pos that can be read,
+// and its time. end is where the damaged cluster ends by its own size, 0 when
+// that isn't known. ok is false when there is none, as after a damaged spot
+// without a cue after it. An error is the disk failing or the check stopping,
+// which says nothing about the file.
+func (m *MKV) pastDamage(pos, end int64) (next, ms int64, ok bool, err error) {
+	for range maxDamagedCues {
+		next = math.MaxInt64
+		if end > pos {
+			next = end
+		}
+		if !m.ownIndex {
+			for _, c := range m.cues {
+				if c.pos > pos {
+					next = min(next, c.pos)
+				}
+			}
+		}
+		if next >= m.segEnd {
+			return 0, 0, false, nil
+		}
+		ms, err := m.clusterTime(next)
+		if err == nil || !errors.Is(err, ErrCorrupt) {
+			return next, ms, err == nil, err
+		}
+		pos = next
+	}
+	return 0, 0, false, nil
+}
+
+// clusterTime reads the time of the cluster at pos.
+func (m *MKV) clusterTime(pos int64) (int64, error) {
+	c, err := m.f.header(pos, m.segEnd)
+	if err != nil {
+		return 0, err
+	}
+	if c.ID != idCluster {
+		return 0, corrupt("no cluster at %d", pos)
+	}
+	ms := int64(-1)
+	_, err = m.clusterBlocks(c, func(b elem) (bool, error) {
+		if b.ID != idTimestamp {
+			return b.ID != idSimpleBlock && b.ID != idBlockGroup, nil
+		}
+		v, err := m.f.uint(b)
+		ms = m.ticksMs(int64(min(v, math.MaxInt64/2)))
+		return false, err
+	})
+	if err == nil && ms < 0 {
+		err = corrupt("cluster at %d has no timestamp", pos)
+	}
+	return ms, err
 }
 
 // remember adds a cluster to the index built while reading, for files
@@ -585,7 +652,9 @@ func (m *MKV) remember(ms, pos int64) {
 // Extract copies the blocks of track t with times in [startMs, startMs+durMs)
 // into an audio-only Matroska file written to w, stopping before the output
 // would pass maxBytes. Memory use is bounded by the largest block (16 MiB
-// cap) plus one output cluster, whatever the file's size.
+// cap) plus one output cluster, whatever the file's size. A damaged spot
+// before the first block is passed, and one after it ends the window
+// (Window.BrokenTo).
 func (m *MKV) Extract(t Track, startMs, durMs, maxBytes int64, w io.Writer) (Window, error) {
 	endMs := startMs + durMs
 	out, err := newMKA(w, t, maxBytes, durMs)
@@ -596,18 +665,50 @@ func (m *MKV) Extract(t Track, startMs, durMs, maxBytes int64, w io.Writer) (Win
 	var lastStep int64
 	var buf []byte
 	pos := m.clusterStart(startMs)
+	done, passed := false, int64(-1) // passed is up to when damage hid the start
 	if !m.ownIndex && m.firstCluster >= 0 {
 		// Cues left from before the file was edited point beside its clusters.
 		// They cost time, not the window, as unreadable ones do in OpenMKV.
+		// A cue whose neighbours are right points at a damaged spot instead.
 		if c, err := m.f.header(pos, m.segEnd); errors.Is(err, ErrCorrupt) || err == nil && c.ID != idCluster {
-			m.cues, m.ownIndex, pos = nil, true, m.firstCluster
+			switch next, ms, ok, err := m.pastDamage(pos, 0); {
+			case err != nil:
+				return Window{}, err
+			case ok:
+				pos, passed = next, ms
+			default:
+				m.cues, m.ownIndex, pos = nil, true, m.firstCluster
+			}
 		}
 	}
-	done := false
+	// broken goes on after damage at pos while nothing is written yet, and
+	// ends the window otherwise. Only damage is passed, not a failing disk.
+	broken := func(end int64, err error) error {
+		if !errors.Is(err, ErrCorrupt) {
+			return err
+		}
+		next, ms, ok, failed := m.pastDamage(pos, end)
+		switch {
+		case failed != nil:
+			return failed
+		case win.Blocks == 0 && !ok:
+			return err
+		case win.Blocks == 0:
+			pos, passed = next, ms
+		case ok:
+			win.BrokenTo, done = max(ms, win.EndMs), true
+		default:
+			win.BrokenTo, done = EndOfFile, true
+		}
+		return nil
+	}
 	for pos < m.segEnd && !done {
 		c, err := m.f.header(pos, m.segEnd)
 		if err != nil {
-			return win, err
+			if err = broken(0, err); err != nil {
+				return win, err
+			}
+			continue
 		}
 		if c.ID != idCluster {
 			if c.Size == unknownSize {
@@ -700,7 +801,10 @@ func (m *MKV) Extract(t Track, startMs, durMs, maxBytes int64, w io.Writer) (Win
 			return true, nil
 		})
 		if err != nil {
-			return win, err
+			if err = broken(max(0, c.End()), err); err != nil {
+				return win, err
+			}
+			continue
 		}
 		newPos := c.End()
 		if c.Size == unknownSize {
@@ -722,8 +826,12 @@ func (m *MKV) Extract(t Track, startMs, durMs, maxBytes int64, w io.Writer) (Win
 	}
 	n, err := out.close(written)
 	win.Bytes = n
+	win.BrokenAtStart = win.Blocks > 0 && passed > startMs
 	if win.Blocks == 0 {
 		win.BaseMs, win.EndMs = startMs, startMs
+		if passed > startMs {
+			win.BrokenTo = passed
+		}
 	}
 	return win, err
 }

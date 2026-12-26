@@ -31,6 +31,13 @@ const (
 	// cueGapMs is kept between a cue and the next: HolyArrs's subtext.MinGapMS,
 	// two frames at 23.976 fps, so its overlap cleanup has nothing to change.
 	cueGapMs = 84
+	// cueStayMs is how long a line stays after its last word, unless the
+	// next speech begins sooner.
+	cueStayMs = 300
+	// wordStepMs is how long after a word the next of the same phrase may
+	// start. Whisper now and then puts a phrase's first word at the end of
+	// the phrase before, seconds too early.
+	wordStepMs = 1_000
 	// loopRun is how many times the same line in a row counts as Whisper
 	// looping; only the first is kept. Two in a row ("No. No.") stay.
 	loopRun = 3
@@ -442,6 +449,26 @@ func buildSRT(segs []tSeg, videoMs int64) ([]byte, int, error) {
 type madeLine struct {
 	Cue
 	words []tWord
+	// first is when its first word starts, never after StartMs, and last when
+	// its last one ends. stay is how long it may stay after that. Without word
+	// times they are StartMs, EndMs and 0.
+	first, last, stay int64
+}
+
+// firstSaid is when the first of ws starts, when that is before start, where
+// their phrase does. A word too long before the next one doesn't count.
+func firstSaid(ws []tWord, start int64) int64 {
+	at := start
+	for i, w := range ws {
+		if i > 0 && w.StartMs-ws[i-1].StartMs > wordStepMs {
+			at = start
+		}
+		if w.StartMs >= start {
+			break
+		}
+		at = min(at, w.StartMs)
+	}
+	return at
 }
 
 // wordsOf is s's words from..to, in ms of the video: only words with some
@@ -460,16 +487,40 @@ func wordsOf(s tSeg, from, to int64) []tWord {
 // buildSRTLines is buildSRT, and the lines written with their words (for
 // the written report).
 func buildSRTLines(segs []tSeg, videoMs int64) ([]byte, int, []madeLine, error) {
+	begin := func(s tSeg) int64 {
+		if len(s.Words) > 0 {
+			return min(s.StartMs, s.Words[0].StartMs)
+		}
+		return s.StartMs
+	}
+	begins := make([]int64, len(segs)) // of all the speech, written or not
+	for i, s := range segs {
+		begins[i] = begin(s)
+	}
+	slices.Sort(begins)
 	segs = collapseLoops(segs)
 	var lines []madeLine
 	for _, s := range segs {
-		cs := segCues(s)
+		cs, ws := segCues(s), timedText(s)
+		next, _ := slices.BinarySearch(begins, begin(s)+1)
 		for i, c := range cs {
 			to := c.EndMs
 			if i+1 < len(cs) {
 				to = cs[i+1].StartMs - 1
 			}
-			lines = append(lines, madeLine{c, wordsOf(s, c.StartMs, to)})
+			l := madeLine{Cue: c, words: wordsOf(s, c.StartMs, to), first: c.StartMs, last: c.EndMs}
+			if len(ws) > 0 {
+				if i == 0 {
+					l.first = firstSaid(ws, c.StartMs)
+				}
+				if i+1 == len(cs) {
+					l.last = ws[len(ws)-1].EndMs
+				}
+				if l.stay = l.last + cueStayMs; next < len(begins) {
+					l.stay = min(l.stay, begins[next])
+				}
+			}
+			lines = append(lines, l)
 		}
 		if len(lines) > maxMadeCues {
 			return nil, 0, nil, fmt.Errorf("over %d lines", maxMadeCues)
@@ -489,6 +540,14 @@ func buildSRTLines(segs []tSeg, videoMs int64) ([]byte, int, []madeLine, error) 
 			cues[i].EndMs = cues[i].StartMs + cueMinMs
 		}
 		cues[i].EndMs = min(cues[i].EndMs, cues[i].StartMs+cueMaxMs)
+		// It starts with its first word, once the line before has been up for
+		// cueMinMs and its last word is over, and stays after its last one.
+		from := max(lines[i].first, cues[i].EndMs-cueMaxMs)
+		if i > 0 {
+			from = max(from, max(cues[i-1].StartMs+cueMinMs, lines[i-1].last)+cueGapMs)
+		}
+		cues[i].StartMs = min(cues[i].StartMs, from)
+		cues[i].EndMs = max(cues[i].EndMs, min(lines[i].stay, cues[i].StartMs+cueMaxMs))
 	}
 	// Never overlap the next line: end cueGapMs before it. When the next
 	// starts too soon for that (a merge didn't fit), it starts a little
@@ -561,7 +620,8 @@ func mergeShortLines(lines []madeLine) []madeLine {
 			if !fits(ts) || end-c.StartMs > cueMaxMs {
 				break
 			}
-			c = madeLine{Cue{StartMs: c.StartMs, EndMs: end, Text: strings.Join(wrap(ts), "\n")}, append(append([]tWord(nil), c.words...), n.words...)}
+			c = madeLine{Cue{StartMs: c.StartMs, EndMs: end, Text: strings.Join(wrap(ts), "\n")}, append(append([]tWord(nil), c.words...), n.words...),
+				c.first, max(c.last, n.last), max(c.stay, n.stay)}
 			i++
 		}
 		out = append(out, c)

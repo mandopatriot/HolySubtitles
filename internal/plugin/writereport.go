@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -56,6 +57,8 @@ type writeReport struct {
 	// at a piece's edge.
 	Dropped int `json:"dropped"`
 	Fillers int `json:"fillers"`
+	// Damage is damageNote's sentence, also the note of the page's row.
+	Damage string `json:"damage,omitempty"`
 	// Ref is the reference checks, once a subtitle a person made for the
 	// same video was there to compare with (added after HolyArrs saved
 	// this one); nil before or without one.
@@ -70,6 +73,30 @@ type writeChunk struct {
 	EndMs   int64 `json:"end_ms"`
 	Dropped int   `json:"dropped,omitempty"`
 	Fillers int   `json:"fillers,omitempty"`
+	// Unread is chunkFile.Unread: nothing is written there.
+	Unread [][2]int64 `json:"unread,omitempty"`
+}
+
+// damageNote tells the owner where nothing is written because the video can't
+// be read; "" when that is nowhere, or for less than a second.
+func damageNote(chunks []writeChunk) string {
+	var at [][2]int64
+	for _, ch := range chunks {
+		for _, u := range ch.Unread {
+			if u[1]-u[0] >= 1000 {
+				at = append(at, u)
+			}
+		}
+	}
+	if len(at) == 0 {
+		return ""
+	}
+	places := ""
+	if len(at) > 1 {
+		places = fmt.Sprintf("in %d places, the first ", len(at))
+	}
+	return fmt.Sprintf("The video is damaged %sfrom %s to %s, so nothing is written there. Check that it plays there, or get the file again.",
+		places, clockWord(at[0][0]), clockWord(at[0][1]))
 }
 
 // writeSpot is a place worth reading.
@@ -135,7 +162,7 @@ func buildWriteReport(r makeReq, lines []madeLine, chunks []writeChunk, durMs in
 		cues[i] = lines[i].Cue
 	}
 	rep := &writeReport{FileID: r.FileID, Key: r.Key, File: filepath.Base(r.Path), Language: r.Language, DurationMs: durMs,
-		Lines: len(cues), Chunks: chunks, Counts: map[string]int{"lowercase": 0, "run-on": 0, "stretched": 0}}
+		Lines: len(cues), Chunks: chunks, Damage: damageNote(chunks), Counts: map[string]int{"lowercase": 0, "run-on": 0, "stretched": 0}}
 	for _, ch := range chunks {
 		rep.Dropped += ch.Dropped
 		rep.Fillers += ch.Fillers

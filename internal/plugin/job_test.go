@@ -1175,6 +1175,46 @@ func (v onlyWindows) Extract(t media.Track, start, dur, max int64, w io.Writer) 
 	return v.fakeAV.Extract(t, start, dur, max, w)
 }
 
+// changedWindow is a video whose windows come out as change makes them.
+type changedWindow struct {
+	*fakeAV
+	change func(w *media.Window)
+}
+
+func (v changedWindow) Extract(t media.Track, start, dur, max int64, w io.Writer) (media.Window, error) {
+	win, err := v.fakeAV.Extract(t, start, dur, max, w)
+	v.change(&win)
+	return win, err
+}
+
+// A window that meets a damaged spot counts as heard only as far as it could
+// be read, and isn't sent when that is too short.
+func TestWindowAtDamage(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(w *media.Window)
+		to     int64 // heard up to, 0 when it isn't sent
+	}{
+		"whole":                  {func(*media.Window) {}, 190_000},
+		"damaged near its end":   {func(w *media.Window) { w.EndMs, w.BrokenTo = 160_000, 163_000 }, 160_000},
+		"damaged near its start": {func(w *media.Window) { w.EndMs, w.BrokenTo = 110_000, 113_000 }, 0},
+		"damaged all through":    {func(w *media.Window) { *w = media.Window{BaseMs: 100_000, EndMs: 100_000, BrokenTo: 200_000} }, 0},
+		"damaged at its start":   {func(w *media.Window) { w.BaseMs = 120_000 }, 190_000},
+	} {
+		cues := film(39, filmMs)
+		r := newRig(t, newFakeAV(cues, 1, 0), cues)
+		w := r.k.window(context.Background(), "x", changedWindow{r.av, tc.change}, engTrack(), 100_000, 90_000, "en")
+		if tc.to == 0 {
+			if !errors.Is(w.Err, media.ErrCorrupt) || r.av.calls != 0 {
+				t.Errorf("%s: %v after %d uploads", name, w.Err, r.av.calls)
+			}
+			continue
+		}
+		if w.Err != nil || w.endMs(90_000) != tc.to {
+			t.Errorf("%s: heard to %d, %v; want %d", name, w.endMs(90_000), w.Err, tc.to)
+		}
+	}
+}
+
 // A window without an answer leaves lines nobody heard, whatever the reason:
 // here the subtitle is 2.5 s off up to a cut and right after it, and those
 // after the cut fail. Nothing is sent, and it is tried again only when one of

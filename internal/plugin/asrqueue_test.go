@@ -405,7 +405,7 @@ func TestASRQueueLostOrForbidden(t *testing.T) {
 		if err != nil || calls != 2 || strings.Count(l, "went away") != 1 || strings.Count(l, "is back after") != 1 {
 			t.Errorf("%v with GET /asr down: %v after %d sends; log %s", e, err, calls, l)
 		}
-		if hint := strings.Contains(l, "is not one of your own hosts"); hint != errors.Is(e, errASRForbidden) {
+		if hint := strings.Contains(l, "not under Also allow your own server"); hint != errors.Is(e, errASRForbidden) {
 			t.Errorf("%v: proxy hint %v; log %s", e, hint, l)
 		}
 	}

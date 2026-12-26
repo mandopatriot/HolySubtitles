@@ -329,6 +329,8 @@ func (d *langDetector) window(ctx context.Context, name string, v video, t media
 	switch {
 	case err != nil:
 		return "", 0, err
+	case win.BrokenTo > 0 && win.DurationMs() < durMs/2:
+		return "", 0, fmt.Errorf("%w: the video is damaged at %s", media.ErrCorrupt, srtStamp(win.EndMs))
 	case win.Blocks == 0:
 		return "", 0, fmt.Errorf("no audio at %d ms", startMs)
 	}

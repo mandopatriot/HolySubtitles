@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net/url"
@@ -101,7 +102,7 @@ func readSettings(getenv func(string) string) (Settings, []string) {
 		// The calls' paths are added to the address, so a ? or # in it, also
 		// a bare one, would take them out of the path.
 		p, err := url.Parse(u)
-		if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" || p.User != nil || strings.ContainsAny(u, "?#") {
+		if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Hostname() == "" || p.User != nil || strings.ContainsAny(u, "?#") {
 			if strings.ContainsAny(u, "@?#") {
 				u = "(not shown: it may hold a password, which the plugin can't send)"
 			}
@@ -149,6 +150,34 @@ func (s Settings) noServer() string {
 		return "The Whisper server address in this plugin's settings can't be used. Write it like http://whisper.example.lan:9000, with no user name, ? or #."
 	}
 	return "Set the Whisper server address in this plugin's settings first."
+}
+
+// needsName reports whether addr is one HolyArrs lets no plugin reach,
+// whatever the owner allows: an IP address in any form, or localhost. It is
+// only said, never refused, in case HolyArrs changes that.
+func needsName(addr string) bool {
+	u, err := url.Parse(addr)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	h := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if strings.Contains(h, ":") {
+		return true // IPv6
+	}
+	last := h[strings.LastIndexByte(h, '.')+1:]
+	// 192.168.1.5, and the forms 3232235781 and 0xc0a80105.
+	return last == "localhost" || strings.Trim(last, "0123456789") == "" || strings.HasPrefix(last, "0x")
+}
+
+// notReady is what the log says when the server doesn't answer at the start.
+func (s Settings) notReady(err error) string {
+	switch {
+	case errors.Is(err, errASRKey):
+		return fmt.Sprintf("%v; jobs wait until it answers", err)
+	case needsName(s.ASRURL):
+		return fmt.Sprintf("%v; jobs wait: HolyArrs lets no plugin reach an IP address or localhost, so give the server a name, and set it in the Whisper server address and under Also allow your own server", err)
+	}
+	return fmt.Sprintf("%v; jobs wait and try when they run (add the server's name and port under Also allow your own server)", err)
 }
 
 // parseTitleIDs reads "12, 34 ,12" as [12 34]: positive ids, each once, in

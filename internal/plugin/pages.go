@@ -389,7 +389,7 @@ func (p *pageServer) run(ctx context.Context) {
 			var ae *APIError
 			if errors.As(err, &ae) && (ae.Status == http.StatusUnauthorized || ae.Status == http.StatusForbidden) {
 				if !refused {
-					p.logf("HolyArrs refused the status page (%v); approve Add pages for this plugin to see it. Trying again every %s", err, p.authWait)
+					p.logf("HolyArrs refused the status page (%v); select Approve new access on the plugin's card to see it. Trying again every %s", err, p.authWait)
 					refused = true
 				}
 				declared = false

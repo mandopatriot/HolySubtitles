@@ -40,6 +40,7 @@ type statusServer struct {
 	Since int64  `json:"since,omitempty"` // Unix seconds, for busy and away
 	Until int64  `json:"until,omitempty"` // when a busy pause ends
 	Key   bool   `json:"key,omitempty"`   // away, as it wants an API key
+	Name  bool   `json:"name,omitempty"`  // away, and at an address that needsName
 	// Doing is what uploads now: "writing", "syncing", "checking" or "".
 	Doing string `json:"doing,omitempty"`
 }
@@ -87,6 +88,7 @@ func (a *app) statusData() any {
 	} else {
 		q := a.queue.look(context.Background())
 		d.Server.State, d.Server.Key = q.State, q.WantsKey
+		d.Server.Name = q.State == "away" && !q.WantsKey && needsName(a.set.ASRURL)
 		if !q.Since.IsZero() {
 			d.Server.Since = q.Since.Unix()
 		}

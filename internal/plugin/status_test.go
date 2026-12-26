@@ -569,6 +569,20 @@ func TestStatusServerIdle(t *testing.T) {
 		t.Errorf("a moment later: %+v, asked %d times", s, asked)
 	}
 	a.queue.probeEvery = 0
+	// At an address HolyArrs lets no plugin reach, the page says that.
+	was := a.set.ASRURL
+	a.set.ASRURL = "http://192.0.2.5:9000"
+	if s := server(); s.State != "away" || !s.Name {
+		t.Errorf("an IP address: %+v", s)
+	}
+	answer = nil
+	if s := server(); s.State != "up" || s.Name {
+		t.Errorf("an IP address that is reached all the same: %+v", s)
+	}
+	answer = errASRDown
+	if a.set.ASRURL = was; server().Name {
+		t.Error("a name needs no name")
+	}
 	answer = errASRKey
 	if s := server(); s.State != "away" || !s.Key {
 		t.Errorf("wants a key: %+v", s)
@@ -698,6 +712,37 @@ func TestSiteRecordsMakes(t *testing.T) {
 	}
 	if n, running := r.srv.queued(); n != 0 || running != nil {
 		t.Errorf("queue after the make: %d, %+v", n, running)
+	}
+}
+
+// A subtitle written past a damaged part of the video says so in its row and
+// its report.
+func TestSiteDamagedVideo(t *testing.T) {
+	r := newSiteRig(t, 3_600_000)
+	got := make(chan makeEntry, 2)
+	r.srv.mu.Lock()
+	r.av.broken = [][2]int64{{1_270_000, 1_382_000}}
+	r.srv.mk.reports = newReportStore(t.TempDir(), t.Logf)
+	r.srv.done = func(e makeEntry) { got <- e }
+	r.srv.mu.Unlock()
+	readMade(t, r.hook.answer(r.hook.push("make", r.req)))
+	const want = "The video is damaged from 21:10 to 23:02, so nothing is written there. Check that it plays there, or get the file again."
+	if e := <-got; e.Outcome != "written" || e.Note != want {
+		t.Errorf("row %+v, want the note %q", e, want)
+	}
+	rep, ok := r.srv.mk.reports.getWrite(r.req.FileID, r.req.Language)
+	if !ok || rep.Damage != want {
+		t.Fatalf("report %+v", rep)
+	}
+	var unread [][2]int64
+	for _, ch := range rep.Chunks {
+		unread = append(unread, ch.Unread...)
+	}
+	if len(unread) != 1 || unread[0] != r.av.broken[0] {
+		t.Errorf("unread in the report's pieces: %v, want %v", unread, r.av.broken)
+	}
+	if s := newScrubber([]string{"tok"}, []string{"http://whisper:9000"}, []string{"/data/movies"})(want); s != want {
+		t.Errorf("the page shows %q", s)
 	}
 }
 

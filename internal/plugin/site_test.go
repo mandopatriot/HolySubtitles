@@ -95,6 +95,23 @@ func TestSearchOffers(t *testing.T) {
 	}
 }
 
+// What is offered can also be written: the largest track offered fills a
+// piece in the middle of the video just enough.
+func TestSearchLargestTrack(t *testing.T) {
+	const most = uploadCapBytes * 8 * 1000 / (minWindowMs + 2*chunkPadMs)
+	for bps, offers := range map[int64]int{most: 1, most * 101 / 100: 0} {
+		r := newSearchRig(t, track(1, "eng", "A_PCM/INT/LIT", bps))
+		if got := r.langs(); len(got) != offers {
+			t.Errorf("%d kb/s: offers %v, want %d", bps/1000, got, offers)
+		}
+		m := newMakeRig(t, 3_600_000)
+		m.av.capMs = uploadCapBytes * 8 * 1000 / bps
+		if _, err := m.run(); (err == nil) != (offers == 1) {
+			t.Errorf("%d kb/s: %d offers, and writing it: %v", bps/1000, offers, err)
+		}
+	}
+}
+
 // A video that crashes the reading of its tracks gets no offer, now or on
 // the next search, and nobody waits for it.
 func TestSearchTracksCrash(t *testing.T) {

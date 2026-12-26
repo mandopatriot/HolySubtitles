@@ -112,6 +112,15 @@ func TestSettingsHidesPassword(t *testing.T) {
 	}
 }
 
+// An address without a host can't be used, port or not.
+func TestSettingsAddressWithoutHost(t *testing.T) {
+	for _, u := range []string{"http://", "http://:", "http://:9000", "https://:9000/whisper"} {
+		if s, warn := readSettings(env(map[string]string{"ASR_URL": u})); !s.ASRURLBad || s.ASRURL != "" || len(warn) != 1 {
+			t.Errorf("%s: address %q, bad %v, warnings %v", u, s.ASRURL, s.ASRURLBad, warn)
+		}
+	}
+}
+
 func TestSettingsEdges(t *testing.T) {
 	for _, c := range []struct {
 		key, val string
@@ -148,5 +157,25 @@ func TestSettingsToggles(t *testing.T) {
 	s, _ = readSettings(env(map[string]string{"TRANSCRIBE": "true", "SYNC": ""}))
 	if !s.Transcribe || !s.Sync {
 		t.Errorf("got %+v, want both on", s)
+	}
+}
+
+// An address HolyArrs lets no plugin reach is named as the reason when the
+// server doesn't answer, and only then.
+func TestAddressNeedsName(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"http://192.0.2.5:9000": true, "http://192.0.2.5.": true, "https://[2001:db8::5]:9000/whisper": true,
+		"http://3221225989:9000": true, "http://0xc0000205": true, "http://localhost:9000": true, "http://Whisper.Localhost": true,
+		"http://whisper:9000": false, "http://whisper.example.lan:9000": false, "http://whisper2": false, "http://10.example.lan": false, "http://:9000": false, "": false,
+	} {
+		if got := needsName(addr); got != want {
+			t.Errorf("%q: %v, want %v", addr, got, want)
+		}
+		if got := strings.Contains(Settings{ASRURL: addr}.notReady(errASRDown), "give the server a name"); got != want {
+			t.Errorf("%q: the log says so %v, want %v", addr, got, want)
+		}
+		if strings.Contains(Settings{ASRURL: addr}.notReady(errASRKey), "a name") {
+			t.Errorf("%q: a server that wants a key was reached", addr)
+		}
 	}
 }
