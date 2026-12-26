@@ -13,6 +13,7 @@ subtitle made for another cut needs.
 - [Sync](#sync)
   - [Little speech](#little-speech)
   - [Another cut](#another-cut)
+  - [When a sync is tried again](#when-a-sync-is-tried-again)
   - [Timing: words or phrases](#timing-words-or-phrases)
   - [What it checks](#what-it-checks)
 - [When the Whisper server is away](#when-the-whisper-server-is-away)
@@ -26,45 +27,46 @@ subtitle made for another cut needs.
 
 Add a subtitle site of kind **Plugin** with the address
 `plugin://whisper-subtitles`. HolyArrs then searches it like any other site,
-and the site's **Downloads per day** caps how many subtitles it writes.
+and the site's **Downloads a day** caps how many subtitles it writes.
 
 - **What is offered.** One subtitle for each wanted language spoken in one of
   the video's audio tracks. Commentary, audio description and an isolated
   score aren't offered, nor is Irish, Kurdish or Esperanto, which Whisper
   doesn't have. Bokmål and Norwegian are one language to it, so a track marked
   as either is offered for both. The plugin knows a commentary and the like by
-  the track's flags or a word in its name, in about 35 languages (Commentary,
-  Kommentar, Audiodescripción, AD and the like), so one marked by
-  neither can be. A language with only such tracks counts as one the video
+  the track's flags, or by a word in its name in about 35 languages
+  (Commentary, Kommentar, Audiodescripción, AD and the like). One marked by
+  neither can still be offered. A language with only such tracks counts as one the video
   doesn't have. A track marked for the hard of hearing is used like any other.
   Searching reads only the video's header and never calls Whisper.
 - **Untagged tracks.** A dialogue track with no language tag is offered once
   Whisper has heard which language it is. The first search for it asks for
   a check and offers nothing for that track. The check waits until no
-  transcription or sync is waiting for the server, then sends 30-second
-  pieces from the middle of the
-  video to the server's `/detect-language` one at a time (never more than 30
-  seconds: Whisper Pro ASR's INTEL-WHISPER engine hangs on longer language
-  checks). The first piece that names a language with a confidence of 0.9
-  or more settles it; after one that is unsure or heard no speech the next
+  transcription or sync is waiting for the server. Then it sends 30-second
+  pieces from the middle of the video to the server's `/detect-language`, one
+  at a time. They are never longer, since Whisper Pro ASR's INTEL-WHISPER
+  engine hangs on longer language checks. A server says how sure it is with a
+  confidence from 0 to 1. The first piece that names a language with 0.9
+  or more settles it. After one that is unsure or heard no speech the next
   goes, up to three, and a language at least two of them name at 0.8 or
   more is taken. A confidence of exactly 1 doesn't settle it alone either:
   the INTEL-WHISPER engine can't tell how sure it is and always says 1.
-  A server that names the language with no confidence
+  Once the language is known, the next search (or **Look for subtitles**)
+  offers the track. A server that names the language with no confidence
   (subgen) can't settle a check: after its first such answer the plugin
   says so once in the log and sends no more checks until it restarts, so
-  untagged tracks aren't offered with it. A later search
-  (or **Look for subtitles**) then offers it. A language a tagged dialogue
+  untagged tracks aren't offered with it. A language a tagged dialogue
   track in the same file already has is never taken for an untagged one,
   since that is most likely another mix of the same dialogue. A check that
-  named no language is tried again after 7 days, and one the server was too
-  busy for at the next search. A server that can't say it is busy only gives no
-  answer: then the check is tried again after 6 hours once, and after that
-  every 7 days. Checks are kept in the plugin's data folder.
+  named no language is tried again after 7 days. When the server says it is
+  busy, the next search asks again. When it gives no answer and can't say why,
+  the check is tried again after 6 hours, and from then on every 7 days. The
+  results are kept in the plugin's data folder for at most 180 days. A check
+  still waiting at a restart isn't kept: the next search asks for it again.
 - **How it is written.** When HolyArrs picks an offer, the plugin sends the
-  track to Whisper in pieces of about 90 seconds (with 15 seconds more on each
-  side, so speech across a cut is heard whole), always with the track's
-  language. A piece ends in the widest pause Whisper heard within 7 seconds of
+  track to Whisper in pieces of about 90 seconds, always with the track's
+  language. Each has 15 seconds more on each side, so speech across a cut is
+  heard whole. A piece ends in the widest pause Whisper heard within 7 seconds of
   its 90-second mark. Whisper hears the speech around a cut twice and can
   split it into other segments the second time, so one that reaches across the
   cut adds only the words the piece before didn't have. When two or more words
@@ -72,29 +74,31 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   many and where. A piece ends early where the video is damaged, and the next
   one starts after it, so only those seconds are missing. The status page and
   the subtitle's report say where. With more than a tenth of the video
-  damaged, no subtitle is written. The
-  smallest track in that language is used: by stated bitrate when every
-  such track states one, else by codec, the usually smaller first (a lossy
-  one before a lossless one), then fewer channels. Mono and stereo ones
-  other than the only one the file marks as default are left out first, since
-  they are often commentaries nothing else gives away; when that one is mono
-  or stereo itself, it is the one used. Pieces
-  stop at 64 MiB, so a track over about 4.5 Mb/s, as some lossless ones are,
-  is sent in shorter pieces. The SRT is built from Whisper's timed segments: each line at most
-  two rows of 42 characters and 7 seconds on screen, split at word timings when the
+  damaged, no subtitle is written.
+- **Which track.** When several tracks have the language, the smallest is
+  used: by stated bitrate when every such track states one, else by codec,
+  the usually smaller first (a lossy one before a lossless one), then fewer
+  channels. When the file marks exactly one track as default, mono and stereo
+  ones beside it are left out first, since they are often commentaries nothing
+  else gives away. When that one is mono or stereo itself, it is the one used.
+  Pieces stop at 64 MiB, so a track over about 4.5 Mb/s, as some lossless ones
+  are, is sent in shorter pieces.
+- **How its lines are made.** The SRT is built from Whisper's timed segments
+  (a segment is one phrase). Each line has at most
+  two rows of 42 characters and stays at most 7 seconds. A longer segment is
+  split, at word timings when the
   server gives them. A line's text is always the segment's own, since
-  some servers strip the words' spaces, and WhisperX leaves out one it can't
-  time, such as a number; that one takes the time between its neighbours. A
-  line that must be split ends after the last sentence
-  end that leaves it at least a third full, else after the last clause mark
-  (comma, semicolon, colon or dash), else where the limits fall; its two
-  lines wrap after such a mark when that is at most 8 characters less
-  balanced, and a segment that needs more than one line is split into lines
-  of about equal length, so a word is seldom left alone. A line the next one
-  follows within a second is joined to it when both fit one line of the
-  subtitle (two rows of 42 characters, 7 seconds); otherwise
-  lines show at least 1 second when there is room, and always keep 84 ms
-  between them (the next one starting a little later if it must).
+  some servers strip the words' spaces. WhisperX leaves out a word it can't
+  time, such as a number; that one takes the time between its neighbours.
+  A line that must be split ends after the last sentence end that leaves it
+  at least a third full. Without one it ends after the last comma, semicolon,
+  colon or dash, else where the limits fall. Its two rows break after such a
+  mark too, when that makes the longer row at most 8 characters longer. A
+  segment that needs more than one line is split into lines of about equal
+  length, so a word is seldom left alone. Two lines less than a second apart
+  are joined when both fit in one. A line shows for at least 1 second when
+  there is room. There are always 84 ms between two lines, even if the next
+  one then starts a little later.
   With word timings a line starts with its first word when that is said
   before its segment starts, once the line before is over and has been up for
   a second. A first word more than a second before the next doesn't count:
@@ -111,22 +115,23 @@ and the site's **Downloads per day** caps how many subtitles it writes.
   Low confidence alone never removes a line, since it can be real speech that
   is hard to hear. Lines of only punctuation, such as ".". A line that is
   only "you", "thank", "thank you", "thanks for watching" or "thank you for
-  watching" and starts within 250 ms of a piece's start or a 30-second mark
-  inside it, where Whisper makes them up (the same words anywhere else are
-  kept). A line Whisper repeats three or more times in a row is
+  watching", when it starts within 250 ms of a piece's start or a 30-second mark
+  inside it. Whisper makes them up there; the same words anywhere else are
+  kept. A line Whisper repeats three or more times in a row is
   kept once. A video over 20 minutes with fewer than 10 lines heard gets no
   subtitle.
 - **What HolyArrs does with it.** It marks the file *Written from the audio*,
   uses it only when no subtitle made by a person passes, and replaces it when
-  a person's subtitle turns up later. The plugin never writes into your
+  a person's subtitle turns up later. With a translator set up in HolyArrs,
+  HolyArrs translates first when it can. The plugin never writes into your
   Library.
 - **Restarts.** Each finished piece and each finished subtitle is kept in the
-  plugin's data folder (subtitles for 15 days, at most 200 and 100 MB
-  together; the pieces of an unfinished one for 15 days after it was last
-  worked on, at most 50 of them), so a restart of the plugin or of HolyArrs
+  plugin's data folder, so a restart of the plugin or of HolyArrs
   picks up where it stopped. So does HolyArrs's next try after one that failed,
-  which can come a day or a week later. Pieces in which the server heard
-  nothing at all are asked for again after 2 days.
+  which can come a day or a week later. Subtitles are kept for 15 days, at
+  most 200 and 100 MB together. The pieces of an unfinished one are kept for
+  15 days after it was last worked on, for at most 50 subtitles. Pieces in
+  which the server heard nothing at all are asked for again after 2 days.
 - **Films with almost no speech.** They get no subtitle, and the plugin
   remembers that for 15 days as long as the video and the Whisper server's
   address stay the same.
@@ -138,9 +143,9 @@ and the site's **Downloads per day** caps how many subtitles it writes.
 
 ## Sync
 
-When HolyArrs saves or upgrades a subtitle, the plugin cuts twelve 90 second
-pieces of the video's sound (away from the end credits; fewer for a short
-video, see below), asks your Whisper
+When HolyArrs saves or upgrades a subtitle, the plugin cuts twelve pieces of
+90 seconds from the video's sound, away from the end credits (a short video
+gets fewer, see below). It asks your Whisper
 server what is said and when, and matches that against the subtitle's lines.
 HTML codes in a subtitle, such as `&lrm;` or `&amp;`, are read as what they
 stand for.
@@ -151,7 +156,7 @@ If the subtitle is early, late, or made for another frame rate, and the
 pieces agree, it uses HolyArrs's own Sync fix. The old file goes to the
 holding folder and History shows the change. If it is not sure, it leaves
 the subtitle alone and logs why. A line the subtitle holds twice within 0.1
-seconds, as an .ass file does for its outline, counts as one line; words that
+seconds, as an .ass file does for its outline, counts as one line. Words that
 come back later in much the same way are not used, since they could be either.
 
 A video under 18 minutes is heard from its start to its last sixth, in
@@ -164,8 +169,8 @@ the end.
 
 Sync pieces ask the server not to isolate vocals (`clean_audio=false`). A
 sync only needs to place the speech, and with
-`ENABLE_VOCAL_SEPARATION=true` Whisper Pro ASR otherwise runs UVR on each
-upload: about 8 to 9 s more per 90 s piece, which makes a sync check
+`ENABLE_VOCAL_SEPARATION=true` Whisper Pro ASR otherwise separates the voices
+on each upload: about 8 to 9 s more per 90 s piece, which makes a sync check
 roughly three times slower. Subtitles written from the audio don't send
 it, so they follow the server's own setting. A server that refuses the
 option gets the upload again without it, and sync sends no `clean_audio`
@@ -189,9 +194,10 @@ Such a check takes up to a third longer.
 
 ### Another cut
 
-A subtitle made for another cut of the video, such as the extended edition,
-the theatrical one, or a recording with the ads taken out, is right by one
-shift in one part and by another after a scene the two cuts don't share.
+A subtitle can be made for another cut of the video, such as the extended
+edition, the theatrical one, or a recording with the ads taken out. Then one
+part needs one shift, and the part after a scene the two cuts don't share
+needs another.
 Breaks are fixed only with word timings. Phrase timings place them too
 roughly: in testing they fixed 2 of 11 subtitles with two breaks, and left
 one with 42% of its lines more than a second out. With phrase timings, a
@@ -200,18 +206,18 @@ log names the parts; it is never given one shift for all of them.
 When three or more pieces in a row agree on one shift and three or more on
 another, the plugin sends HolyArrs a break where the shift changes. One
 piece that disagrees with its neighbours never makes a break, with one
-exception: when it is the first or the last piece with matched lines, and the
-fix would leave its lines clearly worse off, that end may be right already.
-Clearly worse is a second or more further off than now, or from under a second
-to a second or more by at least half of one. With word timings that end then
-gets a break of its own and stays exactly as it is, and the rest is fixed. So
+exception: the first or the last piece with matched lines, when the
+fix would leave its lines clearly worse off. That end may be right already.
+Clearly worse is a second or more further off than now, or now under a second
+off and then a second or more, at least half a second worse. With word timings
+that end then gets a break of its own and stays exactly as it is, and the rest is fixed. So
 does a long quiet end, where each piece heard only a line or two: four lines
 or more, most of which agree, are enough to leave it as it is. Where the break
-can't be placed, the subtitle is left alone. So it is with phrase timings or a
-frame-rate change, which moves every line, when an end would get a second or
-more further off, and when the piece next to an end that stays disagrees as
-well. An end that is a second off already can still get up to a second worse,
-for the rest that is put right.
+can't be placed, the subtitle is left alone. It is also left alone when the
+piece next to an end that stays disagrees as well. With phrase timings, or a
+frame-rate change, which moves every line, it is left alone when an end would
+get a second or more further off. An end that is a second off already can still
+get up to a second worse, for the rest that is put right.
 
 Two shifts closer than the minimum (0.3 seconds with word timings, 1 second with
 phrase timings) count as one. Where only two pieces in a row heard enough,
@@ -223,19 +229,19 @@ there. A
 stretch that two or more of its own pieces contradict is never given a
 shift they don't hear; the subtitle is left alone instead.
 
-A subtitle that needs no fix is not always right to the end. When five or
-more lines of its first or last piece are heard two seconds or more off, or
-two or more pieces hear lines that lie over 10 minutes away, the log and the
-report say only part of it is in sync. Nothing is sent.
+A subtitle that needs no fix is not always right to the end. Five or more
+lines of its first or last piece may be heard two seconds or more off, or two
+or more pieces may hear lines that lie over 10 minutes away. Then the log and
+the report say only part of it is in sync, and nothing is sent.
 
 Breaks close together, such as the ad breaks in a subtitle timed for a TV
 broadcast, can leave a part between them with only one or two of the
 twelve pieces. Where two neighbouring runs of agreeing pieces disagree and
 either has fewer than three, the plugin listens to an extra piece in the
-widest stretch between them that no piece has heard, and again, until each
-run has three, no stretch is left that holds a piece without overlapping
-another, a round of extra pieces hears nothing, or 12 were added, in 6
-rounds at most. A part
+widest stretch between them that no piece has heard. It goes on until each
+run has three, or no stretch is left that holds a piece without overlapping
+another. It also stops when a round of extra pieces hears nothing, after 12
+of them, or after 6 rounds. A part
 needs about 4½ minutes for three separate pieces, so a shorter one (such as
 a short recap) still can't be one, and its subtitle is left alone. A
 subtitle with a recap the video doesn't have is left alone too, since its
@@ -254,9 +260,9 @@ across three or more parts that one straight line would explain are a steady
 drift from a frame rate the plugin doesn't try, not breaks, and are left
 alone.
 
-To find where the shift changes, it listens to more pieces between the two,
-halving the stretch each time, until the pieces have heard the whole stretch
-between the last line heard at one shift and the first heard at the next.
+To find where the shift changes, it listens to more pieces between the two
+and halves the stretch each time. It goes on until the pieces have heard the
+whole stretch between the last line at one shift and the first at the next.
 A line that is the only one heard at its shift there may be misheard, so the
 stretch past it is heard too.
 When a piece in the middle hears nothing new, the next one listens to the
@@ -271,21 +277,22 @@ all of it plus one, at most 12. The stretch past a lone line has up to 12
 of its own, on each side of the break. Where the video has a scene the subtitle
 lacks, the break goes in the widest gap between the lines there. Where the
 subtitle has a scene the video lacks, HolyArrs leaves out its lines, so the
-break goes right after them, unless a gap between two lines there is long
-enough to take the whole difference, as an ad break is: then the break goes
+break goes right after them. A gap between two lines there can be long
+enough to take the whole difference, as an ad break is. Then the break goes
 after that gap and no line is left out. Either way, lines that are only sound notes,
 such as (SIGHS) or [door slams], just before the break move with the part
 they lead into, unless that would leave out a line heard in the audio. A line
 the plugin heard in the audio is never left out or moved by the wrong shift
-(except one or two misheard ones, below): if every place would do that, or a piece in between hears three or more
+(except one or two misheard ones, below). If every place would do that, or if a
+piece in between hears three or more
 lines agreeing on a third shift, the subtitle is left alone. A line Whisper didn't
 make out can still be left out, if it falls inside a stretch where the
 subtitle has more than the video.
 
 Whisper doesn't split speech as the subtitle does: two lines can come back
-as one phrase, or one line as two. So which shift a line near a break was
-said at is read from when its own first words come, where shifts are 1.2
-seconds or more apart and the words make it clear, and otherwise from where
+as one phrase, or one line as two. So for a line near a break, the plugin looks
+at when the line's own first words come. That tells its shift where the two are
+1.2 seconds or more apart and the words make it clear. Otherwise it goes by where
 the phrase starts and ends. If a line heard at one shift then falls on the
 other's side, the subtitle is left alone.
 
@@ -300,9 +307,9 @@ and the report counts them as unsure.
 The usual pieces stop before the credits. In a subtitle with breaks where
 more than 5% of the lines come after the last line heard, up to three more
 pieces listen there. Two or more that agree on another shift are a part of
-their own. One alone at a shift a second or more away leaves the subtitle
-alone, unless its lines are better left as they are (above), and one 0.3 to 1
-second off is left out, since closing songs read like that. Where Whisper
+their own. With one alone at a shift a second or more away, the subtitle is
+left alone, unless its lines are better left as they are (above). One 0.3 to 1
+second off doesn't count, since closing songs read like that. Where Whisper
 fails on a piece there or gives no answer in time, the check goes on without
 it.
 
@@ -313,8 +320,8 @@ the opening gets a break of its own: it stays as it is where that is better,
 and moves by its own shift where three pieces agree on it. If that can't be
 done and the opening is right as it is, the subtitle is left alone, so no
 right opening is moved. An opening that is off too moves with the first part,
-but only when the whole fix leaves at most half as many lines a second or more
-off as there are now, with the whole opening counted as off. The status page
+but only when the whole fix helps enough. The number of lines a second or more
+off must at least halve, with the whole opening counted as off. The status page
 and the report then say which lines may be wrong, from when to when and by how
 much. When one of the pieces is lost, or comes back without word timings, the
 sync is tried again later. Lines nothing can make out, such as over a battle or in another
@@ -327,18 +334,27 @@ The break goes among those by the gap rules alone, so they may carry the
 wrong shift; with 5 or more, a second line names the stretch to check by
 eye.
 
+### When a sync is tried again
+
 Waiting syncs are kept in the plugin's data folder, so a restart picks
-them up again (the results of language checks are kept too, for at most
-180 days, but a check still waiting isn't: the next search asks for it
-again); one cut off by the restart runs again from its start. A sync
-stopped by the time limit, by the Whisper server or HolyArrs failing (a full
-disk there, too), by a video that couldn't be read for a while, or by a
-Library folder that is away or empty as it starts (a NAS that is off, say), or
-while HolyArrs moves its title to another Library folder, is tried again by
-itself, after 30 minutes and then after 2 hours, and then given up. So is
-each subtitle of a long show that its check didn't reach within the time
-limit; when that leaves hundreds, they are queued 250 at a time, and none is
-dropped. A subtitle that was checked and left alone is not tried again. A video
+them up again. One cut off by the restart runs again from its start.
+
+These are tried again by themselves, after 30 minutes and then after 2 hours,
+and then given up:
+
+- a sync stopped by the time limit, or by the Whisper server or HolyArrs
+  failing (a full disk there, too)
+- one whose video couldn't be read for a while
+- one whose Library folder is away or empty as it starts, such as a NAS that
+  is off
+- one that runs while HolyArrs moves its title to another Library folder
+- one that lost pieces it can't do without (see [When the Whisper server is
+  away](#when-the-whisper-server-is-away))
+- each subtitle of a long show that its check didn't reach within the time
+  limit. When that leaves hundreds, they are queued 250 at a time, and none is
+  dropped.
+
+A subtitle that was checked and left alone is not tried again. A video
 renamed in HolyArrs while its sync waits is still checked, under its new name.
 HolyArrs takes 600 calls a minute from a plugin; a sync that meets that limit
 waits for the next minute and goes on.
@@ -387,11 +403,11 @@ waits for the next minute and goes on.
   It then moves a subtitle only when it is off by 1 second or more, so a
   subtitle that is already right is never moved by the server's own error.
   subgen sends phrases only (it times them by words but leaves the words
-  out of its answer), so it is read this way too, but closer: on 7
+  out of its answer), so it is read this way too, but closer. On 7
   subtitles (3 films, 4 episodes; subgen's whisper.cpp image,
   large-v3-turbo-q5_0) its phrases read within 0.22 seconds of
   Faster-Whisper's word timings, 0.07 seconds at the median, with no lean
-  either way, and shifts of 1.2 and 2.5 seconds were all fixed to within
+  either way. Shifts of 1.2 and 2.5 seconds were all fixed to within
   0.02 seconds. So when every piece of a check came from subgen, a
   subtitle whose lines come 0.5 seconds late or more is moved, and one
   whose lines come early from 0.65 seconds, as with word timings. Parts of the
@@ -442,10 +458,10 @@ A subtitle doesn't fit the speech when:
   as were heard. A subtitle HolyArrs marks as forced is never checked this
   way, or any other way here.
 - **it doesn't match the speech:** in 3 or more covered pieces, under 10% of
-  the segments heard match one of its lines (the matching sync uses,
-  looking through the whole subtitle, so one more than 10 minutes off
-  still matches), and too few pieces agree on any shift; one whose pieces
-  hear it in sync is this video's, however freely it is worded. This is a
+  the segments heard match one of its lines, and too few pieces agree on any
+  shift. The plugin looks through the whole subtitle, so one more than 10
+  minutes off still matches. One whose pieces hear it in sync is this
+  video's, however freely it is worded. This is a
   subtitle in the wrong language, or for another film or episode. A
   translation (HolyArrs's own, or a site's machine translation) is never
   judged this way: its wording isn't the speech's. Nor is one that may
@@ -458,40 +474,38 @@ A subtitle doesn't fit the speech when:
   segments, when too few pieces agree on a shift.
 
 Such a subtitle is not synced. The log and the status page say why, with
-the numbers. With **Turn down subtitles that don't fit the speech** on, a
-subtitle HolyArrs fetched from a site on its own, made by a person, that
-ends early or doesn't match the speech is also turned down: HolyArrs moves it to its
-holding folder, never picks it for that file again, and looks for another,
-which can be one written from the audio. A subtitle that is only too
-sparse is just reported. See [Settings](SETTINGS.md#turn-down-subtitles-that-dont-fit-the-speech).
+the numbers. With **Turn down subtitles that don't fit the speech** on,
+HolyArrs can turn it down and look for another, which can be one written from
+the audio. [Settings](SETTINGS.md#turn-down-subtitles-that-dont-fit-the-speech)
+says which ones.
 
 The check runs on the subtitles a sync checks (see below). Checks that
 start on their own skip a subtitle trusted by its score; **Check these
-titles** and a title's menu check ignore the score, so they check it too. The pieces leave out the end credits and are
-spread over the rest, so a subtitle that stops in about the last tenth of
-the video (the last sixth of a short one) may not be caught.
+titles** and a title's menu check ignore the score, so they check it too. The
+pieces leave out the end credits. So a subtitle that stops in about the last
+tenth of the video (the last sixth of a short one) may not be caught.
 
 Measured on 10 real subtitles (English, Portuguese and Korean) with word
 and with phrase timings, each also cut short, thinned out and given another
-language's or film's text: none of the 100 good or borderline cases was
+language's or film's text. None of the 100 good or borderline cases was
 flagged (as is, shifted, another
-frame rate, another cut, one line in three kept), and every subtitle
+frame rate, another cut, one line in three kept). Every subtitle
 thinned to one line in 25, cut at half way, or given other text was.
 Cut at 80%, 8 of 10 were. None of 12 subtitles HolyArrs fetched from
 sites (3 of them hearing-impaired) was flagged.
 
 ### What it checks
 
-- Only subtitles HolyArrs saved (fetched or chosen by hand), beside the
-  video, in SRT, VTT, ASS or SSA, never synced before, and not written from
-  the audio.
-- With **Check subtitles this plugin synced again** on, subtitles this
-  plugin synced are checked once more: switching it on queues each one (in
-  batches of up to 250, the rest as the queue empties, so events keep their
-  room), and **Check these titles** includes them. HolyArrs records a plugin's sync
-  like a person's, so the plugin keeps its own list (the newest 5,000) from
-  version 1.2.0 on. Subtitles a person synced, or synced before 1.2.0, are
-  never checked again. One found right (under the minimum shift) is left
+- Only subtitles HolyArrs saved (fetched or chosen by hand), beside an MKV,
+  MK3D or WebM video, in SRT, VTT, ASS or SSA, never synced before, and not
+  written from the audio.
+- With **Check subtitles this plugin synced again** on, those this plugin
+  synced are checked once more (see
+  [Settings](SETTINGS.md#check-subtitles-this-plugin-synced-again)). They are
+  queued in batches of up to 250, the rest as the queue empties, so new
+  subtitles keep their room. HolyArrs records a plugin's sync
+  like a person's, so the plugin keeps its own list from
+  version 1.2.0 on. One found right (under the minimum shift) is left
   as it is, and so is another subtitle that has taken its place since.
 - A subtitle put back with HolyArrs's undo of a Sync fix is never synced
   again on the plugin's own, not by an event, a retry, a re-check or
@@ -533,14 +547,17 @@ sites (3 of them hearing-impaired) was flagged.
 
 ## When the Whisper server is away
 
-If the server can't be reached, nothing fails. That is a refused
-connection or a name that doesn't resolve, or a lost connection, a 401 (the
-server wants an API key, or another one than you set), a 403, a 404 or a web
-page (a reverse proxy's answer for a stopped server), or a 429, 502, 503 or 504
-while `GET /asr` fails too. (Through HolyArrs's proxy a
-stopped server shows up as an empty 403 or a reset connection, never as
-refused.) Then uploads stop, the plugin tries `GET /asr` every 30 seconds
-while an upload waits, and both writing and syncing carry on as soon as it answers. The log says
+If the server can't be reached, nothing fails. These count as away:
+
+- a refused or lost connection, or a name that doesn't resolve
+- a 401 (the server wants an API key, or another one than you set) or a 403
+- a 404 or a web page (a reverse proxy's answer for a stopped server)
+- a 429, 502, 503 or 504 while `GET /asr` fails too
+
+(Through HolyArrs's proxy a stopped server shows up as an empty 403 or a reset
+connection, never as refused.) Then uploads stop. The plugin tries `GET /asr`
+every 30 seconds while an upload waits, and both writing and syncing carry on
+as soon as it answers. The log says
 once when it went away and once when it is back. A subtitle being written
 keeps its finished pieces, and fails only if the server is still away when
 HolyArrs stops waiting for it (an hour after it asked). An upload that went
@@ -552,11 +569,12 @@ while `GET /asr` answers at once (the server is up but busy): uploads then
 pause for 5 minutes, doubling up to an hour. A subtitle being written
 waits out the pause and goes on, keeping its pieces; it fails only if the
 pause would run past HolyArrs's hour. One whose Library folder is away as it
-starts waits for the folder just as long. A sync stops and is tried again
-later, and so is one that lost windows to the connection, a server error or
-the disk and then had too few to decide, or lost them where no other piece
-tells the shift: at the start, at the end, or two in a row. It is not
-counted as left alone. After two more tries it stops, and nothing is sent;
+starts waits for the folder just as long. A sync stops and is [tried again
+later](#when-a-sync-is-tried-again). So is one that lost windows to the
+connection, a server error or the disk and then had too few to decide, or
+lost them where no other piece tells the shift: at the start, at the end, or
+two in a row. It is not
+counted as left alone. When the last try fails too, nothing is sent;
 **Check now** starts it afresh. A piece that gets no answer for any other
 reason, such as a damaged part of the video or an upload the server refuses,
 stops the fix in the same places. Another try would hear no more, so the
@@ -564,14 +582,15 @@ subtitle is then left alone. A piece without any audio in it, such as after
 the end of the audio track, doesn't count.
 
 An upload gets 9 minutes and 40 seconds to be sent and answered, since
-HolyArrs ends a plugin's connection after 10 minutes (a language check gets 3
-minutes, and the pause follows without a look at `/status`). When that runs
+HolyArrs ends a plugin's connection after 10 minutes. When that runs
 out, the plugin first reads the server's `GET /status` (Whisper Pro ASR has
 it) to see why. If the server is busy with another client's work, the plugin
 closes the connection and sends the upload again at once, with no pause in
-between. That is when this upload is listed as queued behind another client's
-task, or when another client's task of at least 10 minutes of audio is running
-(a whole film sent by Bazarr, say), beside this upload or ahead of it. The
+between. (A language check gets 3 minutes and isn't sent again: the next search
+asks for it.) The server is busy when this upload is listed as queued behind
+another client's task. It is also busy when another client's task of at least
+10 minutes of audio is running (a whole film sent by Bazarr, say), beside this
+upload or ahead of it. The
 upload has to stand in the server's queue when that film ends: a program with a
 list sends its next one seconds later. The log names the other task by file
 name and length only: `Whisper server busy with a long job (Old Mill Road
@@ -613,9 +632,8 @@ page shows how each one went, and the log says
   the Whisper server busy. Opening the page isn't counted: it only reads
   the title, its subtitles and, for a show, its episodes from HolyArrs.
 - Only a plain title id that HolyArrs names as a movie or show is queued.
-- Like the status page, only the owner sees it, unless the owner lets
-  admins or everyone open it. People with an age limit see it only when
-  the owner also lets kids in.
+- Only the owner sees it, unless the owner lets others in, as for the
+  [status page](#status-page).
 - These limits are kept in the plugin's data folder, so a restart doesn't
   lift them.
 - With **Line up saved subtitles** off, or no Whisper server address that
@@ -651,19 +669,20 @@ says so once in the log; use **Check these titles** instead.
 
 Open the plugin's card under **Add-ons** (the **Plugins** page before HolyArrs 1.4.0) to see its status page.
 Only the owner can open it, unless the owner lets admins or everyone in
-(HolyArrs 1.4.0 and newer). It is read only, unless **Refresh subtitles
+(HolyArrs 1.4.0 and newer). People with an age limit see it only when the owner
+also lets kids in. It is read only, unless **Refresh subtitles
 that fit badly** is on (see [Refreshing from the
 list](#refreshing-from-the-list)). On HolyArrs 1.4.1 and
 newer the owner can also put it in the sidebar, with its **In the
 sidebar** switch in the plugin's details. It goes in **Activity**, after
 Downloads and History, and can be moved from there. It shows:
 
-- **The Whisper server:** up, busy (it didn't answer an upload in time, and
-  uploads pause for a while) or away (it can't be reached or wants an API
-  key, and the plugin checks again every 30 seconds while an upload
-  waits), and what it is doing now: writing a subtitle, syncing one or
-  checking a language. While nothing is uploaded, the open page asks the
-  server itself (`GET /asr`), at most every 30 seconds; no answer within 2
+- **The Whisper server:** up, busy or away, and what it is doing now: writing a
+  subtitle, syncing one or checking a language. Busy means that it didn't
+  answer an upload in time, and uploads pause for a while. Away means that it
+  can't be reached or wants an API key. The plugin then checks again every 30
+  seconds while an upload waits. While nothing is uploaded, the open page asks
+  the server itself (`GET /asr`), at most every 30 seconds. No answer within 2
   seconds shows as **No answer**, as some servers answer nothing while they
   work for another program. Without a server address, or with one that
   can't be used, it says so. The address is not shown.
@@ -671,12 +690,12 @@ Downloads and History, and can be moved from there. It shows:
   and the one being written, and language checks waiting. When more than
   500 syncs wait, the oldest are dropped, and for a week the page says how
   many. What a long show left at its time limit doesn't count toward that.
-- **Recent syncs:** the newest 50, each with its outcome (synced, would sync
-  with **Check only** on, left alone and why, doesn't fit the speech, turned
-  down or would turn down, or failed, saying so when it isn't tried
-  again), the shift, any
+- **Recent syncs:** the newest 50, each with the shift, any
   frame-rate change, the breaks, and the most lines unconfirmed at any one
-  break. Five or more are flagged as worth checking by eye. A sync that may
+  break. Five or more are flagged as worth checking by eye. The outcome is one
+  of these: synced, would sync (with **Check only** on), left alone and why,
+  doesn't fit the speech, turned down, would turn down, written again, or
+  failed, saying so when it isn't tried again. A sync that may
   have moved the opening wrong says which lines and by how much (see [Another
   cut](#another-cut)). On HolyArrs
   1.4.0 and newer, selecting a subtitle's name opens its title in the
@@ -729,10 +748,9 @@ everything in itself, reloads to update, and follows your device's light
 or dark setting. It does the same on 1.4.0 and newer if its script file
 fails to load.
 
-Version 1.4.0 added the page, so updating to it asks once for **Can add
-pages and tools** (`pages.add`). HolyArrs keeps the plugin stopped until
-you approve it on the plugin's card, so no syncing or writing happens in
-between.
+The page needs **Can add pages and tools** (`pages.add`), which you approve
+when you install the plugin. An update from a plugin version before 1.4.0 asks
+for it on the plugin's card. Until you approve, the older version keeps running.
 
 ### Reports
 
@@ -769,8 +787,7 @@ spots worth reading:
 - **Lowercase streams:** three or more lines in a row, each of three or
   more words with no capital and no `. , ! ? ; :`, as when Whisper started
   a piece mid-sentence and ran on. Scripts without capitals (Korean,
-  Arabic) never count. This is the same rule as Whisper Pro ASR's
-  `scripts/subtitle_checks.py`.
+  Arabic) never count.
 - **With word timings, lines run together:** a pause of more than 2 s
   between two words of one line, so two things said apart share a line.
 - **With word timings, words held over 2 s:** often text placed over a
@@ -778,10 +795,9 @@ spots worth reading:
 - **What was left out** while writing: segments dropped as not speech,
   and fillers at a piece's edge, per piece.
 
-When HolyArrs saves the written subtitle and the same video also has a
-subtitle a person made, in any language, the plugin compares the two by
-timing (a line's language doesn't matter for when it's said) and adds to
-the report:
+When the same video also has a subtitle a person made, in any language, the
+plugin compares the two once HolyArrs has saved the written one. It goes by
+timing alone, so the language doesn't matter. It adds to the report:
 
 - **Lines run together:** a written line over three or more of the
   person's lines, or over two more than 2 s apart.
@@ -790,15 +806,12 @@ the report:
 - **Notes over speech:** a written line marked ♪ where the person's lines
   at that time have no notes.
 
-These are `subtitle_checks.py`'s `run_ons`, `dropouts` and
-`notes_on_spoken`, with the person's subtitle in place of the script's
-baseline run. Forced subtitles and other written ones are never used. With
+Forced subtitles and other written ones are never used. With
 no subtitle a person made, whether dialogue was dropped can't be judged,
 and the report says so.
 
-The status page's own access applies: only the owner unless the owner
-lets admins or everyone in; people with an age limit also need the owner
-to let kids in. Reports hold short excerpts of the lines.
+Reports hold short excerpts of the lines, and everyone who can open the
+status page can read them.
 
 ### Fit score
 
@@ -828,9 +841,9 @@ or episode. Points come off for:
   as right: it scores 60 at most.
 
 A subtitle written from the audio is timed to the speech already, so its
-score counts what a reader trips over, per hour of video (a shorter one
-counts as half an hour): 2 for each lowercase stream, 1 for each line run
-together and 2 for each word held over a silence, each kind at most 15.
+score counts what a reader trips over, per hour of video (a video under half
+an hour counts as half an hour). Each lowercase stream costs 2, each line run
+together 1, and each word held over a silence 2, each kind at most 15.
 With a subtitle a person made to compare with, it also loses 2 for each
 30 s of missing dialogue, per hour too, at most 20. One written from fewer
 than 4 pieces is too short for a score.
@@ -855,23 +868,18 @@ couldn't be placed for sure. Written ones, on 12 titles, scored 73 to 100.
 
 ### Refreshing from the list
 
-With **Refresh subtitles that fit badly** on, on HolyArrs 1.4.0 and newer,
-a subtitle on the list that the plugin is sure scores under 40 gets a
-button, if it is one of these two kinds (others stay without one):
+With **Refresh subtitles that fit badly** on, some subtitles on the list get a
+button. [Settings](SETTINGS.md#refresh-subtitles-that-fit-badly) says which
+ones, what the buttons do, and how many a day they change.
 
-- **Turn down and search again,** for one HolyArrs fetched from a site on
-  its own and a person made: HolyArrs turns it down (holding folder, never
-  picked again for the video) and looks for another.
-- **Write again,** for one this plugin wrote, while writing is on. Its offer has a new name each
-  time (`v2:…:g1`, `g2`, …), since HolyArrs never takes a turned-down offer
-  for the video again. HolyArrs turns the old one down and searches; the
-  plugin offers the new name and writes it afresh, reusing nothing from
-  before. If `state.json` is damaged, the plugin reads from its reports
-  which names are used up.
+**Write again** shows only while writing is on. The new offer has a new name
+each time (`v2:…:g1`, `g2`, …), since HolyArrs never takes a turned-down offer
+for the video again. The plugin writes it afresh, reusing nothing from
+before. If `state.json` is damaged, the plugin reads from its reports
+which names are used up.
 
-Each asks first, in place. **Refresh the lowest** does the 3 lowest that
-have a button, passing over any that are gone since or that it has to leave
-as they are, for a reason below. Before acting the plugin asks HolyArrs for
+**Refresh the lowest** passes over any that are gone since or that it has to
+leave as they are, for a reason below. Before acting the plugin asks HolyArrs for
 the title's subtitles. It goes ahead only if the subtitle is still there, is the one
 it checked (or that check's sync), and is the kind the button is for. The
 file must also still hold what it held then, so a subtitle you repaired or
@@ -884,16 +892,12 @@ already turned down. **Write again**
 also leaves it while the Whisper server can't be reached, since no new one
 could be written.
 
-Limits: at most 3 a press and 10 in any 24 hours, kept across restarts.
+The limit of 10 in any 24 hours is kept across restarts.
 When HolyArrs is slow, a press starts no further subtitle after 6 seconds
-and says so, since HolyArrs waits 10 seconds for the page.
-Subtitles chosen by hand, machine translations and forced ones are never
-changed. With **Check only** on, a button says what it would do. Each
-action shows under recent syncs, and History names the plugin, the score
-and the reason.
+and says so, since HolyArrs waits 10 seconds for the page. Each
+action shows under recent syncs.
 
 40 is far below the list's 70. Every check of the 42-title tests that
 scored under 40 with the plugin sure had most of its lines over a second
 off: 114 of the 1,840, all shifted, frame-rate or break versions, never a
-released subtitle as it was. The test `TestRefreshOnEvaluation` checks
-this on that data.
+released subtitle as it was.

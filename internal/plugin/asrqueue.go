@@ -156,7 +156,7 @@ func (q *asrQueue) wentDown(err error) {
 		q.lookErr = nil // older than this
 		hint := ""
 		if errors.Is(err, errASRForbidden) {
-			hint = " (through HolyArrs's proxy a 403 means it could not connect: the server is stopped, or is not one of your own hosts)"
+			hint = " (through HolyArrs's proxy a 403 means it could not connect: the server is stopped, or its name and port are not under Also allow your own server)"
 		}
 		q.logf("Whisper server went away (%v)%s; uploads wait, trying GET /asr every %s", err, hint, q.probeEvery)
 	}

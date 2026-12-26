@@ -2,9 +2,14 @@
 
 The plugin's log is on its card under **Add-ons** (the **Plugins** page before HolyArrs 1.4.0), in **Logs**. Each
 sync or written subtitle logs one result line, named by subtitle or file.
-Below, `...` stands for the parts that vary.
+Below, `...` stands for the parts that vary, and a single capital such as N
+for a number or a time. A window or a chunk is one piece of the sound, about
+90 seconds long. A segment is one phrase Whisper heard.
 
 ## Start and connection
+
+To approve something, open the plugin's card and select **Approve new access**
+under **Your choices**.
 
 | Log line | What it means | What to do |
 | --- | --- | --- |
@@ -13,13 +18,14 @@ Below, `...` stands for the parts that vary.
 | `setting ... is not ...; using ...` | A setting is out of range or unreadable, so its default is used. | Fix the value on the settings sheet. |
 | `setting threshold_movies is 101 (check every subtitle) and threshold_movies_v14 is at its default 97, so 101 is used for HolyArrs 1.4 scores too ...` | Checking every movie subtitle carries over to HolyArrs 1.4's scores (see [Score thresholds](SETTINGS.md#score-thresholds)). | Nothing, if that's what you want. Otherwise set **Movies: trust at or above** to any value but 97. |
 | `state.json is damaged ...; kept as state.json.bad, and the plugin starts with an empty queue` | The file that holds the waiting jobs couldn't be read. The waiting checks are lost, and so is which subtitles the plugin synced. Which ones it wrote again is read back from its reports. The subtitles themselves are untouched. | Check the disk. Queue a title again with **Check this title's subtitles** if you miss a check. |
-| `... is not reachable: ...` / `... jobs wait and try when they run (add the server as one of your own hosts)` | The server can't be reached, often because HolyArrs's proxy doesn't allow it. | Add the server's name and port under **Also allow your own server**. |
+| `... is not reachable: ...` / `... jobs wait and try when they run (add the server's name and port under Also allow your own server)` | The server can't be reached, often because HolyArrs's proxy doesn't allow it. | Add the server's name and port under **Also allow your own server**. |
+| `... jobs wait: HolyArrs lets no plugin reach an IP address or localhost, so give the server a name, ...` | The address is an IP address, such as 192.168.1.5, or `localhost`. HolyArrs refuses both, whatever you allow. | Give the server a name (see [A name for the server](SETTINGS.md#a-name-for-the-server)). |
 | `... redirects to ...; set the address it really has as the Whisper server address` | A reverse proxy sends the address on to another one, often http to https. Uploads can't follow that, so they wait. | Set the address the line names, with the path yours had, and allow it under **Also allow your own server**. |
 | `... redirects to another page at the same address, such as a login; set an address that reaches the Whisper server itself` | Something in front of the server, such as a login page, answers instead of it. Uploads wait. | Set the server's own address, or let the plugin past the login. |
 | `Whisper server ... is ready` | The server answered at start. | Nothing. |
 | `Whisper server went away (...); uploads wait, trying GET /asr every 30s` / `Whisper server is back after ...; uploads carry on` | The server stopped answering, then came back. Nothing failed in between. | See [When the Whisper server is away](HOW-IT-WORKS.md#when-the-whisper-server-is-away). |
 | `Whisper server went away (whisper: 401 Unauthorized, the server wants an API key ...)` | The server has an API key set (`API_KEY` on Whisper Pro ASR), and the plugin didn't send the right one. Uploads wait. | Set **Whisper API key** in the plugin's settings to the server's key ([Settings](SETTINGS.md#whisper-api-key)). |
-| `Whisper server busy with a long job (...), sending it again to stay in its queue; this upload has waited ...` | The upload's time ran out while the server's `/status` showed another client's work ahead of it or beside it (a whole film, say). The upload is sent again right away to stay in the server's queue, for 75 minutes at most; it times out (and the usual pause follows) only if it is still unanswered then. | Nothing; it carries on when the other job is done. If it often runs into the 75 minutes, more than 10 minutes of other work is always ahead of it: let only one other program send films at a time, or give them a quieter time. |
+| `Whisper server busy with a long job (...), sending it again to stay in its queue; this upload has waited ...` | Another program's work, such as a whole film, is ahead of this upload or beside it. The plugin sends the upload again right away to keep its place in the server's queue, for 75 minutes at most (see [When the Whisper server is away](HOW-IT-WORKS.md#when-the-whisper-server-is-away)). | Nothing; it carries on when the other job is done. If it often runs into the 75 minutes, more than 10 minutes of other work is always ahead of it. Let only one other program send films at a time, or give them a quieter time. |
 | `the Whisper server had nothing else to do and didn't finish this upload within 9m40s, twice, ...` | The server needs longer than HolyArrs lets a plugin's connection stay open (10 minutes). It is stuck, or too slow. | Restart it once. If it comes back, use a smaller model, or a server with a graphics card. |
 | `Whisper gave no answer in time; no uploads for ...` | The server took an upload and didn't answer: it is busy. Uploads pause for 5 minutes, doubling up to an hour. | Check the server's load; the plugin carries on by itself. |
 | `Whisper answered 5xx (...); sending it again in 15s` / `sent again, Whisper answered 5xx too` | The server failed on an upload (a crashed worker answers 500). It is sent once more; a second failure counts as a lost window. | Check the server's log for that upload. |
@@ -30,31 +36,34 @@ Below, `...` stands for the parts that vary.
 | `Whisper server ... names a language with no confidence (subgen does), so untagged audio tracks can't be checked with it ...` | The server can't say how sure it is of a language, so untagged tracks can't be checked, and aren't offered for writing until the plugin restarts. Searches then log `no ... offer from untagged track ...: the Whisper server names languages with no confidence (subgen) ...`. | Tag the tracks' languages, or use a server that sends a confidence. |
 | `Whisper server ... refused clean_audio=false but took the request without it ...` | The server rejected `clean_audio=false`; sync uploads go on without it until the plugin restarts, so they follow the server's own vocal isolation setting. | Nothing, unless sync checks got much slower: then turn vocal isolation off on the server. |
 | `Whisper server ... refused vad_filter but took the request without it ...` | The server doesn't skip silence; uploads go on without that option until the plugin restarts. | Nothing, unless you expected it to. |
-| `HolyArrs refused the subtitle site hook (...); approve Write subtitles from the audio for this plugin` | HolyArrs doesn't let the plugin be a subtitle site yet. | Approve it on its card under **Add-ons** (the **Plugins** page before HolyArrs 1.4.0). |
+| `HolyArrs refused the subtitle site hook (...); select Approve new access on the plugin's card` | HolyArrs doesn't let the plugin be a subtitle site yet. | Approve it on its card under **Add-ons** (the **Plugins** page before HolyArrs 1.4.0). |
 | `HolyArrs refused the page list (...); declaring it without a sidebar place, which HolyArrs before 1.4.1 doesn't take` | HolyArrs before 1.4.1 can't put plugin pages in the sidebar, so the pages are offered without their place. | Nothing; the status page works as before. On 1.4.1 and newer this line shouldn't appear: if it does, the reason in brackets says what HolyArrs refused. |
 | `HolyArrs takes no title menu pages before 1.4.0 (...); Check this title's subtitles is left out` | HolyArrs before 1.4.0 has no title menu pages. | Update HolyArrs to 1.4.0 or newer for **Check this title's subtitles**. |
-| `HolyArrs refused the status page (...); approve Add pages for this plugin to see it` | **Can add pages and tools** isn't approved. | Approve it on its card under **Add-ons** (the **Plugins** page before HolyArrs 1.4.0). |
+| `HolyArrs refused the status page (...); select Approve new access on the plugin's card to see it` | **Can add pages and tools** isn't approved. | Approve it on its card under **Add-ons** (the **Plugins** page before HolyArrs 1.4.0). |
 | `no Library folder is approved yet; approve the folders that hold your movies and shows` | No folders approved. | Approve them, read only. |
-| HolyArrs stops the plugin with `a folder this plugin uses moved or changed` | A folder you approved looks like a new one to HolyArrs. On Unraid user shares and mergerfs, the mover or a restart can do this. | Check it is still the right folder and choose it again. On HolyArrs 1.4.1 and newer, mount each Library folder itself in the container and choose that path, so the mover keeps it chosen. HolyArrs keeps it only while no plugin may write to another folder; if one may, expect to choose the folder again after the mover. HolyArrs notes the mount on its own the next time the plugin starts, so nothing needs saving after the update. See HolyArrs's [Folders and updates](https://github.com/HolyArrs/HolyArrs/blob/main/docs/run/plugins.md#folders-and-updates). |
+| HolyArrs stops the plugin with `a folder this plugin uses moved or changed` | A folder you approved looks like a new one to HolyArrs. On Unraid user shares and mergerfs, the mover or a restart can do this. | Check it is still the right folder and choose it again. To prevent it on HolyArrs 1.4.1 and newer, mount each Library folder itself in the container and choose that path. HolyArrs notes the mount by itself the next time the plugin starts. This works only while no plugin may write to another folder. See HolyArrs's [Folders and updates](https://github.com/HolyArrs/HolyArrs/blob/main/docs/run/plugins.md#folders-and-updates). |
 | `... and ... are not both in ...; approve the Library folder that holds them` / `the video is in none of the plugin's folders` | The video or subtitle is in a folder the plugin can't read. | Approve that Library folder (`more_movies` or `more_shows` for a second one). |
 | `a Library folder is away: ... can't be read or is empty ...` | The folder that should hold the video is gone or empty, as when a NAS is off. A sync is tried again after 30 minutes and then after 2 hours; writing waits up to an hour. | Bring the folder back. If the line ends up on the status page with `not tried again`, check the title again. If the folder it names is meant to be empty, the video is in one that isn't approved. |
 | `the video and its subtitle are in different Library folders, as while HolyArrs moves a title: ...` | HolyArrs moves a title's videos first and its subtitles last. The check is tried again after 30 minutes and then after 2 hours. | Nothing. If the line ends up on the status page with `not tried again`, check the title again once the move is done. |
-| `two copies at the same path: ...` | Two Library folders have different files at the same path, such as an HD and a 4K copy, and HolyArrs doesn't say which one the subtitle belongs to. It also happens when only one of the two folders is approved, and when one real folder is in HolyArrs twice under two paths (a link, or the same folder mounted twice in the container): HolyArrs refuses the same path twice, but compares paths as text, so this gets through and it lists each file twice. Nothing is checked, so the wrong copy never decides. | Give the copies different names, such as with the quality in the file name. For one real folder added twice, remove one of the two Library folders in HolyArrs. |
+| `two copies at the same path: ...` | Two Library folders have different files at the same path, such as an HD and a 4K copy. HolyArrs doesn't say which one the subtitle belongs to, so nothing is checked. It also happens when only one of the two folders is approved, and when one real folder is in HolyArrs twice under two paths (a link, or the same folder mounted twice in the container). | Give the copies different names, such as with the quality in the file name. For one real folder added twice, remove one of the two Library folders in HolyArrs. |
 | `dropped after a crash in the plugin; the log has the cause, please report it` | A fault in the plugin stopped this check, search, language check or written subtitle. The plugin and the rest of the queue carry on, and a check isn't tried again. | Open an issue with the lines from `crash:` on. |
 
 ## Sync results
 
-A sync ends in one line: `synced ..., now subtitle N: every rule holds`,
-`check only, would send ...`, or `left alone: no sync (...): <reason>`. Each
-line ends with what the check saw: the timing (words or phrases), windows
-in the language, usable and agreeing windows, matched lines, spread and
-fit.
+A sync ends in one line: `synced ..., now subtitle N: ...`,
+`check only, would send ...`, or `left alone: ...` with the reason. When the
+numbers decided, the line also holds what the plugin heard: the timing (words
+or phrases), how many windows were in the language, how many of them are
+usable (three or more matched lines), how many of those agree, and the matched
+lines (`anchors`). `spread` is how far the agreeing windows lie apart, and `fit`
+the share of matched lines that the shift puts right.
 
 | Reason | What it means |
 | --- | --- |
+| `no audio track in the subtitle's language: ...` / `its score N is at or above the ... threshold N` / `its timing was already changed once` / `this plugin already synced it ...` / `it was already beside the video, so HolyArrs didn't save it` / `it was written from the audio` / `the ... container is not supported yet (MKV and WebM are)` | The plugin doesn't check subtitles like this one, so no sound was sent. See [What it checks](HOW-IT-WORKS.md#what-it-checks). |
 | `already in sync (with word timings, shifts under 300 ms are left alone)` (or `under 1000 ms` with phrase timings; `under 500 ms` when every window that counts, heard in the subtitle's language, came back from subgen) | The subtitle is right within the minimum shift. Nothing to do. |
 | `already in sync (with word timings, lines up to 650 ms before the speech are left alone, …)` | The subtitle's lines come a little before the speech, as people's subtitles often do. Nothing to do. |
-| `only part of it is in sync: ...` | Most of the subtitle is right, but its first or last piece hears five or more lines two seconds or more off, or some pieces hear lines over 10 minutes away, as in a subtitle for a longer cut. No fix is safe, so nothing is sent. Look for a subtitle made for this cut. |
+| `only part of it is in sync: ...` | Most of the subtitle is right, but a part of it isn't, as in a subtitle for a longer cut. Its first or last piece hears five or more lines two seconds or more off, or some pieces hear lines over 10 minutes away. No fix is safe, so nothing is sent. Look for a subtitle made for this cut. |
 | `only N of M usable windows agree on the offset (need ...)` | The pieces disagree. Often a noisy or music-heavy video, or a subtitle with many unmatched lines. Where nearly all agree and there are only too few of them, more pieces were heard first, which weren't enough or heard another shift (see [Little speech](HOW-IT-WORKS.md#little-speech)). |
 | `only N windows have K or more matched lines (need ...)` | Too few lines matched: quiet audio, a lot of music, or the wrong subtitle. |
 | `window N, at an end of the subtitle, heard its lines ... ms off, and the fix would leave them ... ms off; ...` | The rest of the subtitle needs a shift, but its first or last piece hears another one, as when a late scene was cut and the lines after it are right already. The fix would move that end a second or more further off, and with phrase timings or a frame-rate change no break can keep it in place, so nothing is sent. |
@@ -101,7 +110,8 @@ Other sync lines:
   check those by eye. The status page and the report say the same.
 - `N of M windows were lost (...)`: the connection, the server or the disk
   lost windows, or some came back without word timings while most had them
-  (`N of M windows came back without word timings; they count as lost`), and too few were left, or part of the film wasn't heard. The
+  (`N of M windows came back without word timings; they count as lost`). Too
+  few were left, or part of the film wasn't heard. The
   sync is tried again later, up to two times, and never sent without them.
 - `sync ...: HolyArrs answered 400: ... no space left on device` (or another
   disk or database error): HolyArrs couldn't save the fix. The sync is tried
@@ -132,7 +142,7 @@ HolyArrs to have it written afresh.
 | `no ... offer yet from untagged track N: ...; it is being checked` | An untagged track is offered once a language check hears it. |
 | `no ... offer: the ... track runs at N kb/s, too large to send` | The track is too large per second for a 64 MiB piece. |
 | `language check of ..., track N: no language was sure enough ...; checked again after 168h0m0s` | The language check heard no clear language. It is tried again after 7 days, when a search asks for that track. |
-| `language check of ..., track N: Whisper gave no answer in time ...; checked again after ...` | The server is stuck on it, or at work for another program and can't say so. It is tried again after 6 hours, and after a second time every 7 days. |
+| `language check of ..., track N: Whisper gave no answer in time; no more windows sent, and checked again after ...` | The server is stuck on it, or at work for another program and can't say so. It is tried again after 6 hours, and after a second time every 7 days. |
 | `language check of ..., track N: ... the server is busy with a long job` | Another program's film came first. The next search asks again. |
 
 ## Still stuck

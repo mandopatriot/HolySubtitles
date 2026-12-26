@@ -569,6 +569,20 @@ func TestStatusServerIdle(t *testing.T) {
 		t.Errorf("a moment later: %+v, asked %d times", s, asked)
 	}
 	a.queue.probeEvery = 0
+	// At an address HolyArrs lets no plugin reach, the page says that.
+	was := a.set.ASRURL
+	a.set.ASRURL = "http://192.0.2.5:9000"
+	if s := server(); s.State != "away" || !s.Name {
+		t.Errorf("an IP address: %+v", s)
+	}
+	answer = nil
+	if s := server(); s.State != "up" || s.Name {
+		t.Errorf("an IP address that is reached all the same: %+v", s)
+	}
+	answer = errASRDown
+	if a.set.ASRURL = was; server().Name {
+		t.Error("a name needs no name")
+	}
 	answer = errASRKey
 	if s := server(); s.State != "away" || !s.Key {
 		t.Errorf("wants a key: %+v", s)

@@ -103,6 +103,8 @@ const tests = {
   'a whole number of minutes reads without a gap before the full stop'() {
     const p = open('status', '', { whisperStatus: status({ server: { state: 'away', since: now - 300 } }) });
     eq(p.$('server-detail').textContent.split('.')[0], 'Unreachable for 5 min', 'away');
+    p.win.whisperStatusArrived(status({ server: { state: 'away', name: true, since: now - 300 } }));
+    eq(p.$('server-detail').textContent.split('.')[0], 'HolyArrs lets no plugin reach an IP address or localhost', 'an address without a name');
     p.win.whisperStatusArrived(status({ server: { state: 'busy', until: now + 90 } }));
     eq(p.$('server-detail').textContent.includes('pause for 1 min 30 s more.'), true, 'busy');
   },

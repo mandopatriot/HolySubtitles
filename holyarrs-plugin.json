@@ -6,8 +6,8 @@
   "description": "Writes subtitles from the video's audio and lines up saved subtitles with the speech, using your own Whisper server.",
   "long_description": "Two jobs, one Whisper server of your own.\n\nSubtitles from the audio: as a subtitle site, it writes one subtitle per wanted language spoken in the video's dialogue tracks (never commentary or audio description), from 90-second pieces. HolyArrs marks it Written from the audio and prefers any subtitle made by a person.\n\nSync: when HolyArrs saves a subtitle, it listens to pieces of the sound and fixes one that is early, late, made for another frame rate, or (with word timings) for another cut. When it isn't sure, or the subtitle plainly doesn't fit the speech, it leaves it alone and says why; one that doesn't fit can be turned down so HolyArrs looks for another. Every change goes through HolyArrs, so History shows it.",
   "how_it_works": [
-    "Approve the Library folders with your movies and shows (read only).",
-    "Set the Whisper server address and add the same name and port under Also allow your own server.",
+    "Under Your choices, add the folders with your movies and shows. The plugin only reads them, and only MKV, MK3D and WebM files.",
+    "Set the Whisper server address, with a name and not an IP address. Add the same name and port under Also allow your own server.",
     "For subtitles from the audio, add a subtitle site of kind Plugin with the address plugin://whisper-subtitles.",
     "For a first sync run, turn on Check only: it logs what it would change and changes nothing.",
     "With word timings (Faster-Whisper, WhisperX, INTEL-WHISPER word timestamps), sync fixes lines 0.3 s late or 0.65 s early; phrases: 1 second (subgen 0.5 s).",
@@ -32,7 +32,7 @@
     "events": ["library.subtitle"]
   },
   "settings": [
-    {"key": "asr_url", "label": "Whisper server address", "type": "text", "default": "", "help": "Such as http://whisper.example.lan:9000. Add the same name and port under Also allow your own server."},
+    {"key": "asr_url", "label": "Whisper server address", "type": "text", "default": "", "help": "A name, not an IP address, such as http://whisper.example.lan:9000. Add the same name and port under Also allow your own server."},
     {"key": "api_key", "label": "Whisper API key", "type": "secret", "help": "Only for a server with API_KEY set, such as HolyWhisper. Sent with every call; over http:// it crosses your network unencrypted."},
     {"key": "transcribe", "label": "Write subtitles from the audio", "type": "toggle", "default": "true", "help": "Offers a subtitle for each language spoken in the video. Needs a subtitle site of kind Plugin at plugin://whisper-subtitles."},
     {"key": "sync", "label": "Line up saved subtitles", "type": "toggle", "default": "true", "help": "Checks each saved or upgraded subtitle against the speech and syncs it when sure."},

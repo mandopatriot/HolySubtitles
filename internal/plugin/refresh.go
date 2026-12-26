@@ -239,7 +239,7 @@ var errRefreshGone = fmt.Errorf("%w: it was replaced or removed since its check"
 // checking with HolyArrs that it is still the one checked.
 func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 	if e.TitleID <= 0 || e.SubtitleID <= 0 {
-		return "", fmt.Errorf("%w: the plugin didn't see HolyArrs save it (it notes that while Line up saved subtitles is on)", errRefreshRefused)
+		return "", fmt.Errorf("%w: the plugin didn't see HolyArrs save it", errRefreshRefused)
 	}
 	files, err := a.ha.TitleSubtitles(ctx, e.TitleID)
 	if ae := (*APIError)(nil); errors.As(err, &ae) && ae.Status == http.StatusNotFound {
