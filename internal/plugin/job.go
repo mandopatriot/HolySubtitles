@@ -501,8 +501,9 @@ func closeLanguages(a, b string) bool {
 // askOpen hears window w again without telling the server a language: told
 // one, it answers in that one whatever is said. A close one counts as the one
 // it was told, and as surely from half sure on: between such languages Whisper
-// splits its certainty. A lost answer ends the check for now, as for any
-// window. A refused one (Err) says nothing about what is spoken there.
+// splits its certainty. Not for Nynorsk, which it often calls music. A lost
+// answer ends the check for now, as for any window. A refused one (Err) says
+// nothing about what is spoken there.
 func (k *checker) askOpen(ctx context.Context, who string, v video, t media.Track, w WindowText, durMs int64) (WindowText, error) {
 	who = fmt.Sprintf("%s, window at %s again without its language", who, srtStamp(w.BaseMs))
 	open := k.window(ctx, who, v, t, w.BaseMs, durMs, "")
@@ -522,8 +523,9 @@ func (k *checker) askOpen(ctx context.Context, who string, v video, t media.Trac
 		k.logf("%s: heard %s %.2f", who, cmp.Or(open.Tr.Language, "no language"), open.Tr.Probability)
 	}
 	if open.Err == nil && closeLanguages(open.Tr.Language, w.Tr.Language) {
+		music := media.BaseLanguage(open.Tr.Language) == "nn"
 		open.Tr.Language = w.Tr.Language
-		if open.Tr.Probability >= 0.5 {
+		if open.Tr.Probability >= 0.5 && !music {
 			open.Tr.Probability = max(open.Tr.Probability, w.Tr.Probability)
 		}
 	}

@@ -208,6 +208,33 @@ func TestEndsEarlySongAndMusic(t *testing.T) {
 	}
 }
 
+// Whisper often names music Norwegian Nynorsk. Half sure of that, it says
+// nothing about a Norwegian track, however close the two languages are.
+func TestEndsEarlySongAndMusicNorwegian(t *testing.T) {
+	cues, at := film(26, filmMs), media.WindowStarts(filmMs)
+	av := newFakeAV(cues, 1, 0)
+	av.tracks[0].Language = "nor"
+	r := newRig(t, av, endingAt(cues, at[10]-20_000))
+	r.ft.row.Language, r.c.Language = "no", "no"
+	r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
+		switch {
+		case start < at[10]:
+			tr := av.heard[start]
+			tr.Language, tr.Probability = "no", 1
+			return tr, nil, true
+		case start == at[10]:
+			return said("no", 0.95, 75, true), nil, true
+		case lang != "":
+			return said(lang, 1, 70, true), nil, true
+		}
+		return said("nn", 0.6, 70, true), nil, true
+	}}
+	r.k.turnDown, r.c.Fetched = true, true
+	if err := r.run(); len(r.turnDowns()) != 0 {
+		t.Errorf("turned down: %v\n%s", err, r.log)
+	}
+}
+
 // A piece asked again that comes back without word timings, as from a server
 // after a crash, doesn't turn the whole check to phrases.
 func TestAskedAgainWithoutWords(t *testing.T) {
