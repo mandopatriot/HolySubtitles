@@ -311,17 +311,25 @@ func checkIntegrity(cues []Cue, subLang string, wins []WindowText) integrity {
 // So the windows there are asked again without one, the one with the most
 // words first, until two stay or all of them do: two more windows at most for
 // a subtitle that really ends early. One alone doesn't end it while another is
-// left, which may turn out to be music (tailQuiet).
+// left, which may turn out to be music (tailQuiet). A window that gets no
+// answer is no proof either way: the next one is asked, and without two that
+// stay the subtitle isn't said to end early.
 func (k *checker) fits(ctx context.Context, who string, v video, t media.Track, lang, subLang string, durMs int64, cues []Cue, wins []WindowText) (integrity, []WindowText, error) {
-	ig, sure := checkIntegrity(cues, subLang, wins), map[int]bool{}
+	ig, sure, lost := checkIntegrity(cues, subLang, wins), map[int]bool{}, map[int]bool{}
 	for lang != "" && ig.has(integEndsEarly) {
 		most := -1
 		for i, n := range ig.tail {
-			if !sure[i] && (most < 0 || n > ig.tail[most] || n == ig.tail[most] && i < most) {
+			if !sure[i] && !lost[i] && (most < 0 || n > ig.tail[most] || n == ig.tail[most] && i < most) {
 				most = i
 			}
 		}
-		if most < 0 || len(sure) >= integTailWindows {
+		if len(sure) >= integTailWindows {
+			break
+		}
+		if most < 0 {
+			if len(lost) > 0 {
+				ig = ig.without(integEndsEarly)
+			}
 			break
 		}
 		w, err := k.askOpen(ctx, who, v, t, wins[most], durMs)
@@ -329,9 +337,10 @@ func (k *checker) fits(ctx context.Context, who string, v video, t media.Track, 
 			return ig, wins, err
 		}
 		if w.Err != nil || withoutWords(w, subLang, ig.fit.Timing == "words") {
-			// It stays as it was heard, and is no proof. One without word
-			// timings would turn the whole check to phrases.
-			return ig.without(integEndsEarly), wins, nil
+			// It stays as it was heard. One without word timings would turn
+			// the whole check to phrases.
+			lost[most] = true
+			continue
 		}
 		wins = slices.Clone(wins)
 		wins[most], sure[most] = w, true

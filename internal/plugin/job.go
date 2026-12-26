@@ -493,16 +493,16 @@ func (k *checker) listen(ctx context.Context, who string, v video, t media.Track
 // other, so hearing one of them is no proof that it isn't the other.
 func closeLanguages(a, b string) bool {
 	a, b = media.BaseLanguage(a), media.BaseLanguage(b)
-	return slices.ContainsFunc([][]string{{"hr", "bs", "sr"}, {"no", "nn"}, {"ms", "id"}}, func(l []string) bool {
+	return slices.ContainsFunc([][]string{{"hr", "bs", "sr"}, {"no", "nn"}, {"ms", "id"}, {"hi", "ur"}}, func(l []string) bool {
 		return slices.Contains(l, a) && slices.Contains(l, b)
 	})
 }
 
 // askOpen hears window w again without telling the server a language: told
 // one, it answers in that one whatever is said. A close one counts as the one
-// it was told. A lost answer ends the check
-// for now, as for any window. A refused one (Err) says nothing about what is
-// spoken there.
+// it was told, and as surely from half sure on: between such languages Whisper
+// splits its certainty. A lost answer ends the check for now, as for any
+// window. A refused one (Err) says nothing about what is spoken there.
 func (k *checker) askOpen(ctx context.Context, who string, v video, t media.Track, w WindowText, durMs int64) (WindowText, error) {
 	who = fmt.Sprintf("%s, window at %s again without its language", who, srtStamp(w.BaseMs))
 	open := k.window(ctx, who, v, t, w.BaseMs, durMs, "")
@@ -516,13 +516,16 @@ func (k *checker) askOpen(ctx context.Context, who string, v video, t media.Trac
 	if n, first := lostWindows([]WindowText{open}); n > 0 && !errors.Is(open.Err, errASRFailed) {
 		return open, fmt.Errorf("%w: a window heard again was lost (%v)", errCutOff, first)
 	}
-	if open.Err == nil && closeLanguages(open.Tr.Language, w.Tr.Language) {
-		open.Tr.Language = w.Tr.Language
-	}
 	if open.Err != nil {
 		k.logf("%s: not heard: %v", who, open.Err)
 	} else {
 		k.logf("%s: heard %s %.2f", who, cmp.Or(open.Tr.Language, "no language"), open.Tr.Probability)
+	}
+	if open.Err == nil && closeLanguages(open.Tr.Language, w.Tr.Language) {
+		open.Tr.Language = w.Tr.Language
+		if open.Tr.Probability >= 0.5 {
+			open.Tr.Probability = max(open.Tr.Probability, w.Tr.Probability)
+		}
 	}
 	return open, nil
 }

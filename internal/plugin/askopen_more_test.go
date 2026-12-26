@@ -58,7 +58,11 @@ func TestEarlyLinesStayWithAnOddEnd(t *testing.T) {
 // one piece holds: no piece has five of its lines at both shifts, but all of
 // them together do.
 func TestLongBreakInAnotherLanguage(t *testing.T) {
-	for _, prob := range []float64{0.98, 1} { // 1: a server that can't say how sure it is
+	for _, c := range []struct {
+		prob  float64
+		music int // the question that gets "la"
+	}{{0.98, 0}, {1, 0}, {1, 2}} { // 1: a server that can't say how sure it is
+		untold := 0
 		cues, at := film(26, filmMs), media.WindowStarts(filmMs)
 		from, to := at[5], at[6]
 		cut := from + media.WindowMs + 60_000
@@ -80,28 +84,40 @@ func TestLongBreakInAnotherLanguage(t *testing.T) {
 			}
 			x := lcg(uint64(start) + 3)
 			tr := hearWindow(french, start, func(ms int64) (float64, bool) { return float64(ms), true }, "fr", &x, true).Tr
-			tr.Probability = prob
+			tr.Probability = c.prob
 			if lang != "" {
 				tr.Language, tr.Probability = lang, 1
+			} else if untold++; untold == c.music {
+				tr.Language = "la"
 			}
 			return tr, nil, true
 		}}
 		err := r.run()
 		r.noSync(t)
 		if err == nil || !strings.Contains(err.Error(), "nobody was heard saying") {
-			t.Errorf("probability %v: %v, told %q\n%s", prob, err, av.langs, r.log)
+			t.Errorf("%+v: %v, told %q\n%s", c, err, av.langs, r.log)
 		}
 	}
 }
 
 // A server that can't say how sure it is calls noise a language with a
-// probability of 1, and another one in the next piece. That is no scene in
+// probability of 1, and another one in each piece. That is no scene in
 // another language: the fix is the same as from a server that isn't sure.
+// Noise that gets a name a second time, next to the first or not, counts as
+// such a scene, and the subtitle is left alone.
 func TestBreakNoiseNamedForSure(t *testing.T) {
 	cues, at := film(26, filmMs), media.WindowStarts(filmMs)
 	from := at[5]
-	var sent [2][]string
-	for i, prob := range []float64{0.3, 1} {
+	var fix []string
+	for _, c := range []struct {
+		names []string
+		prob  float64
+		fixes int
+	}{
+		{[]string{"nn", "cy", "la", "mi"}, 0.3, 1},
+		{[]string{"nn", "cy", "la", "mi"}, 1, 1},
+		{[]string{"nn", "cy", "la", "nn"}, 1, 0},
+	} {
 		av := newFakeAV(nil, 1, 0)
 		av.heard, av.hearAt = nil, func(start int64) Transcript {
 			r := lcg(uint64(start) + 7)
@@ -121,25 +137,31 @@ func TestBreakNoiseNamedForSure(t *testing.T) {
 				return said(lang, 1, 25, true), nil, true
 			}
 			untold++
-			return said([]string{"nn", "cy", "la"}[untold%3], prob, 4, true), nil, true
+			return said(c.names[(untold-1)%len(c.names)], c.prob, 4, true), nil, true
 		}}
 		err := r.run()
 		r.ft.mu.Lock()
-		sent[i] = r.ft.syncs
+		sent := r.ft.syncs
 		r.ft.mu.Unlock()
-		if len(sent[i]) != 1 || !slices.Contains(av.langs, "") {
-			t.Errorf("probability %v: %d fixes sent, told %q: %v\n%s", prob, len(sent[i]), av.langs, err, r.log)
+		if len(sent) != c.fixes || untold != len(c.names) {
+			t.Errorf("%+v: %d fixes sent, asked %d times without a language: %v\n%s", c, len(sent), untold, err, r.log)
 		}
-	}
-	if !slices.Equal(sent[0], sent[1]) {
-		t.Errorf("sent %v, and %v when sure", sent[0], sent[1])
+		if fix == nil {
+			fix = sent
+		} else if len(sent) > 0 && !slices.Equal(sent, fix) {
+			t.Errorf("sent %v, and %v when sure", fix, sent)
+		}
 	}
 }
 
 // Whisper takes Croatian for Serbian and the like. A subtitle that ends early
 // is still turned down then.
 func TestEndsEarlyCloseLanguage(t *testing.T) {
-	for _, c := range []struct{ tag, sub, heard string }{{"hrv", "hr", "sr"}, {"hrv", "hr", "bs"}, {"nor", "no", "nn"}, {"ind", "id", "ms"}} {
+	for _, c := range []struct {
+		tag, sub, heard string
+		prob            float64
+	}{{"hrv", "hr", "sr", 0.95}, {"hrv", "hr", "bs", 0.95}, {"nor", "no", "nn", 0.95}, {"ind", "id", "ms", 0.95}, {"hin", "hi", "ur", 0.95},
+		{"hrv", "hr", "hr", 0.55}, {"hrv", "hr", "bs", 0.5}} { // the rest of it went to the other two
 		cues := film(26, filmMs)
 		av := newFakeAV(cues, 1, 0)
 		av.tracks[0].Language = c.tag
@@ -147,7 +169,7 @@ func TestEndsEarlyCloseLanguage(t *testing.T) {
 		r.ft.row.Language, r.c.Language = c.sub, c.sub
 		r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
 			tr := av.heard[start]
-			tr.Language, tr.Probability = c.heard, 0.95
+			tr.Language, tr.Probability = c.heard, c.prob
 			if lang != "" {
 				tr.Language, tr.Probability = lang, 1
 			}
@@ -155,7 +177,7 @@ func TestEndsEarlyCloseLanguage(t *testing.T) {
 		}}
 		r.k.turnDown, r.c.Fetched = true, true
 		if err := r.run(); len(r.turnDowns()) != 1 {
-			t.Errorf("%s heard as %s: not turned down: %v\n%s", c.sub, c.heard, err, r.log)
+			t.Errorf("%s heard as %s %.2f: not turned down: %v\n%s", c.sub, c.heard, c.prob, err, r.log)
 		}
 	}
 }
@@ -223,5 +245,60 @@ func TestAskedAgainServerFails(t *testing.T) {
 	defer r.ft.mu.Unlock()
 	if len(r.ft.syncs) != 1 || errors.Is(err, errCutOff) {
 		t.Errorf("%d fixes sent: %v\n%s", len(r.ft.syncs), err, r.log)
+	}
+}
+
+// Words nobody can place, all in the film's language: a few pieces are asked
+// again, not every one there is.
+func TestBreakAsksOnlyAFew(t *testing.T) {
+	cues, at := film(26, filmMs), media.WindowStarts(filmMs)
+	from, to := at[5], at[6]
+	av := newFakeAV(nil, 1, 0)
+	av.heard, av.hearAt = nil, func(start int64) Transcript {
+		r := lcg(uint64(start) + 7)
+		return hearWindow(cues, start, func(ms int64) (float64, bool) {
+			if ms < from+media.WindowMs+60_000 {
+				return float64(ms) + 2000, true
+			}
+			return float64(ms) + 4000, true
+		}, "en", &r, true).Tr
+	}
+	r, other := newRig(t, av, cues), film(77, filmMs)
+	r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
+		if start <= from || start >= to {
+			return Transcript{}, nil, false
+		}
+		x := lcg(uint64(start) + 3)
+		return hearWindow(other, start, func(ms int64) (float64, bool) { return float64(ms), true }, "en", &x, true).Tr, nil, true
+	}}
+	err, untold := r.run(), 0
+	for _, l := range av.langs {
+		if l == "" {
+			untold++
+		}
+	}
+	if untold != breakAskMax {
+		t.Errorf("%d pieces asked again, want %d: %v\n%s", untold, breakAskMax, err, r.log)
+	}
+}
+
+// One piece asked again that gets no answer doesn't end it: two others that
+// stay are proof enough.
+func TestEndsEarlyOneAnswerLost(t *testing.T) {
+	cues, untold := film(26, filmMs), 0
+	av := newFakeAV(cues, 1, 0)
+	av.tracks[0].Language = "eng"
+	r := newRig(t, av, cues[:len(cues)/2])
+	r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
+		if lang == "" {
+			if untold++; untold == 2 {
+				return Transcript{}, fmt.Errorf("%w: HTTP 400", ErrASR), true
+			}
+		}
+		return Transcript{}, nil, false
+	}}
+	r.k.turnDown, r.c.Fetched = true, true
+	if err := r.run(); len(r.turnDowns()) != 1 || untold != 3 {
+		t.Errorf("turned down %v after %d questions: %v\n%s", r.turnDowns(), untold, err, r.log)
 	}
 }

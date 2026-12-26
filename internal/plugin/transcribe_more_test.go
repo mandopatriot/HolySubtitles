@@ -19,6 +19,7 @@ func TestMakeLineRunsOnOverDamage(t *testing.T) {
 		}
 		if n == 1 {
 			tr.Segments[len(tr.Segments)-1].End = 89.98
+			tr.Segments = append(tr.Segments, Segment{Start: 76, End: 89, Text: " Made up."})
 		}
 	}
 	b, err := r.run()
@@ -30,6 +31,9 @@ func TestMakeLineRunsOnOverDamage(t *testing.T) {
 		said[c.Text] = true
 		if c.StartMs < 75_000 && c.EndMs > 75_500 {
 			t.Errorf("%q stands over the damage, to %d", c.Text, c.EndMs)
+		}
+		if c.Text == "Made up." {
+			t.Errorf("a line from after the sound is written at %d", c.StartMs)
 		}
 	}
 	for i := int64(0); i*speechEvery+speechLen <= dur; i++ {

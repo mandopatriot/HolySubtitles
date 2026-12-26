@@ -525,8 +525,9 @@ func (m *maker) chunk(ctx context.Context, v video, t media.Track, lang string, 
 	switch {
 	case win.BrokenTo > 0:
 		// The video can't be read from here to BrokenTo, where the next
-		// chunk starts: this one keeps all it heard.
-		ownEnd, next = math.MaxInt64, min(max(win.BrokenTo, start+1000), dur)
+		// chunk starts: this one keeps all it heard. A line that starts
+		// after the sound is made up.
+		ownEnd, next = win.EndMs, min(max(win.BrokenTo, start+1000), dur)
 	case last:
 		ownEnd = math.MaxInt64 // the last chunk keeps everything after start
 	default:
@@ -551,7 +552,7 @@ func (m *maker) chunk(ctx context.Context, v video, t media.Track, lang string, 
 	for _, s := range byStart(tr.Segments) {
 		if seg := segAt(s, win.BaseMs); !notSpeech(s) && seg.Text != "" {
 			heard = append(heard, seg)
-			if seg.StartMs >= ownEnd {
+			if seg.StartMs >= ownEnd && win.BrokenTo == 0 {
 				ch.Left = append(ch.Left, seg)
 			}
 		}

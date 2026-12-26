@@ -1055,9 +1055,10 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 		// the rest are looked at. Noise it can't place in a language is no
 		// such scene, and where a server that says 1 for everything named one,
 		// a second window has to name the same.
-		named := ""
-		for unasked := slices.Clone(blank); lang != "" && len(unasked) > 0 && unsaid(quiet...) < breakUnconfirmedWarn &&
-			unsaid(slices.Concat(quiet, blank)...) >= breakUnconfirmedWarn; {
+		named := map[string]bool{}
+		unasked := slices.Clone(blank)
+		for n := 0; n < breakAskMax && lang != "" && len(unasked) > 0 && unsaid(quiet...) < breakUnconfirmedWarn &&
+			unsaid(slices.Concat(quiet, blank)...) >= breakUnconfirmedWarn; n++ {
 			holds := func(w WindowText) (n int) {
 				for _, c := range between {
 					for _, off := range []int64{a.OffsetMs, b.OffsetMs} {
@@ -1085,10 +1086,10 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 				blank = slices.DeleteFunc(blank, same)
 			case heardIn(w, subLang) || noSureSpeech(w):
 				blank = slices.DeleteFunc(blank, same)
-			case w.Tr.Probability < 1 || named != "" && named == tongue:
+			case w.Tr.Probability < 1 || tongue != "" && named[tongue]:
 				quiet, blank, unasked = append(quiet, blank...), nil, nil
 			default:
-				named = tongue
+				named[tongue] = true
 			}
 		}
 		if n := unsaid(quiet...); n >= breakUnconfirmedWarn {
@@ -1302,6 +1303,10 @@ func looseSlip(side, order, loose []int, sep float64) int {
 // line of their own, to check by eye. With as many where nobody spoke
 // (unsaid), no break is placed.
 const breakUnconfirmedWarn = 5
+
+// breakAskMax is how many windows at one break are asked again without a
+// language: each is another piece of sound for the server.
+const breakAskMax = 4
 
 // unconfirmedBetween counts the lines after last and before first (the last
 // line heard at the earlier shift and the first at the later) that no

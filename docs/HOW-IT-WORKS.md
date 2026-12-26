@@ -291,7 +291,7 @@ heard no speech at all: the shift could change anywhere among them. The same goe
 a scene in another language. When the pieces that heard words, but none of the
 lines, hold five or more of them together, the one with the most is sent once
 more without the audio track's language to find that out, and another one only
-when that leaves it open. A line Whisper didn't
+when that leaves it open, four at most. A line Whisper didn't
 make out can still be left out, if it falls inside a stretch where the
 subtitle has more than the video.
 
@@ -468,8 +468,9 @@ A subtitle doesn't fit the speech when:
   Before it says so, the plugin sends two of those pieces (or the only one)
   again without the language of the audio track, and the others only when that
   leaves it open. A song in another language would otherwise come back as words
-  in the film's. Croatian, Serbian and Bosnian, both kinds of Norwegian, and
-  Indonesian and Malay count as one here, since Whisper mixes them up.
+  in the film's. Croatian, Serbian and Bosnian, both kinds of Norwegian,
+  Indonesian and Malay, and Hindi and Urdu count as one here, since Whisper
+  mixes them up.
 - **it is too sparse:** all its lines hold under a quarter as many words
   as were heard. A subtitle HolyArrs marks as forced is never checked this
   way, or any other way here.
@@ -730,7 +731,7 @@ Downloads and History, and can be moved from there. It shows:
   is under 70, lowest first: the 20 lowest, and **Show all** for up to 100.
   It leaves out checks that failed and subtitles turned down or written again
   since, and those without a score: too little speech was heard, or an older
-  version of the plugin (up to 2.1.4) found that it hardly matched, which
+  version of the plugin (up to 2.1.5) found that it hardly matched, which
   counts only once it is checked again. One that HolyArrs replaced or
   removed leaves the list the next time the plugin reads its title, such as
   when HolyArrs saves another. Each
