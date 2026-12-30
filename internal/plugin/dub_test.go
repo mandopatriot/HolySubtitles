@@ -238,7 +238,7 @@ func TestOriginalByVoiceNotSent(t *testing.T) {
 		want  error
 		calls int
 	}{
-		"a piece of the dub is lost":      {lost: 4, want: errCutOff, calls: 12},
+		"the dub's first piece is lost":   {lost: 1, want: errCutOff, calls: 12},
 		"a piece of the original is lost": {lost: 14, want: errCutOff, calls: 14},
 		"check only":                      {only: true, calls: 16},
 	} {

@@ -35,6 +35,11 @@ const (
 	// featurePathWindow is what GET /status lists under features when the
 	// server can read one window of a file.
 	featurePathWindow = "path_window"
+	// featureCentre is there when the server listens to a surround track's
+	// centre channel alone (HolyWhisper from 2.3 on, unless it's turned off).
+	featureCentre = "center_channel"
+	// centreWait is how long a search waits for that.
+	centreWait = 3 * time.Second
 	// librarySkipMax is how many files are remembered as uploaded; past it
 	// they are asked for again.
 	librarySkipMax = 1000
@@ -309,6 +314,13 @@ func (w *Whisper) readsPaths(ctx context.Context) bool {
 		w.logf("%s", say)
 	}
 	return l.ok
+}
+
+// centreAlone says whether the server listens to the centre channel alone. No
+// answer counts as no.
+func (w *Whisper) centreAlone(ctx context.Context) bool {
+	var features []string
+	return w.getStatus(ctx, centreWait, "features", &features) == nil && slices.Contains(features, featureCentre)
 }
 
 // pathWindow is one window of a video for the server to read itself.

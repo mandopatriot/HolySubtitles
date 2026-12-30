@@ -405,6 +405,24 @@ func TestScoreOneFalseMatch(t *testing.T) {
 	}
 }
 
+// Windows with one or two matched lines don't make a score by themselves, however
+// they agree. With three sound ones beside them they count as before.
+func TestScoreThinWindows(t *testing.T) {
+	for _, c := range []struct {
+		anchors []int
+		scored  bool
+	}{{[]int{2, 1, 2, 1, 1}, false}, {[]int{11, 4, 1, 1}, false}, {[]int{3, 3, 3, 1, 2}, true}, {[]int{0, 0, 0, 0}, true}} {
+		rep := scoreRep("words", repeat(len(c.anchors), 1100)...)
+		for i, n := range c.anchors {
+			rep.Windows[i].Anchors = n
+		}
+		s, plain := scoreSync(rep), scoreSync(scoreRep("words", repeat(len(c.anchors), 1100)...))
+		if got := s.Sure != "none"; got != c.scored || got && s.Score != plain.Score {
+			t.Errorf("%v: %+v", c.anchors, s)
+		}
+	}
+}
+
 // 2.1.5 (version 4) scored a good Japanese subtitle with tags on each line 0,
 // or a Chinese one with English under it. The report doesn't say which it was.
 func TestRescoreUnspaced(t *testing.T) {

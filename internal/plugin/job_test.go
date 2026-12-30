@@ -156,8 +156,16 @@ type fakeTitle struct {
 	// files are listed after file 70.
 	filesFail bool
 	extra     []FileView
+	// before are rows of file 70 besides row.
+	before []SubRow
+	// video is file 70's path when it isn't Film/Film.mkv.
+	video string
 	// syncing, when set, runs before a sync is answered.
 	syncing func()
+	// turningDown, when set, runs before a turn-down is answered.
+	turningDown func()
+	// other are the changes asked for of any subtitle but 700.
+	other []string
 }
 
 func (ft *fakeTitle) server(t *testing.T) *HolyArrs {
@@ -183,7 +191,7 @@ func (ft *fakeTitle) server(t *testing.T) *HolyArrs {
 			http.Error(w, `{"error":"busy"}`, http.StatusServiceUnavailable)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/7/subtitles":
 			ft.gets.Add(1)
-			json.NewEncoder(w).Encode(map[string]any{"files": append([]FileView{{FileID: 70, ItemID: 77, VersionLabel: ft.version, RelativePath: "Film/Film.mkv", Subtitles: []SubRow{ft.row}}}, ft.extra...)})
+			json.NewEncoder(w).Encode(map[string]any{"files": append([]FileView{{FileID: 70, ItemID: 77, VersionLabel: ft.version, RelativePath: cmp.Or(ft.video, "Film/Film.mkv"), Subtitles: append([]SubRow{ft.row}, ft.before...)}}, ft.extra...)})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/7/episodes" && ft.kind == "show":
 			json.NewEncoder(w).Encode(map[string]any{"episodes": ft.episodes})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/subtitles/700/sync":
@@ -210,8 +218,14 @@ func (ft *fakeTitle) server(t *testing.T) *HolyArrs {
 			}
 			b, _ := io.ReadAll(r.Body)
 			ft.turnDowns = append(ft.turnDowns, string(b))
+			if ft.turningDown != nil {
+				ft.turningDown()
+			}
 			w.WriteHeader(http.StatusNoContent)
 		default:
+			if r.Method != http.MethodGet {
+				ft.other = append(ft.other, r.URL.Path)
+			}
 			http.Error(w, `{"error":"no such route"}`, http.StatusNotFound)
 		}
 	}))
@@ -505,9 +519,11 @@ func TestCheckInSyncButForAPart(t *testing.T) {
 		cues []Cue
 		av   *fakeAV
 		why  string
+		n    int // pieces that heard a part no sync can move, and how far off
+		ms   int64
 	}{
-		{"late from the last window on", late, lateAV, "window 12, at an end of the subtitle, heard its lines -"},
-		{"over 10 minutes late after a gap", far, cutAV(far, place, true, 51), "5 windows, the first window 8, heard its lines -"},
+		{"late from the last window on", late, lateAV, "window 12, at an end of the subtitle, heard its lines -", 0, 0},
+		{"over 10 minutes late after a gap", far, cutAV(far, place, true, 51), "5 windows, the first window 8, heard its lines -", 5, -720_000},
 	} {
 		r := newRig(t, c.av, c.cues)
 		out := &syncOutcome{}
@@ -518,6 +534,9 @@ func TestCheckInSyncButForAPart(t *testing.T) {
 		}
 		if s := scoreSync(out.Report); !out.Report.PartOff || s.Score != scorePartOffMost || s.Sure != "high" {
 			t.Errorf("%s: part off %v, scores %d, sure %s", c.name, out.Report.PartOff, s.Score, s.Sure)
+		}
+		if rep := out.Report; rep.PartPieces != c.n || abs64(rep.PartMs-c.ms) > 300 {
+			t.Errorf("%s: %d pieces heard a part %d ms off", c.name, rep.PartPieces, rep.PartMs)
 		}
 	}
 }
@@ -701,6 +720,84 @@ func TestCheckUntaggedTrackLanguage(t *testing.T) {
 		}
 		r.syncBody(t)
 	}
+}
+
+// Whisper is sure of Serbian in the first four pieces of a Croatian film
+// without a tag. Told that, it would name it for the rest too, and the words of
+// a Croatian subtitle would never be compared, now or from the kept pieces.
+func TestCheckUntaggedCloseLanguage(t *testing.T) {
+	for _, before := range []bool{false, true} { // a Serbian subtitle was checked first
+		cues := film(26, filmMs)
+		av := newFakeAV(cues, 1, 2500)
+		av.tracks[0].Language = "und"
+		for i, st := range media.WindowStarts(filmMs) {
+			w := av.heard[st]
+			w.Language = []string{"sr", "hr", "hr"}[i%3]
+			av.heard[st] = w
+		}
+		r := newRig(t, av, cues)
+		r.k.asr = tellingAV{av}
+		n := 0
+		if before {
+			c := r.c
+			c.Language, c.SubtitleID = "sr", c.SubtitleID+1
+			r.k.checkOnly = true
+			_ = r.k.check(context.Background(), c, r.loc)
+			if n = len(av.langs); !openFirst(av.langs, 4, "sr") {
+				t.Errorf("a Serbian subtitle: sent with %q, want the first 4 without a language", av.langs)
+			}
+			r.k.checkOnly = false
+		}
+		r.c.Language = "hr"
+		out := &syncOutcome{}
+		if err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc); err != nil {
+			t.Fatalf("after a Serbian one %t: %v", before, err)
+		}
+		if langs := av.langs[n:]; !openFirst(langs, media.Windows, "") {
+			t.Errorf("after a Serbian one %t: sent with %q, want all without a language", before, langs)
+		}
+		if rep := out.Report; rep == nil || rep.ByVoice {
+			t.Errorf("after a Serbian one %t: not checked by its words: %+v", before, rep)
+		}
+		r.syncBody(t)
+	}
+}
+
+// The other way round. For the Croatian subtitle nothing was told, so four pieces
+// say Serbian and eight Croatian. By those a Serbian subtitle would be compared
+// with four only, and no fix would come. So the film is heard for it.
+func TestCheckUntaggedAfterCloseLanguage(t *testing.T) {
+	cues := film(26, filmMs)
+	av := newFakeAV(cues, 1, 2500)
+	av.tracks[0].Language = "und"
+	for i, st := range media.WindowStarts(filmMs) {
+		w := av.heard[st]
+		w.Language = []string{"sr", "hr", "hr"}[i%3]
+		av.heard[st] = w
+	}
+	r := newRig(t, av, cues)
+	r.k.asr = tellingAV{av}
+	r.c.Language, r.k.checkOnly = "hr", true
+	if _, n := r.checked(t); n != media.Windows {
+		t.Fatalf("the Croatian one: %d pieces", n)
+	}
+	r.c.Language, r.k.checkOnly = "sr", false
+	out, _ := r.checked(t)
+	if langs := av.langs[media.Windows:]; !openFirst(langs, 4, "sr") || out.kept {
+		t.Errorf("the Serbian one: sent with %q, want the first 4 without a language", langs)
+	}
+	if !out.Synced || abs64(out.Fix.OffsetMS-2500) > 100 {
+		t.Errorf("the Serbian one: synced %v by %+v, want 2500 ms", out.Synced, out.Fix)
+	}
+}
+
+// tellingAV answers in the language it is told, as a server does.
+type tellingAV struct{ *fakeAV }
+
+func (a tellingAV) Transcribe(ctx context.Context, path, lang string) (Transcript, error) {
+	tr, err := a.fakeAV.Transcribe(ctx, path, lang)
+	tr.Language = cmp.Or(lang, tr.Language)
+	return tr, err
 }
 
 // twoLangs is a film with some pieces in French. The server says so as long as
@@ -1251,12 +1348,38 @@ func TestCheckOddEnd(t *testing.T) {
 	}
 }
 
+// twoCutsRig is a 30 minute episode whose shift changes at the two cuts (video
+// ms), so that its lines are off by offs, one after the other.
+func twoCutsRig(t *testing.T, cuts [2]int64, offs [3]int64) *checkRig {
+	t.Helper()
+	const length = 30 * 60_000
+	cues := film(48, length)
+	var from [2]int64 // the first line of the second part and the third
+	for i, cut := range cuts {
+		m := slices.IndexFunc(cues, func(q Cue) bool { return q.StartMs+offs[i] >= cut })
+		sceneGap(cues, m, max(0, offs[i]-offs[i+1]))
+		from[i] = cues[m].StartMs
+	}
+	av := cutAV(cues, func(ms int64) (float64, bool) {
+		switch {
+		case ms < from[0]:
+			ms += offs[0]
+		case ms < from[1]:
+			ms += offs[1]
+		default:
+			ms += offs[2]
+		}
+		return float64(ms), ms < length
+	}, true, 48)
+	av.dur = length
+	return newRig(t, av, cues)
+}
+
 // In a 30 minute episode the last two windows, or the first two, can each
 // hear a shift of their own, with no room for another between them. Each is
 // alone, so both are noise to the fit, but the one further in says its lines
 // are right.
 func TestCheckTwoOddWindowsAtAnEnd(t *testing.T) {
-	const length = 30 * 60_000
 	for _, c := range []struct {
 		name      string
 		cuts      [2]int64 // where the shift changes, video ms
@@ -1268,26 +1391,7 @@ func TestCheckTwoOddWindowsAtAnEnd(t *testing.T) {
 		{"the second is right", [2]int64{172_000, 300_000}, [3]int64{-20_000, 0, -2500}, false, "window 2,"},
 		{"neither is right", [2]int64{1_310_000, 1_447_000}, [3]int64{2500, 9000, 20_000}, true, ""},
 	} {
-		cues := film(48, length)
-		var from [2]int64 // the first line of the second part and the third
-		for i, cut := range c.cuts {
-			m := slices.IndexFunc(cues, func(q Cue) bool { return q.StartMs+c.offs[i] >= cut })
-			sceneGap(cues, m, max(0, c.offs[i]-c.offs[i+1]))
-			from[i] = cues[m].StartMs
-		}
-		av := cutAV(cues, func(ms int64) (float64, bool) {
-			switch {
-			case ms < from[0]:
-				ms += c.offs[0]
-			case ms < from[1]:
-				ms += c.offs[1]
-			default:
-				ms += c.offs[2]
-			}
-			return float64(ms), ms < length
-		}, true, 48)
-		av.dur = length
-		r := newRig(t, av, cues)
+		r := twoCutsRig(t, c.cuts, c.offs)
 		err := r.run()
 		if c.sync {
 			if err != nil || len(r.ft.syncs) != 1 {

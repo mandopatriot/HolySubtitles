@@ -12,6 +12,7 @@ subtitle made for another cut needs.
 - [Subtitles written from the audio](#subtitles-written-from-the-audio)
 - [Sync](#sync)
   - [Little speech](#little-speech)
+  - [An odd speed](#an-odd-speed)
   - [Another cut](#another-cut)
   - [When a sync is tried again](#when-a-sync-is-tried-again)
   - [Timing: words or phrases](#timing-words-or-phrases)
@@ -85,6 +86,14 @@ and the site's **Downloads a day** caps how many subtitles it writes.
   channels. When the file marks exactly one track as default, mono and stereo
   ones beside it are left out first, since they are often commentaries nothing
   else gives away. When that one is mono or stereo itself, it is the one used.
+  Where that leaves a mono or stereo track, a surround one (5.0 or more) with
+  the same language tag is taken instead, but only when the server says it
+  listens to the centre channel alone, where films have their dialogue.
+  HolyWhisper says so from 2.3 on (`center_channel` under `features` in its
+  `GET /status`). The track has to be lossy and at most about 2.2 Mb/s, and
+  E-AC-3 and DTS tracks have to state their bitrate. The upload is then larger,
+  mostly about 3 times and up to 8. A subtitle already written keeps the track
+  it was written from.
   Pieces stop at 64 MiB, so a track over about 4.5 Mb/s, as some lossless ones
   are, is sent in shorter pieces.
 - **How its lines are made.** The SRT is built from Whisper's timed segments
@@ -199,6 +208,46 @@ alone.
 That is rare: of 47 films and episodes in testing it concerned one film.
 Such a check takes up to a third longer.
 
+### An odd speed
+
+Now and then a subtitle runs evenly too slowly or too fast by a share that no
+usual frame rate explains, such as 9.6 %. An hour in, its lines are minutes
+away. The plugin finds the speed from lines that were heard word for word and
+puts it right with one change. The log says, for example, "ran 9.6 % too
+slowly", and so do the status page and the report. HolyArrs keeps the original
+and can undo this like any other sync. Its History shows it as a change of the
+frame rate, such as "100 to 109.6 fps". With **Check only** nothing is changed.
+
+This needs word timings, a subtitle in Latin letters, and all of the following:
+
+- The change is from 4 % to about 15 %. A smaller one looks like a row of small
+  cuts, and a larger one isn't tried.
+- One even speed explains at least 80 % of the lines heard word for word, and
+  three times as many as any single shift or usual frame rate.
+- Six pieces hear it, and none of them disagrees.
+- After the change, five or more pieces, and 70 % of those that count, lie
+  within half a second, and they reach far enough towards the start and the
+  end.
+
+At that speed the subtitle is judged like any other. One that
+[doesn't fit the speech](#subtitles-that-dont-fit-the-speech), because it ends
+early or holds too few lines, isn't synced.
+
+If only pieces are missing, the plugin listens to up to six more, once. If the
+server doesn't answer for one of them, that piece counts as missing.
+
+So it doesn't find every odd speed: not one under 4 % or over about 15 %, not in
+a film with too few pieces to go by, and not when a piece disagrees. When one
+speed explains 80 % of those lines but something else is missing, the subtitle
+may still be a good one that only runs at another speed. The plugin then never
+turns it down, by itself or from the refresh list. Of 1,480 made-up ones it put
+57 % right without further pieces, and of 77 that lacked only pieces it put 44
+right with them. It never changed the speed of a subtitle that had none, in
+2,812 checks, and none ended more than half a second from where its original had
+it. What it doesn't find is checked as usual, and mostly left alone. All of this
+was measured on English subtitles of films of 76 minutes or more, not on short
+episodes.
+
 ### Another cut
 
 A subtitle can be made for another cut of the video, such as the extended
@@ -286,7 +335,7 @@ taken. One odd piece between pieces that agree on a frame rate doesn't make
 it breaks either, unless the breaks are heard closer. Small, even steps
 across three or more parts that one straight line would explain are a steady
 drift from a frame rate the plugin doesn't try, not breaks, and are left
-alone.
+alone, unless it is [an odd speed](#an-odd-speed), from 4 % to about 15 %.
 
 To find where the shift changes, it listens to more pieces between the two
 and halves the stretch each time. It goes on until the pieces have heard the
@@ -401,6 +450,27 @@ A subtitle that was checked and left alone is not tried again. A video
 renamed in HolyArrs while its sync waits is still checked, under its new name.
 HolyArrs takes 600 calls a minute from a plugin; a sync that meets that limit
 waits for the next minute and goes on.
+
+### Heard once a day
+
+The plugin keeps what it heard in the usual pieces of the last 50 videos for a
+day. The next check of the same video goes by that and sends only what it needs
+beyond them, such as the pieces that place a break. That spares your server the
+most when one subtitle comes after another for the same video, after
+a turn-down or an upgrade, and when you check with **Check only** on first and
+sync afterwards.
+
+It needs the same video file, track and Whisper server, the same language told
+to the server, and an answer for every piece. No server says which Whisper model
+it runs. So when the same subtitle gets the same kind of check again, the video
+is heard anew, in case you changed the model. One checked by [the voice
+alone](#subtitles-without-audio-in-their-language) isn't: it goes by what is
+kept, as long as that is there. A subtitle that was synced is
+another file, though: checked again within the day, it goes by what was heard
+before. The plugin never turns a subtitle down on its own by that alone: the
+video is heard anew first. The refresh list doesn't either, and asks you to
+check the title again. With **Sync jobs at once** over 1 a video's pieces can
+still be sent twice.
 
 ### Timing: words or phrases
 
@@ -533,7 +603,8 @@ Such a subtitle is not synced. The log and the status page say why, with
 the numbers. With **Turn down subtitles that don't fit the speech** on,
 HolyArrs can turn it down and look for another, which can be one written from
 the audio. [Settings](SETTINGS.md#turn-down-subtitles-that-dont-fit-the-speech)
-says which ones.
+says which ones, and never one that might just run at [another
+speed](#an-odd-speed).
 
 The check runs on the subtitles a sync checks (see below). Checks that
 start on their own skip a subtitle trusted by its score; **Check these
@@ -624,14 +695,11 @@ instead, as it may be in the subtitle's language.
   before a fix. For someone who adds Dutch subtitles to English films that is
   every film. It is part of **Line up saved subtitles** and has no switch of its
   own.
-- **What isn't sent twice.** The plugin keeps what it heard in the usual pieces
-  of the last 50 videos for a day. A second such subtitle of the same video uses
-  that. So does a Dutch one saved after the English one of an English film, if
-  that one was checked and not trusted by its score. It needs the same video
-  file, track and Whisper server, a language tag on the track, and an answer for
-  every piece. A subtitle in the language the title was made in is heard on its
-  own. With **Sync jobs at once** over 1 a video's pieces can still be
-  sent twice.
+- **What isn't sent twice.** A second such subtitle of the same video uses
+  [what was heard for the first](#heard-once-a-day). So does a Dutch one saved
+  after the English one of an English film, if that one was checked and not
+  trusted by its score. A subtitle in the language the title was made in is
+  heard on its own.
 - **No score.** It gets no fit score and is never turned down. Whether it is the
   right text can't be told.
 - **Before a fix.** One second or more off, or at another frame rate, the plugin
@@ -689,6 +757,17 @@ subtitle alone rather than guess.
   would keep the translation for good. The status page says how far off it
   is. To keep it, re-time it yourself with HolyArrs's Sync fix. One that an
   earlier version synced stays as it is.
+- When two videos of a title have the same subtitle file, as `Film.mkv` and
+  `Film.mp4` share `Film.en.srt`, a sync changes it for both. So it's only made
+  when both are as long, within a second, as two copies of one cut are.
+  Otherwise, or when the plugin can't read how long the other one is, as with an
+  AVI, the subtitle is checked and reported but not synced. An MP4 beside an MKV
+  can be read that far.
+  An HD and a 4K copy in a Library folder each have files of their own there, so
+  one doesn't hold back the other, also when only their subtitles have the same
+  name. Two videos with the same path and name are both left alone, since
+  HolyArrs doesn't say which is which: see `two copies at the same path` under
+  [Sync results](TROUBLESHOOTING.md#sync-results).
 - Shows scoring at or above 96, and movies at or above 97 (86 for scores
   HolyArrs saved before 1.4.0), are trusted and skipped (all three can be
   changed; see [Score thresholds](SETTINGS.md#score-thresholds)).
@@ -728,14 +807,16 @@ subtitle alone rather than guess.
   matches Serbian in its Cyrillic one: HolyArrs calls both Serbian, and
   Whisper answers in either. Reports show Serbian in Latin letters.
 - The audio track in the subtitle's language is used, the smallest if
-  there are more (chosen as for [writing](#subtitles-written-from-the-audio)),
+  there are more (chosen as for [writing](#subtitles-written-from-the-audio),
+  but a mono or stereo one is kept, as a check needs no centre channel),
   leaving out commentary and audio description tracks. Its language is sent
   to the server. If no track is tagged with that language, an untagged one
   is used, and the language Whisper hears decides whether the subtitle is
   checked by its words or [by the voice](#subtitles-without-audio-in-their-language).
   Every third piece is heard first then. Once 4 pieces agree on the language
   and none has named another, the rest are sent with it, which is quicker for
-  some servers. The pieces that look for the place where the shift changes are
+  some servers. One that Whisper easily takes for the subtitle's, such as Serbian
+  for a Croatian subtitle, isn't sent. The pieces that look for the place where the shift changes are
   sent without it all the same.
 
 ## When the Whisper server is away
@@ -904,7 +985,13 @@ several, or else by the video's file name. A title with one Version never
 shows its name ("Main" tells nothing apart). Recent syncs on the status
 page and each report are named the same way, such as
 `Night Ferry · S01E04 · Undertow`, from the same HolyArrs routes; each
-title's names are kept 10 minutes. A subtitle that can't be
+title's names are kept 10 minutes. A film's name also says which cut it is, such as `Director's Cut`
+or `Extended`, when the video's file name does: in an `{edition-...}` tag, or
+in the usual words after the year in brackets. For an episode only the tag counts, as an
+episode can be called "The Final Cut". The plugin doesn't check whether the file name is right. The title page shows the cut only when the title has
+several videos. When HolyArrs doesn't know the video, as after
+another file replaced it, and you approved another folder of that kind, the name ends
+with the folder, such as `more_shows`. A subtitle that can't be
 checked has no **Check** button and a tag saying why: HolyArrs didn't
 save it, its timing was already changed, or it was written from the
 audio. One that is already queued, or was queued from the page in the
@@ -966,8 +1053,9 @@ Downloads and History, and can be moved from there. It shows:
   2.1.5) found to hardly match has none until it is checked again. One that
   HolyArrs replaced or removed leaves the list the next time the plugin reads
   its title, such as when HolyArrs saves another. Each
-  shows the picture's size, such as 1080p or 2160p, when the subtitle's file
-  name has it, its language, who made it (from a site, machine-made, chosen by
+  shows the name of its Version when the title had several at its last check, such as
+  an HD and a 4K copy, unless its name already says it, the picture's size, such as 1080p or 2160p, when the
+  subtitle's file name has it, its language, who made it (from a site, machine-made, chosen by
   hand, or written from the audio), HolyArrs's own score when it has one,
   how sure the fit score is, what took off the most points, and, on
   HolyArrs 1.4.0 and newer, **Report**. A subtitle checked more than once
@@ -981,12 +1069,12 @@ Downloads and History, and can be moved from there. It shows:
   piece still was after the sync, the numbers it decided by, and, with
   word timings, the furthest 50 lines still more than 0.3 s early or late
   (with up to 70 characters of each one's text). With phrase timings only
-  pieces are measured. It keeps the newest 500, one per subtitle and those
-  of written subtitles included, and an
+  pieces are measured. It keeps one per subtitle, the newest 2,000 and as
+  many of written ones, usually 2 to 10 KB each, and an
   index of their scores (about 300 bytes each) for the list. **Heard in the
   last day** is what Whisper heard in the usual pieces of the last 50 videos,
-  words included, usually 50 to 130 KB each, for [subtitles without audio in
-  their language](#subtitles-without-audio-in-their-language). A part, or
+  words included, usually 50 to 130 KB each, for [the next check of the same
+  video](#heard-once-a-day). A part, or
   the whole folder, with over 5,000 files and folders shows as "at least",
   since the page stops counting there.
 
@@ -1127,8 +1215,8 @@ How sure the score is shows beside it and is never folded in. It is
 **sure** with 8 or more windows heard in the language and lines matched in
 6 or more, and **check again** with fewer. (For one that doesn't match the
 speech, where few lines can match, the 8 windows are enough.) With under 4
-windows heard, or lines matched in under 3 (another episode can share a
-song), there is
+windows heard, or three or more lines matched in under 3 of them (another
+episode can share a song, and single lines can match by chance), there is
 no score: a film with little speech isn't a bad subtitle, only one that
 can't be judged. Windows that disagree lower the score, not the sureness:
 a subtitle made for another frame rate disagrees with itself for sure.
@@ -1157,9 +1245,12 @@ leave as they are, for a reason below. Before acting the plugin asks HolyArrs fo
 the title's subtitles. It goes ahead only if the subtitle is still there, is the one
 it checked (or that check's sync), and is the kind the button is for. The
 file must also still hold what it held then, so a subtitle you repaired or
-replaced by hand stays. A subtitle checked by an older version, which
-didn't note that, has to be checked again first; one the plugin wrote goes
-by the file's time instead, as those are never checked.
+replaced by hand stays. So does one whose video is another one since, as it may
+fit that one, one from a site that another video of the title uses too, and one
+that might just run at [another speed](#an-odd-speed). A subtitle checked by an older
+version, which didn't note all that, has to be checked again first; one the plugin
+wrote goes by the file's time instead, as those are never checked. **Write again**
+also takes one that two videos use: neither has it until the new one is written.
 Otherwise it says why and leaves the subtitle as it is. Pressed once more
 for the same subtitle, such as on a page opened before, it says that it was
 already turned down. **Write again**

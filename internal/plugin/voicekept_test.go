@@ -3,7 +3,10 @@ package plugin
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +76,31 @@ func TestHeardVideoReplacedMeanwhile(t *testing.T) {
 		r.noSync(t)
 		if n := r.av.calls - 12; n != 12 || err == nil || !strings.Contains(err.Error(), "in step") {
 			t.Errorf("%d ms, the new copy: %v after %d pieces of it, want 12 and in step", dur, err, n)
+		}
+	}
+}
+
+// The better copy comes while the last usual piece is heard. Nothing is synced or
+// turned down by what the old copy says, and the check is tried again.
+func TestVideoReplacedBeforeTheEnd(t *testing.T) {
+	for name, sub := range map[string]func([]Cue) []Cue{"a sync": unchangedCues, "a turn-down": halfway} {
+		r := misfitRig(t, sub)
+		r.k.turnDown = true
+		r.av.onCall = func(n int) error {
+			if n != 12 {
+				return nil
+			}
+			return os.WriteFile(r.loc.Video, []byte("a better copy"), 0o644)
+		}
+		out := &syncOutcome{}
+		err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc)
+		if !errors.Is(err, errCutOff) || !strings.Contains(err.Error(), "the video changed") || out.Synced || out.Misfit || len(r.turnDowns()) != 0 {
+			t.Errorf("%s: %v, %+v", name, err, out)
+		}
+		r.noSync(t)
+		r.av.onCall = nil
+		if out, _ := r.checked(t); out.Synced == out.TurnedDown {
+			t.Errorf("%s, tried again: %+v", name, out)
 		}
 	}
 }
@@ -190,5 +218,205 @@ func TestAgreedLangAnyLanguage(t *testing.T) {
 		if got := agreedLang([]WindowText{in("en"), in(other), in("en"), in("en"), in("en")}); got != "" {
 			t.Errorf("four pieces in English and one in %q: told %q, want nothing", other, got)
 		}
+	}
+}
+
+// checked is one check's outcome and the pieces it sent.
+func (r *checkRig) checked(t *testing.T) (*syncOutcome, int) {
+	t.Helper()
+	out, before := &syncOutcome{}, r.av.calls
+	if err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc); err != nil && !errors.Is(err, errRule) {
+		t.Fatal(err)
+	}
+	return out, r.av.calls - before
+}
+
+// The next check of the words in a subtitle of the same video, or a sync after
+// a look, goes by the pieces heard for the one before, and ends as it does when
+// the video is heard. The same check made again hears it anew.
+func TestHeardForWords(t *testing.T) {
+	cues := film(21, filmMs)
+	for name, tag := range map[string]string{"a tagged track": "eng", "one without a tag": ""} {
+		rig := func(off float64) *checkRig {
+			r := newRig(t, newFakeAV(cues, 1, off), cues)
+			r.av.tracks[0].Language = tag
+			return r
+		}
+		fresh, usual := rig(-600).checked(t)
+		if !fresh.Synced || usual != 12 || fresh.kept {
+			t.Fatalf("%s, heard: synced %v after %d pieces", name, fresh.Synced, usual)
+		}
+		r := rig(-600)
+		r.k.checkOnly = true
+		for _, again := range []string{"the first look", "the same look again"} {
+			if out, n := r.checked(t); n != 12 || out.kept || !out.CheckOnly {
+				t.Errorf("%s, %s: %d pieces, want 12", name, again, n)
+			}
+		}
+		r.k.checkOnly = false
+		out, n := r.checked(t)
+		if n != 0 || !out.kept || !out.Synced || !reflect.DeepEqual(out.Fix, fresh.Fix) || !reflect.DeepEqual(out.Report, asKept(fresh.Report)) {
+			t.Errorf("%s, the sync after it: %d pieces, %+v, want none and %+v", name, n, out.Fix, fresh.Fix)
+		}
+
+		// Another subtitle of the video, then the first one again.
+		r = rig(0)
+		r.checked(t)
+		was, err := os.ReadFile(r.loc.Sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeSRT(t, r.loc.Sub, movedFrom(cues, 0, 1500))
+		if out, n := r.checked(t); n != 0 || !out.Synced || abs64(out.Fix.OffsetMS+1500) > 100 {
+			t.Errorf("%s, another subtitle: %d pieces, synced %v by %+v", name, n, out.Synced, out.Fix)
+		}
+		if err := os.WriteFile(r.loc.Sub, was, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, n := r.checked(t); n != 12 {
+			t.Errorf("%s, the first subtitle again: %d pieces, want 12", name, n)
+		}
+	}
+}
+
+// asKept is rep as a check by kept pieces has it.
+func asKept(rep *syncReport) *syncReport {
+	r := *rep
+	r.Kept = true
+	return &r
+}
+
+// The refresh list doesn't turn a subtitle down by a report of kept pieces, and
+// asks for another check. That one has to hear the video, also when several
+// subtitles of it are checked in turn, and when the only track has another
+// language's tag than what is said in it.
+func TestHeardAgainAfterKept(t *testing.T) {
+	for _, tag := range []string{"eng", "", "jpn"} {
+		r := newRig(t, newFakeAV(film(5, filmMs), 1, 0), film(21, filmMs))
+		r.av.tracks[0].Language, r.c.Fetched = tag, true
+		round := func() (kept []bool) {
+			for ms := range int64(3) { // three subtitles of the video, none of what is said in it
+				writeSRT(t, r.loc.Sub, movedFrom(film(21, filmMs), 0, 40*ms))
+				out, n := r.checked(t)
+				if out.Report == nil || out.Report.Kept != (n == 0) || out.Misfit != (tag != "jpn") || out.TurnedDown {
+					t.Fatalf("tag %q: %d pieces, %+v", tag, n, out)
+				}
+				kept = append(kept, out.Report.Kept)
+			}
+			return kept
+		}
+		if kept := round(); !slices.Equal(kept, []bool{false, true, true}) {
+			t.Errorf("tag %q, at first: by kept ones %v", tag, kept)
+		}
+		again := round()
+		if tag == "jpn" { // the first was only heard for its voice so far
+			again = round()
+		}
+		if slices.Contains(again, true) {
+			t.Errorf("tag %q, checked again: by kept ones %v", tag, again)
+		}
+	}
+}
+
+// A check by kept pieces that was cut off goes by them again.
+func TestHeardKeptAfterCutOff(t *testing.T) {
+	cues := film(21, filmMs)
+	r := newRig(t, newFakeAV(cues, 1, 0), cues)
+	r.k.checkOnly = true
+	r.checked(t)
+	writeSRT(t, r.loc.Sub, movedFrom(cues, 0.5, 4000)) // a break needs further pieces
+	r.av.onCall = func(int) error { return errASRLost }
+	if err := r.run(); !errors.Is(err, errCutOff) {
+		t.Fatalf("cut off: %v", err)
+	}
+	r.av.onCall = nil
+	if out, n := r.checked(t); !out.kept || n >= 12 || !out.CheckOnly {
+		t.Errorf("the next try: %d pieces, %+v", n, out)
+	}
+	if out, _ := r.checked(t); out.kept {
+		t.Error("checked again after it ended: by kept ones")
+	}
+}
+
+// The server heard another film's words, as with a broken model, and a look
+// kept them. No subtitle is turned down by them, or said to be: the video is heard
+// for it first, and what that hears decides. Nothing does while the server is
+// away, and the next try doesn't go by the kept ones either.
+func TestHeardNeverTurnsDown(t *testing.T) {
+	for _, c := range []struct {
+		name              string
+		still, look, away bool // still heard so; Check only; the server is away at first
+	}{{name: "heard right by now"}, {name: "a look, heard right by now", look: true}, {name: "still heard so", still: true}, {name: "a look, still heard so", still: true, look: true}, {name: "the server away, then heard right", away: true}} {
+		r := misfitRig(t, unchangedCues)
+		r.k.turnDown = true
+		right := r.av.heard
+		r.av.heard = newFakeAV(film(5, filmMs), 1, 2500).heard
+		r.k.checkOnly = true
+		if out, _ := r.checked(t); !out.WouldTurnDown || out.kept {
+			t.Fatalf("%s: the first: %+v", c.name, out)
+		}
+		if !c.still {
+			r.av.heard = right
+		}
+		writeSRT(t, r.loc.Sub, movedFrom(film(21, filmMs), 0, 40)) // the next one HolyArrs fetched
+		r.k.checkOnly = c.look
+		if c.away {
+			r.av.onCall = func(int) error { return errASRLost }
+			out, before := &syncOutcome{}, r.av.calls
+			if err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc); !errors.Is(err, errCutOff) || r.av.calls == before || out.Misfit || out.WouldTurnDown || len(r.turnDowns()) != 0 {
+				t.Errorf("%s: %v after %d pieces, %+v", c.name, err, r.av.calls-before, out)
+			}
+			r.av.onCall = nil
+		}
+		out, n := r.checked(t)
+		if n < 12 || out.kept || out.Misfit != c.still {
+			t.Errorf("%s: %d pieces, by kept ones %v, misfit %v", c.name, n, out.kept, out.Misfit)
+		}
+		if down := len(r.turnDowns()); down != map[bool]int{true: 1}[c.still && !c.look] || out.WouldTurnDown != (c.still && c.look) || out.Synced != (!c.still && !c.look) {
+			t.Errorf("%s: turned down %d times, %+v", c.name, down, out)
+		}
+	}
+}
+
+// A use doesn't make the kept pieces younger.
+func TestHeardStaysADay(t *testing.T) {
+	r := newRig(t, newFakeAV(film(21, filmMs), 1, 0), film(21, filmMs))
+	r.k.checkOnly = true
+	r.checked(t)
+	at := time.Now().Add(time.Hour - heardVideosFor)
+	for _, p := range r.kept(t) {
+		if err := os.Chtimes(p, time.Time{}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.k.checkOnly = false
+	if _, n := r.checked(t); n != 0 {
+		t.Fatalf("%d pieces, want none", n)
+	}
+	for _, p := range r.kept(t) {
+		if fi, err := os.Stat(p); err != nil || fi.ModTime().Sub(at).Abs() > time.Second {
+			t.Errorf("used an hour before its end, it is from %v: %v", fi.ModTime(), err)
+		}
+	}
+}
+
+// A piece where the track has no audio is that for the next check too, not one
+// where nothing was said.
+func TestHeardNoAudioKept(t *testing.T) {
+	cues := film(39, filmMs)
+	rig := func() *checkRig {
+		r := newRig(t, newFakeAV(cues, 1, 2500), cues)
+		r.k.open = func(string) (video, io.Closer, error) {
+			return endsEarly{r.av, media.WindowStarts(filmMs)[9]}, io.NopCloser(nil), nil
+		}
+		return r
+	}
+	fresh, _ := rig().checked(t)
+	r := rig()
+	r.k.checkOnly = true
+	r.checked(t)
+	r.k.checkOnly = false
+	if out, n := r.checked(t); n != 0 || !reflect.DeepEqual(out.Report, asKept(fresh.Report)) {
+		t.Errorf("%d pieces; the report is\n%+v, want\n%+v", n, out.Report, fresh.Report)
 	}
 }

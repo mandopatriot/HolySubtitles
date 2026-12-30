@@ -148,12 +148,12 @@ func (a *app) menuList(ctx context.Context, id int64) checkList {
 	for _, f := range files {
 		label, season, episode := "", 0, 0
 		if versions > 1 {
-			label = f.VersionLabel
+			label = copyOf(f, versions, t.Kind == "show")
 		}
 		if e, ok := eps[f.ItemID]; ok {
 			label, season, episode = episodeLabel(e), e.Season, e.Episode
-			if versions > 1 && f.VersionLabel != "" {
-				label += " · " + f.VersionLabel
+			if c := copyOf(f, versions, true); c != "" {
+				label += " · " + c
 			}
 		} else if label == "" && (len(files) > 1 || t.Kind == "show") {
 			label = path.Base(f.RelativePath)

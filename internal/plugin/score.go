@@ -26,7 +26,8 @@ const (
 	// windows (scoreSomeMeasured). 4: false matches left out (falseMatch).
 	// 5: no score for one that may follow the original (rescore).
 	// 6: unspacedLangs with tags or a translation left alone too (rescore).
-	scoreVersion = 6
+	// 7: no score by false matches alone, those that agree too (scoreSync).
+	scoreVersion = 7
 	// Sureness: windows heard in the language, and windows where lines
 	// matched. Under scoreSomeWindows heard there is no score. Windows
 	// that disagree lower the score, not the sureness: a subtitle for
@@ -37,7 +38,9 @@ const (
 	// Under scoreSomeMeasured windows where lines matched there is no score
 	// either: another episode that shares only a song matches it in one or
 	// two. Right subtitles of the evaluation matched in 8 or more, but for a
-	// film with next to no dialogue (5 lines in two).
+	// film with next to no dialogue (5 lines in two). As many of them hold
+	// fitMinAnchors lines: a few Japanese and Thai subtitles matched in five
+	// windows by one or two lines each, some at one shift by chance.
 	scoreSomeMeasured = 3
 	// Windows that must agree for the timing to read as one shift.
 	scoreAgreeShare = 0.75
@@ -205,7 +208,13 @@ func scoreSync(rep *syncReport) *fitScore {
 	if lang < scoreSomeWindows || len(measured) == 0 {
 		return noScore("too little speech heard to judge")
 	}
-	if len(measured) < scoreSomeMeasured {
+	sound := 0
+	for _, w := range measured {
+		if w.Anchors == 0 || w.Anchors >= fitMinAnchors { // 0: not noted
+			sound++
+		}
+	}
+	if sound < scoreSomeMeasured {
 		return noScore("too few of its lines were heard to judge")
 	}
 	s := &fitScore{Sure: "medium", Version: scoreVersion}

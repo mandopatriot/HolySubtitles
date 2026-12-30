@@ -23,10 +23,10 @@ import (
 // and the report says which.
 const (
 	reportsDirName  = "reports"
-	reportsKeep     = 500 // newest reports kept
-	reportLinesMax  = 50  // lines listed as early or late
-	reportExcerpt   = 70  // characters of a line's text kept
-	reportLineOffMs = 300 // a line further off than this after the fix is listed
+	reportsKeep     = 2000 // newest reports kept of each group (reportGroup)
+	reportLinesMax  = 50   // lines listed as early or late
+	reportExcerpt   = 70   // characters of a line's text kept
+	reportLineOffMs = 300  // a line further off than this after the fix is listed
 )
 
 // syncReport is one check's report, saved as reports/<subtitle id>.json.
@@ -39,10 +39,14 @@ type syncReport struct {
 	File       string `json:"file"` // the subtitle's file name only
 	// Label names the video in a few words (titlelabel.go), set when a
 	// page asks, not saved.
-	Label   string `json:"label,omitempty"`
-	Outcome string `json:"outcome"` // as on the status page
-	Note    string `json:"note,omitempty"`
-	Timing  string `json:"timing,omitempty"` // "words" or "phrases"
+	Label  string `json:"label,omitempty"`
+	Folder string `json:"folder,omitempty"` // the approved folder it is in
+	// Video is the stamp of the video as checked: another cut saved over it
+	// keeps its id in HolyArrs.
+	Video   fileStamp `json:"video,omitzero"`
+	Outcome string    `json:"outcome"` // as on the status page
+	Note    string    `json:"note,omitempty"`
+	Timing  string    `json:"timing,omitempty"` // "words" or "phrases"
 	// ByVoice: the subtitle's language isn't in the audio, so it was checked
 	// by when somebody speaks (voicealone.go). No window or line is measured
 	// then, and Timing is empty.
@@ -64,8 +68,21 @@ type syncReport struct {
 	// Confidence is nil when the check didn't get as far as a fit.
 	Confidence *reportSure `json:"confidence,omitempty"`
 	Fit        *reportFit  `json:"fit,omitempty"` // the integrity check's numbers
+	// Unsent is a fix the check was sure of, as far as it was heard, but held
+	// back. Fix is nil then, and the windows measure the file as it is.
+	Unsent *unsentFix `json:"unsent,omitempty"`
 	// PartOff: most of it is in sync as it is, but not a part (wrongPart).
 	PartOff bool `json:"part_off,omitempty"`
+	// PartPieces windows of that part heard its lines further off than a sync
+	// can move them, by PartMs in the middle.
+	PartPieces int   `json:"part_pieces,omitempty"`
+	PartMs     int64 `json:"part_ms,omitempty"`
+	// MaybeSpeed: it may run at an odd speed the check didn't put right, so
+	// nothing turns it down: speedMaybe or speedUnheard, else "".
+	MaybeSpeed string `json:"maybe_speed,omitempty"`
+	// Kept: it went by what an earlier check heard of the video, so the refresh
+	// list doesn't turn the subtitle down (errHearAnew).
+	Kept bool `json:"kept,omitempty"`
 	// Unconfirmed is the most lines at any one break the check couldn't
 	// place for sure.
 	Unconfirmed int `json:"unconfirmed,omitempty"`
@@ -78,6 +95,8 @@ type syncReport struct {
 	// NowID is the subtitle's id after the sync, which HolyArrs gives the
 	// synced file.
 	NowID int64 `json:"now_id,omitempty"`
+	// Rules is checkRules of the version that made the check.
+	Rules int `json:"rules,omitempty"`
 	// SHA256 is the file as checked, or as HolyArrs's sync left it, so the
 	// refresh list can tell whether it changed since (app.asChecked). Empty
 	// in reports older versions saved.
@@ -86,10 +105,41 @@ type syncReport struct {
 	Score *fitScore `json:"score,omitempty"`
 }
 
+// unsentFix is what a check found and why it wasn't sent. The page has words
+// for each.
+type unsentFix struct {
+	Why string `json:"why"`
+	Ms  int64  `json:"ms"` // the shift, of several parts the furthest
+	// Parts: it has several. Speed: it changes the frame rate too.
+	Parts bool `json:"parts,omitempty"`
+	Speed bool `json:"speed,omitempty"`
+}
+
+// The values of unsentFix.Why.
+const (
+	unsentPart   = "part unheard" // part of the video couldn't be heard (lostPart)
+	unsentEnd    = "end unheard"  // too little of a short video's end was (endUnheard)
+	unsentOdd    = "odd end"      // an end would be moved away from its speech (oddEnd)
+	unsentShared = "shared file"  // a video of another length has the same file (otherCut)
+	unsentBreak  = "break unsure" // a part or where it begins couldn't be confirmed (fixWithBreaks)
+)
+
+// unsent is r's fix, held back for why.
+func (r FitResult) unsent(why string) *unsentFix {
+	u := &unsentFix{Why: why, Ms: r.OffsetMs, Parts: len(r.Segments) > 1, Speed: r.FromFPS != 0}
+	for _, g := range r.Segments {
+		if abs64(g.OffsetMs) > abs64(u.Ms) {
+			u.Ms = g.OffsetMs
+		}
+	}
+	return u
+}
+
 // finish adds what the job knows after the check: the title, the outcome
 // the status page shows, and who made the subtitle. The lines unsure at a
 // break come from the check, so a send that failed still counts them.
 func (rep *syncReport) finish(c Candidate, e syncEntry, o *syncOutcome, note string) {
+	rep.Rules = checkRules
 	rep.TitleID, rep.Outcome, rep.Note, rep.NowID = c.TitleID, e.Outcome, note, o.NowID
 	rep.Unconfirmed, rep.Kind, rep.HolyArrsScore, rep.Forced = o.Unconfirmed, subtitleKind(c), c.Score, c.Forced
 }
@@ -198,7 +248,7 @@ func buildReport(c Candidate, cues []Cue, wins []WindowText, durMs int64, r *Fit
 	}
 	k := 1.0
 	if r != nil {
-		rep.PartOff = r.partOff
+		rep.PartOff, rep.PartPieces, rep.PartMs = r.partOff, r.partPieces, r.partMs
 		// A frame rate the sync didn't send isn't used to match lines
 		// either: without a fix, the subtitle is measured as it is.
 		if r.k != 0 && fix != nil {
@@ -210,6 +260,9 @@ func buildReport(c Candidate, cues []Cue, wins []WindowText, durMs int64, r *Fit
 		}
 		rep.Confidence = &reportSure{LangWindows: r.LangWindows, Usable: r.Usable, Inliers: r.Inliers, NeedInliers: need,
 			NeedShare: fitMinInlierShare, FitAfter: r.FitAfter, NeedFitAfter: fitMinFitShare, SpreadMs: r.SpreadMs}
+		if r.odd {
+			rep.Confidence.NeedInliers, rep.Confidence.NeedShare, rep.Confidence.NeedFitAfter = rateAfter, rateMost, rateOn
+		}
 	}
 	// Each matched line: where it was heard against where the fix puts it.
 	errs := make([][]float64, len(wins))
@@ -333,14 +386,17 @@ type reportStore struct {
 	// and is held over each save, so the index follows the files.
 	mu    sync.Mutex
 	index *reportIndex
+	// versions are HolyArrs's names for the Versions of the files last read of
+	// titles with several, by file (noteVersions).
+	versions map[int64]string
 }
 
 func newReportStore(dataDir string, logf func(string, ...any)) *reportStore {
-	return &reportStore{dir: filepath.Join(dataDir, reportsDirName), now: time.Now, logf: logf}
+	return &reportStore{dir: filepath.Join(dataDir, reportsDirName), now: time.Now, logf: logf, versions: map[int64]string{}}
 }
 
 // put saves rep, replacing the subtitle's earlier one, and keeps the
-// newest reportsKeep.
+// newest reportsKeep of its group.
 func (s *reportStore) put(rep *syncReport) {
 	if rep == nil || rep.SubtitleID <= 0 {
 		return
@@ -364,7 +420,7 @@ func (s *reportStore) put(rep *syncReport) {
 		}
 		return
 	}
-	s.indexLocked(name, syncEntryOf(name, rep), s.prune())
+	s.indexLocked(name, syncEntryOf(name, rep))
 }
 
 // remove drops the report of subtitle id, for a check that ended before it
@@ -376,7 +432,7 @@ func (s *reportStore) remove(id int64) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		_ = os.Remove(filepath.Join(s.dir, name))
-		s.indexLocked(name, nil, nil) // also when the file was already gone
+		s.indexLocked(name, nil) // also when the file was already gone
 	}
 }
 
@@ -397,26 +453,23 @@ func (s *reportStore) get(id int64) (*syncReport, bool) {
 	return &rep, true
 }
 
-// forTitle is the newest reports (at most n) of a title's subtitles.
+// forTitle is the newest reports (at most n) of a title's subtitles. Only
+// these are read: a page waits for them, and thousands may be kept.
 func (s *reportStore) forTitle(titleID int64, n int) []*syncReport {
 	out := []*syncReport{}
 	saved := map[*syncReport]time.Time{} // the file's time, finer than At
-	ents, err := os.ReadDir(s.dir)
-	if err != nil {
-		return out
+	var ids []int64
+	s.mu.Lock()
+	for name, e := range s.loadIndex().Entries {
+		if id, err := strconv.ParseInt(strings.TrimSuffix(name, ".json"), 10, 64); err == nil && e.TitleID == titleID {
+			ids = append(ids, id)
+		}
 	}
-	for _, e := range ents {
-		name := e.Name()
-		if !e.Type().IsRegular() || !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		id, err := strconv.ParseInt(strings.TrimSuffix(name, ".json"), 10, 64)
-		if err != nil {
-			continue
-		}
+	s.mu.Unlock()
+	for _, id := range ids {
 		if rep, ok := s.get(id); ok && rep.TitleID == titleID {
 			out = append(out, rep)
-			if fi, err := e.Info(); err == nil {
+			if fi, err := os.Stat(filepath.Join(s.dir, strconv.FormatInt(id, 10)+".json")); err == nil {
 				saved[rep] = fi.ModTime()
 			}
 		}
@@ -433,8 +486,17 @@ func (s *reportStore) forTitle(titleID int64, n int) []*syncReport {
 	return out[:min(len(out), n)]
 }
 
-// prune removes all but the newest reportsKeep reports, by save time, and
-// says which.
+// reportGroup is what the report named name counts with: "written" ones, which
+// can't be made again, or checks (""). So many of one never push out another's.
+func reportGroup(name string) string {
+	if strings.HasPrefix(name, "w") {
+		return "written"
+	}
+	return ""
+}
+
+// prune removes all but the newest reportsKeep reports of each group, by save
+// time, and says which. The caller holds s.mu.
 func (s *reportStore) prune() []string {
 	ents, err := os.ReadDir(s.dir)
 	if err != nil || len(ents) <= reportsKeep {
@@ -455,8 +517,10 @@ func (s *reportStore) prune() []string {
 	}
 	sort.Slice(fs, func(i, j int) bool { return fs[i].mod.After(fs[j].mod) })
 	var gone []string
-	for _, x := range fs[min(len(fs), reportsKeep):] {
-		if os.Remove(filepath.Join(s.dir, x.name)) == nil {
+	kept := map[string]int{}
+	for _, x := range fs {
+		g := reportGroup(x.name)
+		if kept[g]++; kept[g] > reportsKeep && os.Remove(filepath.Join(s.dir, x.name)) == nil {
 			gone = append(gone, x.name)
 		}
 	}

@@ -132,8 +132,8 @@ const tests = {
     eq(pill.textContent + '/' + pill.className, 'Written again/pill info', 'its outcome');
   },
   'the refresh list tells an HD copy from a 4K one'() {
-    const says = file => {
-      const one = { key: '700.json', subtitle_id: 700, title_id: 7, file, language: 'en', kind: 'site', score: 30, sure: 'high', at: now };
+    const says = (file, version) => {
+      const one = { key: '700.json', subtitle_id: 700, title_id: 7, file, version, language: 'en', kind: 'site', score: 30, sure: 'high', at: now };
       const li = open('status', '', { whisperStatus: status({ refresh: [one] }) }).$('refresh').querySelector('li');
       return li.querySelector('.go').textContent + ' / ' + li.querySelector('.meta').kids[0].textContent;
     };
@@ -147,11 +147,22 @@ const tests = {
       [film + ' [UHD BluRay 1080p][x265].en.srt', film + ' / 1080p'],
       [film + ' [UHD BluRay 2160p].en.srt', film + ' / 2160p'],
       [film + ' 2160p [x265].en.srt', film + ' 2160p / en'], // in the name already
+      [film + " {tmdb-1} {edition-Director's Cut} [Bluray-1080p][x264]-GRP.en.srt", film + " · Director's Cut / 1080p"],
+      [film + ' [Bluray-1080p] {edition-Extended}-GRP.en.srt', film + ' · Extended / 1080p'],
+      [film + ' - {edition-Extended} [Bluray-1080p]-GRP.en.srt', film + ' · Extended / 1080p'],
+      [film + ' - Unrated [Bluray-1080p]-GRP.en.srt', film + ' · Unrated / 1080p'],
       [film + ' - 2160p.en.srt', film + ' - 2160p.en.srt / en'],
       [film + ' [AC3 5.1][x264].en.srt', film + ' / en'],
       ['Film.en.srt', 'Film.en.srt / en'],
       ['Room 1080 [x264].en.srt', 'Room 1080 / en'],
     ]) eq(says(file), want, file);
+    eq(says(film + ' [Bluray-2160p].en.srt', 'Extended'), film + ' / Extended, 2160p', 'with its Version');
+    eq(says(film + ' [Bluray-2160p].en.srt', '4K 2160p'), film + ' / 4K 2160p', 'with the size in its name');
+    eq(says('Film.en.srt', '4K'), 'Film.en.srt / 4K', 'the Version alone');
+    const cut = film + ' {edition-Director’s Cut} [Bluray-1080p].en.srt';
+    eq(says(cut, "Directors Cut"), film + ' · Director’s Cut / 1080p', 'its Version is the cut in its name');
+    eq(says(cut, 'Cut'), film + ' · Director’s Cut / Cut, 1080p', 'another Version');
+    eq(says(film + ' {edition-Extended} [Bluray-1080p].en.srt', '4K'), film + ' · Extended / 4K, 1080p', 'a cut and a Version');
   },
   'a refresh shows its answer, and the keyboard goes to it'() {
     const one = { key: '700.json', subtitle_id: 700, title_id: 7, file: 'Film.en.srt', language: 'en', kind: 'site', score: 30, sure: 'high', at: now, action: 'turn down' };
@@ -232,8 +243,23 @@ const tests = {
     Object.assign(rep, { fix: { offset_ms: 2500 }, fit: { judged: true } });
     eq(says(), 'Heard 18 of 100 minutes. Colours show how far each line still is from the audio after the fix' + legend + '|2 of 3 usable windows agree (sync needs 4 and 60%) · 50% of matched lines fit the fix (needs 75%) · spread 40 ms' + numbers, 'fixed by the words');
   },
+  'an odd speed is said in words, a frame rate as before'() {
+    const fix = to => ({ offset_ms: -3600, from_fps: to === 23.976 ? 25 : 100, to_fps: to });
+    for (const [to, words, both] of [[109.6, 'ran 9.6 % too slowly'], [88, 'ran 12.0 % too fast'], [23.976, '25 → 23.976 fps', '25 → 23.976fps']]) {
+      const p = open('status', '', { whisperStatus: status({ syncs: [Object.assign({ at: now, title_id: 7, file: 'Film.en.srt', language: 'en', outcome: 'would sync' }, fix(to))] }) });
+      const row = p.$('syncs').textContent;
+      eq(row.includes(words) || !!both && row.replace(/\s+/g, '') .includes(both.replace(/\s+/g, '')), true, 'the list: ' + row);
+      const box = p.doc.createElement('div');
+      p.win.whisperRenderReport({ language: 'en', outcome: 'would sync', timing: 'words', duration_ms: 6000000, heard_ms: 1080000, fix: fix(to) }, box);
+      eq(box.querySelector('.report-head').textContent, 'Subtitleen · would sync · Shift −3.6 s, ' + words + ' · word timings', 'the report');
+    }
+  },
   'a line in Hebrew or Arabic is laid out its own way in a report'() {
     const p = open('status', '', { whisperStatus: status() }), box = p.doc.createElement('div');
+    p.win.whisperRenderReport({ duration_ms: 60000, unsent: { why: 'part unheard', ms: -3000 }, note: 'no sync (x): because' }, box);
+    eq(box.textContent.includes('A shift of −3.0 s was found but not sent, as part of the video couldn’t be heard.'), true, box.textContent);
+    p.win.whisperRenderReport({ duration_ms: 60000, unsent: { why: 'shared file', ms: 2500 }, note: 'only reported, as x' }, box);
+    eq(box.textContent.includes('A shift of +2.5 s was found but not sent, as another video, maybe of another cut, has the same subtitle file.'), true, box.textContent);
     p.win.whisperRenderReport({ duration_ms: 60000, lines: [{ at_ms: 1000, err_ms: 1200, text: 'שלום, מה שלומך?' }] }, box);
     p.win.whisperRenderWriteReport({ duration_ms: 60000, spots: [{ at_ms: 1000, kind: 'lowercase', text: 'שלום, מה שלומך?' }] }, box.appendChild(p.doc.createElement('div')));
     const quotes = box.querySelectorAll('.quote');

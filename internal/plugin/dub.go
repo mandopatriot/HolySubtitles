@@ -142,10 +142,11 @@ func (k *checker) placed(cues []Cue, wins []WindowText, heard string, sure makeS
 	if early > fitMaxNegativeCues {
 		return fmt.Sprintf("its lines %s the voice in %s%s, but the fix would put %d lines before the video starts, so nothing was changed", is, heard, rates, early), nil, nil
 	}
-	if n, first := lostWindows(wins); n > 0 {
-		return "", nil, fmt.Errorf("%w: %d of %d windows were lost (%v); no fix is sent for lines nobody heard", errCutOff, n, len(wins), first)
-	}
-	if n, first := unheardWindows(wins); n > 0 && p.unheardPart(wins) { // damaged or refused: another try hears no more
+	if p.unheardPart(wins) {
+		if n, first := lostWindows(wins); n > 0 {
+			return "", nil, fmt.Errorf("%w: %d of %d windows were lost (%v); no fix is sent for lines nobody heard", errCutOff, n, len(wins), first)
+		}
+		n, first := unheardWindows(wins) // damaged or refused: another try hears no more
 		return fmt.Sprintf("its lines %s the voice in %s%s, but %d of %d windows couldn't be heard (%v), so nothing was changed", is, heard, rates, n, len(wins), first), nil, nil
 	}
 	agrees, err := sure.agrees(p)

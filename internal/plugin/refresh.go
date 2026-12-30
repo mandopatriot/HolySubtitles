@@ -136,7 +136,7 @@ func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
 	}
 	// The whole list, so subtitles without a button can't crowd out ones
 	// with one.
-	list, _ := a.reports.refreshList(reportsKeep)
+	list, _ := a.reports.refreshList(2 * reportsKeep)
 	var todo []indexEntry
 	for _, e := range list {
 		if a.refreshAction(e) != "" && (key == "all" || strings.TrimSuffix(e.Key, ".json") == key) {
@@ -274,6 +274,10 @@ func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 		if row.Forced || row.Origin != "fetched" || row.SiteKey == nil || *row.SiteKey == "" || row.Made != nil {
 			return "", fmt.Errorf("%w: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down", errRefreshRefused)
 		}
+		loc, _ := locateIn(a.folders, files, video, *row.RelativePath) // asChecked found it
+		if len(sharing(a.folders, loc.Folder, files, *row)) > 0 {
+			return "", fmt.Errorf("%w: another video has the same subtitle file, and it may fit that one", errRefreshRefused)
+		}
 		if a.set.CheckOnly {
 			return fmt.Sprintf("Check only: would turn down %s (%s), so HolyArrs looks for another.", e.File, e.Language), nil
 		}
@@ -333,20 +337,38 @@ func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 	return "", fmt.Errorf("%w: only subtitles from a site or written from the audio are refreshed", errRefreshRefused)
 }
 
-// asChecked refuses unless the file of row is still the one e's report is
-// about. A person may have repaired it or put another in its place, which
-// keeps its row, and HolyArrs gives an id out again after a restore.
+// asChecked refuses unless the file of row, and its video, are still the ones
+// e's report is about, and when the report is of one that nothing turns down.
+// A person may have repaired it or put another in its place, which keeps its
+// row, and HolyArrs gives an id out again after a restore. A written one is
+// only replaced by one made from the video as it is now, so another video is
+// no reason there.
 func (a *app) asChecked(e indexEntry, files []FileView, video string, row *SubRow) error {
-	want := ""
+	want, seen := "", fileStamp{}
 	if e.Kind == "written" {
 		if rep, ok := a.reports.getWrite(e.FileID, e.Language); ok {
 			want = rep.SHA256
 		}
 	} else if rep, ok := a.reports.get(e.SubtitleID); ok {
-		want = rep.SHA256
+		if rep.At != e.At || rep.Outcome != e.Outcome {
+			return fmt.Errorf("%w: it was checked again just now", errRefreshRefused)
+		}
+		if rep.MaybeSpeed != "" {
+			return fmt.Errorf("%w: it may run at another speed than the video", errRefreshRefused)
+		}
+		if rep.Unsent != nil && rep.Unsent.Why == unsentShared {
+			return fmt.Errorf("%w: it only needed a sync, which wasn't made as another video had the same subtitle file. Once each has its own, check it again", errRefreshRefused)
+		}
+		if rep.Kept { // the same check made again hears the video (heardUse)
+			return fmt.Errorf("%w: it was checked by what was heard of its video earlier. Check it again first, then the video is heard anew", errRefreshRefused)
+		}
+		if rep.Rules > 0 && rep.Video == (fileStamp{}) {
+			return fmt.Errorf("%w: its video's size and time couldn't be read when it was checked, so the video may have changed since. Check it again first", errRefreshRefused)
+		}
+		want, seen = rep.SHA256, rep.Video
 	}
-	if want == "" && e.Kind != "written" {
-		return fmt.Errorf("%w: it was checked by an earlier version, which didn't note what the file held, so it may have changed since. Check it again first", errRefreshRefused)
+	if e.Kind != "written" && (want == "" || seen == (fileStamp{})) {
+		return fmt.Errorf("%w: it was checked by an earlier version, which didn't note what the files held, so they may have changed since. Check it again first", errRefreshRefused)
 	}
 	var loc Located
 	var sum [32]byte
@@ -371,6 +393,12 @@ func (a *app) asChecked(e indexEntry, files []FileView, video string, row *SubRo
 	}
 	if !same {
 		return fmt.Errorf("%w: its file changed since its check", errRefreshRefused)
+	}
+	if e.Kind == "written" {
+		return nil
+	}
+	if now, ok := stampOf(loc.Video); !ok || now != seen {
+		return fmt.Errorf("%w: its video changed since its check", errRefreshRefused)
 	}
 	return nil
 }

@@ -202,8 +202,13 @@ func integMatches(cues []Cue, wins []WindowText, counts []bool) []int {
 // judged for ending early, since a frame rate it needs but fit couldn't
 // confirm moves its last lines by minutes.
 func checkIntegrity(cues []Cue, subLang string, wins []WindowText) integrity {
+	return integrityAs(cues, subLang, wins, fitSubtitle(cues, subLang, wins))
+}
+
+// integrityAs is checkIntegrity with fit given: the one fitSubtitle finds, or
+// an odd speed's (oddspeed.go).
+func integrityAs(cues []Cue, subLang string, wins []WindowText, fit FitResult) integrity {
 	var ig integrity
-	fit := fitSubtitle(cues, subLang, wins)
 	ig.fit = fit
 	reads, backed := fitReading(fit)
 	want := media.BaseLanguage(subLang)
@@ -316,9 +321,16 @@ func checkIntegrity(cues []Cue, subLang string, wins []WindowText) integrity {
 // left, which may turn out to be music (tailQuiet). A window that gets no
 // answer is no proof either way: the next one is asked, but after two of those
 // no more, as the question may be what the server fails on. Without two that
-// stay the subtitle isn't said to end early then.
-func (k *checker) fits(ctx context.Context, who string, v video, t media.Track, lang, subLang string, durMs int64, cues []Cue, wins []WindowText) (integrity, []WindowText, error) {
-	ig, sure, lost := checkIntegrity(cues, subLang, wins), map[int]bool{}, map[int]bool{}
+// stay the subtitle isn't said to end early then. odd is an odd speed found
+// before, or nil.
+func (k *checker) fits(ctx context.Context, who string, v video, t media.Track, lang, subLang string, durMs int64, cues []Cue, wins []WindowText, odd *FitResult) (integrity, []WindowText, error) {
+	judge := func(wins []WindowText) integrity {
+		if odd != nil {
+			return integrityAs(cues, subLang, wins, *odd)
+		}
+		return checkIntegrity(cues, subLang, wins)
+	}
+	ig, sure, lost := judge(wins), map[int]bool{}, map[int]bool{}
 	for lang != "" && ig.has(integEndsEarly) {
 		most := -1
 		for i, n := range ig.tail {
@@ -347,7 +359,7 @@ func (k *checker) fits(ctx context.Context, who string, v video, t media.Track, 
 		}
 		wins = slices.Clone(wins)
 		wins[most], sure[most] = w, true
-		if ig = checkIntegrity(cues, subLang, wins); ig.tail[most] == 0 {
+		if ig = judge(wins); ig.tail[most] == 0 {
 			delete(sure, most)
 		}
 	}

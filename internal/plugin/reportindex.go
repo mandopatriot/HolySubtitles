@@ -33,6 +33,7 @@ type indexEntry struct {
 	FileID     int64  `json:"file_id,omitempty"`
 	TitleID    int64  `json:"title_id,omitempty"`
 	File       string `json:"file"`
+	Version    string `json:"version,omitempty"` // of the video, when its title has several (noteVersions)
 	Language   string `json:"language"`
 	At         int64  `json:"at"`
 	Outcome    string `json:"outcome,omitempty"`
@@ -153,17 +154,23 @@ func (s *reportStore) saveIndex() {
 	}
 }
 
-// indexLocked records entry (or drops key when entry is nil) and the
-// reports pruning removed. The caller holds s.mu over the save.
-func (s *reportStore) indexLocked(key string, entry *indexEntry, pruned []string) {
+// indexLocked records entry, of a report just saved, and removes those over
+// the limit, or drops key when entry is nil. The caller holds s.mu over the
+// save.
+func (s *reportStore) indexLocked(key string, entry *indexEntry) {
 	x := s.loadIndex()
 	if entry != nil {
+		if v, ok := s.versions[entry.FileID]; ok {
+			entry.Version = v
+		} else if old := x.Entries[key]; old != nil && old.FileID == entry.FileID && old.TitleID == entry.TitleID {
+			entry.Version = old.Version
+		}
 		x.Entries[key] = entry
+		for _, p := range s.prune() {
+			delete(x.Entries, p)
+		}
 	} else {
 		delete(x.Entries, key)
-	}
-	for _, p := range pruned {
-		delete(x.Entries, p)
 	}
 	s.saveIndex()
 }
@@ -213,6 +220,30 @@ func (s *reportStore) noteGone(title int64, files []FileView) {
 		}
 		if gone := !there[e.SubtitleID] && !there[e.NowID]; gone != e.Gone {
 			e.Gone, changed = gone, true
+		}
+	}
+	if changed {
+		s.saveIndex()
+	}
+}
+
+// noteVersions notes which Version each report of title is of, by HolyArrs's
+// name for it, while files, what HolyArrs has of the title now, are of several.
+// Reports saved after this get theirs from it (indexLocked), so a job calls it
+// before its checks: one with older files that ends later changes nothing.
+func (s *reportStore) noteVersions(title int64, files []FileView) {
+	several := versionCount(files) > 1
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, f := range files {
+		if delete(s.versions, f.FileID); several {
+			s.versions[f.FileID] = f.VersionLabel
+		}
+	}
+	changed := false
+	for _, e := range s.loadIndex().Entries {
+		if v := s.versions[e.FileID]; e.TitleID == title && e.Version != v {
+			e.Version, changed = v, true
 		}
 	}
 	if changed {

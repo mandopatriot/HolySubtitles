@@ -49,7 +49,8 @@ func (k *checker) voiceTrack(ctx context.Context, c Candidate, v video, none err
 
 // heardOther is the language most of wins were heard in, when it isn't the
 // subtitle's and too few are in that to compare any words. "" is a check that
-// goes on as usual.
+// goes on as usual. Beside a close language it takes as many as a fix by the
+// words needs: with fewer only the voice can place the subtitle.
 func heardOther(wins []WindowText, subLang string) string {
 	in := map[string]int{}
 	for _, w := range wins {
@@ -57,10 +58,9 @@ func heardOther(wins []WindowText, subLang string) string {
 			in[b]++
 		}
 	}
-	if want := media.BaseLanguage(subLang); want != "" && in[want] >= fitMinLangWindows {
-		return ""
-	}
-	delete(in, media.BaseLanguage(subLang))
+	want := media.BaseLanguage(subLang)
+	own := in[want]
+	delete(in, want)
 	delete(in, "")
 	most := ""
 	for l, n := range in {
@@ -68,7 +68,11 @@ func heardOther(wins []WindowText, subLang string) string {
 			most = l
 		}
 	}
-	if in[most] < fitMinLangWindows {
+	enough := fitMinLangWindows
+	if closeLanguages(most, want) {
+		enough = fitMinInliers
+	}
+	if in[most] < fitMinLangWindows || want != "" && own >= enough {
 		return ""
 	}
 	return most
@@ -174,8 +178,8 @@ func (k *checker) hearVoice(ctx context.Context, who string, v video, t media.Tr
 }
 
 // What was heard of the videos checked last is kept in the data folder: about
-// 90 KB for each, for the subtitles in other languages. A whole season often
-// comes in one language after the other.
+// 90 KB for each, for the next subtitle of the same video and for a sync after
+// a look. A whole season often comes in one language after the other.
 const (
 	heardVideosMax = 50
 	heardVideosFor = 24 * time.Hour
@@ -184,18 +188,28 @@ const (
 )
 
 // heardVideos keeps the usual pieces of the videos heard last, so that the
-// next subtitle of the same one that is checked by the voice alone sends
-// none. Which words were said doesn't matter there.
+// next check of the same one sends none.
 type heardVideos struct{ dataDir, server string }
 
 type heardVideo struct {
 	Lead *float64 // what its word times were moved by (timeWords)
 	Wins []heardPiece
+	// Used names the checks of words that went by these pieces (heardUse).
+	Used []string `json:",omitempty"`
 }
 
 type heardPiece struct {
 	BaseMs, CutMs int64
+	NoAudio       bool `json:",omitempty"` // the track has none there (errNoAudio)
 	Tr            Transcript
+}
+
+// heardUse names a check of the words in a subtitle: its language, its hash and
+// whether the check may change the file. No server says which model it runs, so
+// the same check made twice hears the video anew: somebody may have changed the
+// model. A sync after a look isn't the same.
+func heardUse(lang string, sum [32]byte, look bool) string {
+	return fmt.Sprintf("%s %t %x", lang, look, sum)
 }
 
 func (hs heardVideos) dir() string { return filepath.Join(hs.dataDir, heardDirName) }
@@ -217,13 +231,16 @@ func (hs heardVideos) name(path, state string, t media.Track, told string) strin
 	if state == "" {
 		return ""
 	}
-	return fmt.Sprintf("%x.json", sha256.Sum256(fmt.Appendf(nil, "%q %s %d %q %q %s", path, state, t.Number, told, hs.server, madeTiming)))
+	return fmt.Sprintf("%x.json", sha256.Sum256(fmt.Appendf(nil, "2 %q %s %d %q %q %s", path, state, t.Number, told, hs.server, madeTiming)))
 }
 
 // keep saves wins, unless one of them has no answer or too few have a voice
 // to say anything: then the next check asks the server again. So it does when
-// the video isn't in state any more, the one it was opened in.
-func (hs heardVideos) keep(ctx context.Context, path, state string, t media.Track, told string, wins []WindowText) error {
+// the video isn't in state any more, the one it was opened in. use is the
+// check of words they were heard for, "" for one by the voice. The checks noted
+// before stay: each of them made again hears the video, or of two subtitles
+// checked in turn the second would always go by what was heard for the first.
+func (hs heardVideos) keep(ctx context.Context, path, state string, t media.Track, told, use string, wins []WindowText) error {
 	name := hs.name(path, state, t, told)
 	if state != videoState(path) {
 		return nil
@@ -231,12 +248,18 @@ func (hs heardVideos) keep(ctx context.Context, path, state string, t media.Trac
 	if n, _ := unheardWindows(wins); n > 0 || name == "" || len(newVoice(voicePieces(wins), voiceStepMs).pieces) < voiceMinPieces {
 		return nil
 	}
-	var h heardVideo
+	var h, old heardVideo
+	if b, err := os.ReadFile(filepath.Join(hs.dir(), name)); err == nil && json.Unmarshal(b, &old) == nil {
+		h.Used = old.Used
+	}
+	if use != "" && !slices.Contains(h.Used, use) {
+		h.Used = append(h.Used, use)
+	}
 	if lead, ok := wordLeadFrom(ctx); ok {
 		h.Lead = &lead
 	}
 	for _, w := range wins {
-		h.Wins = append(h.Wins, heardPiece{w.BaseMs, w.cutMs, w.Tr})
+		h.Wins = append(h.Wins, heardPiece{w.BaseMs, w.cutMs, w.Err != nil, w.Tr})
 	}
 	b, err := json.Marshal(h)
 	if err == nil && len(b) > heardMaxBytes {
@@ -252,22 +275,53 @@ func (hs heardVideos) keep(ctx context.Context, path, state string, t media.Trac
 	return err
 }
 
-// of is what was heard of the track, nil when it isn't kept, and ctx for the
-// pieces heard later.
-func (hs heardVideos) of(ctx context.Context, path, state string, t media.Track, told string) (context.Context, []WindowText) {
+// of is what was heard of the track, nil when it isn't kept or the check of
+// words use went by it already, and ctx for the pieces heard later.
+func (hs heardVideos) of(ctx context.Context, path, state string, t media.Track, told, use string) (context.Context, []WindowText) {
 	hs.prune()
 	var h heardVideo
-	if b, err := os.ReadFile(filepath.Join(hs.dir(), hs.name(path, state, t, told))); err != nil || json.Unmarshal(b, &h) != nil {
+	if b, err := os.ReadFile(filepath.Join(hs.dir(), hs.name(path, state, t, told))); err != nil || json.Unmarshal(b, &h) != nil || slices.Contains(h.Used, use) {
 		return ctx, nil
 	}
 	var wins []WindowText
 	for _, p := range h.Wins {
-		wins = append(wins, WindowText{BaseMs: p.BaseMs, cutMs: p.CutMs, Tr: p.Tr})
+		w := WindowText{BaseMs: p.BaseMs, cutMs: p.CutMs, Tr: p.Tr}
+		if p.NoAudio {
+			w.Err = errNoAudio
+		}
+		wins = append(wins, w)
 	}
 	if h.Lead != nil {
 		ctx = withWordLead(ctx, *h.Lead)
 	}
 	return ctx, wins
+}
+
+// used notes that the check use ended by what is kept of the track. The file
+// stays as old as it is, so its day isn't longer for it.
+func (hs heardVideos) used(path, state string, t media.Track, told, use string) error {
+	name := hs.name(path, state, t, told)
+	p := filepath.Join(hs.dir(), name)
+	fi, err := os.Stat(p)
+	if err != nil {
+		return err
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	var h heardVideo
+	if err := json.Unmarshal(b, &h); err != nil {
+		return err
+	}
+	h.Used = append(h.Used, use)
+	if b, err = json.Marshal(h); err != nil {
+		return err
+	}
+	if err := writeFileAtomic(hs.dir(), name, b); err != nil {
+		return err
+	}
+	return os.Chtimes(p, time.Time{}, fi.ModTime())
 }
 
 // prune removes what is a day old or, by a clock put back, from later than

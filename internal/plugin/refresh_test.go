@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -99,6 +100,7 @@ func refreshRig(t *testing.T, set Settings, row SubRow, written bool) (*app, *fa
 		rep.SubtitleID, rep.TitleID, rep.FileID, rep.File, rep.Language, rep.Kind, rep.Outcome = 700, 7, 70, "Film.en.srt", "en", "site", "left alone"
 		rep.LinesMeasured = 300 // none within a second: 20 off, score 20
 		rep.SHA256 = sum
+		rep.Video, _ = stampOf(filepath.Join(lib, "Film/Film.mkv"))
 		a.reports.put(rep)
 	}
 	return a, ft
@@ -452,8 +454,101 @@ func TestRefreshAfterHandEdit(t *testing.T) {
 			t.Errorf("%s: %+v, %d turned down", c.name, ans, len(ft.turnDowns))
 		}
 	}
-	// Its folder is away: nobody can tell, so it stays.
+	// The same subtitle beside another cut may fit it. One this plugin wrote
+	// is written again from that cut's audio.
+	for _, written := range []bool{false, true} {
+		row := siteRow()
+		if written {
+			row.Made, row.SiteKey = &made, &key
+		}
+		a, ft := refreshRig(t, Settings{RefreshList: true}, row, written)
+		if err := os.WriteFile(filepath.Join(a.folders[0].Path, "Film/Film.mkv"), []byte("another cut"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ans := a.refresh(context.Background(), "all")
+		if written && len(ft.turnDowns) != 1 || !written && (ans.State != "refused" || !strings.Contains(ans.Text, "its video changed since its check") || len(ft.turnDowns) != 0) {
+			t.Errorf("another video, written %v: %+v, %d turned down", written, ans, len(ft.turnDowns))
+		}
+	}
+	// Another video has the same file.
 	a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+	ft.extra = []FileView{sharedFile(siteRow())}
+	if ans := a.refresh(context.Background(), "700"); ans.State != "refused" || !strings.Contains(ans.Text, "another video has the same subtitle file") || len(ft.turnDowns) != 0 {
+		t.Errorf("a shared file: %+v", ans)
+	}
+	// HolyArrs never looked at the other video's subtitles.
+	ft.extra = []FileView{{FileID: 71, RelativePath: "Film/film.mp4"}}
+	if ans := a.refresh(context.Background(), "700"); ans.State != "refused" || len(ft.turnDowns) != 0 {
+		t.Errorf("a shared file without a row: %+v", ans)
+	}
+	// It lies in another Library folder, with a file of its own there.
+	for version, state := range map[int64]string{0: "refused", 2: "done"} {
+		a, ft = refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+		other := sharedFile(siteRow())
+		other.VersionID = version
+		ft.extra = []FileView{other}
+		a.folders = append(a.folders, otherFolder(t, other))
+		if ans := a.refresh(context.Background(), "700"); ans.State != state || len(ft.turnDowns) != int(version/2) || len(ft.other) != 0 {
+			t.Errorf("in another folder, Version %d: %+v, %v", version, ans, ft.other)
+		}
+	}
+	// Checked again between the press and its turn, and that check failed: its
+	// report has the files' stamps of now, but it judged nothing.
+	a, ft = refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+	e, _ := a.reports.entry("700.json")
+	newer, _ := a.reports.get(700)
+	newer.Outcome = "failed"
+	a.reports.put(newer)
+	if _, err := a.refreshOne(context.Background(), e); !errors.Is(err, errRefreshRefused) || !strings.Contains(err.Error(), "checked again just now") || len(ft.turnDowns) != 0 {
+		t.Errorf("checked again meanwhile: %v", err)
+	}
+	// One that may only run at another speed.
+	for _, key := range []string{"700", "all"} {
+		a, ft = refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+		rep, _ := a.reports.get(700)
+		rep.MaybeSpeed = speedMaybe
+		a.reports.put(rep)
+		if ans := a.refresh(context.Background(), key); ans.State != "refused" || !strings.Contains(ans.Text, "it may run at another speed than the video") || len(ft.turnDowns) != 0 {
+			t.Errorf("another speed: %+v, %d turned down", ans, len(ft.turnDowns))
+		}
+	}
+	// One whose sync was held back for a video of another length, which has a
+	// file of its own by now.
+	for _, key := range []string{"700", "all"} {
+		a, ft = refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+		rep, _ := a.reports.get(700)
+		rep.Unsent = &unsentFix{Why: unsentShared, Ms: 2500}
+		a.reports.put(rep)
+		if ans := a.refresh(context.Background(), key); ans.State != "refused" || !strings.Contains(ans.Text, "it only needed a sync") || len(ft.turnDowns) != 0 {
+			t.Errorf("a sync held back: %+v, %d turned down", ans, len(ft.turnDowns))
+		}
+	}
+	// One checked by what was heard for another, and one whose video couldn't be
+	// looked at then.
+	for want, change := range map[string]func(*syncReport){
+		"checked by what was heard of its video earlier. Check it again first": func(r *syncReport) { r.Kept = true },
+		"size and time couldn't be read when it was checked":                   func(r *syncReport) { r.Rules, r.Video = checkRules, fileStamp{} },
+	} {
+		for _, key := range []string{"700", "all"} {
+			a, ft = refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+			rep, _ := a.reports.get(700)
+			change(rep)
+			a.reports.put(rep)
+			if ans := a.refresh(context.Background(), key); ans.State != "refused" || !strings.Contains(ans.Text, want) || len(ft.turnDowns) != 0 {
+				t.Errorf("%s: %+v, %d turned down", want, ans, len(ft.turnDowns))
+			}
+		}
+	}
+	// An earlier version didn't note the video.
+	a, ft = refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+	rep, _ := a.reports.get(700)
+	rep.Video = fileStamp{}
+	a.reports.put(rep)
+	if ans := a.refresh(context.Background(), "700"); ans.State != "refused" || !strings.Contains(ans.Text, "Check it again first") || len(ft.turnDowns) != 0 {
+		t.Errorf("no video noted: %+v", ans)
+	}
+	// Its folder is away: nobody can tell, so it stays.
+	a, ft = refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
 	a.folders = []Folder{{"movies", t.TempDir()}}
 	if ans := a.refresh(context.Background(), "700"); ans.State != "refused" || !strings.Contains(ans.Text, "can't be read") || len(ft.turnDowns) != 0 {
 		t.Errorf("folder away: %+v", ans)

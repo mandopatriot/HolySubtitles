@@ -229,6 +229,54 @@ func TestReportStore(t *testing.T) {
 	}
 }
 
+// Many checks push out no report of a written subtitle, nor the other way round.
+func TestReportGroups(t *testing.T) {
+	s := newReportStore(t.TempDir(), t.Logf)
+	old := time.Now().Add(-time.Hour)
+	file := func(name string, at time.Time) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(s.dir, name), []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		os.Chtimes(filepath.Join(s.dir, name), at, at)
+		s.index.Entries[name] = &indexEntry{Key: name}
+	}
+	there := func(when, want string) {
+		t.Helper()
+		var got []string
+		for _, n := range []string{"1.json", "w70-en.json", "3.json"} {
+			if _, err := os.Stat(filepath.Join(s.dir, n)); err == nil {
+				got = append(got, n)
+			}
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: %v", when, got)
+		}
+	}
+	s.put(&syncReport{SubtitleID: 1, Kind: "site"})
+	os.Chtimes(filepath.Join(s.dir, "1.json"), old, old)
+	file("w70-en.json", old.Add(-time.Hour))
+	for i := range reportsKeep - 1 {
+		file(strconv.Itoa(10_000+i)+".json", time.Now())
+	}
+	s.mu.Lock()
+	gone := s.prune()
+	s.mu.Unlock()
+	if len(gone) != 0 {
+		t.Errorf("at the limit: %v gone", gone)
+	}
+	s.put(&syncReport{SubtitleID: 3, Kind: "site"})
+	there("checks over the limit", "w70-en.json 3.json")
+	for i := range reportsKeep {
+		file(fmt.Sprintf("w%d-en.json", 1000+i), time.Now())
+	}
+	s.put(&syncReport{SubtitleID: 3, Kind: "site"})
+	there("written ones too", "3.json")
+	if n := len(s.index.Entries); n != 2*reportsKeep {
+		t.Errorf("%d in the index", n)
+	}
+}
+
 // Every outcome of a check that heard its windows carries a report: a
 // sync with its fix, and a misfit with the integrity check's numbers.
 func TestCheckReports(t *testing.T) {
@@ -412,6 +460,20 @@ func TestBuildReportNeeds(t *testing.T) {
 	}
 	if rep := buildReport(Candidate{SubtitleID: 1, Language: "en"}, cues, wins, filmMs, nil, nil, nil); rep.Confidence != nil {
 		t.Errorf("no fit: %+v", rep.Confidence)
+	}
+}
+
+// A title's page reads that title's reports only, not all that are kept.
+func TestReportsForTitleReadsNoOthers(t *testing.T) {
+	s := newReportStore(t.TempDir(), t.Logf)
+	s.put(&syncReport{SubtitleID: 1, TitleID: 7})
+	s.put(&syncReport{SubtitleID: 2, TitleID: 8})
+	// Were the other title's file read, it would show up here.
+	if err := os.WriteFile(filepath.Join(s.dir, "2.json"), []byte(`{"subtitle_id":2,"title_id":7}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.forTitle(7, 10); len(got) != 1 || got[0].SubtitleID != 1 {
+		t.Errorf("read %d reports, want the title's own one", len(got))
 	}
 }
 

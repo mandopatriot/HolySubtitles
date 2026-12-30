@@ -42,7 +42,8 @@ type writeReport struct {
 	SHA256 string `json:"sha256,omitempty"`
 	// Label names the video in a few words (titlelabel.go), set when a
 	// page asks, not saved.
-	Label string `json:"label,omitempty"`
+	Label  string `json:"label,omitempty"`
+	Folder string `json:"folder,omitempty"` // the approved folder it is in
 	// Outcome is set when the refresh list wrote it again.
 	Outcome    string       `json:"outcome,omitempty"`
 	File       string       `json:"file"` // the video's file name only
@@ -161,7 +162,7 @@ func buildWriteReport(r makeReq, lines []madeLine, chunks []writeChunk, durMs in
 	for i := range lines {
 		cues[i] = lines[i].Cue
 	}
-	rep := &writeReport{FileID: r.FileID, Key: r.Key, File: filepath.Base(r.Path), Language: r.Language, DurationMs: durMs,
+	rep := &writeReport{FileID: r.FileID, Key: r.Key, File: filepath.Base(r.Path), Folder: r.Folder, Language: r.Language, DurationMs: durMs,
 		Lines: len(cues), Chunks: chunks, Damage: damageNote(chunks), Counts: map[string]int{"lowercase": 0, "run-on": 0, "stretched": 0}}
 	for _, ch := range chunks {
 		rep.Dropped += ch.Dropped
@@ -234,7 +235,7 @@ func (s *reportStore) putWrite(rep *writeReport) {
 		}
 		return
 	}
-	s.indexLocked(name, writeEntryOf(name, rep), s.prune())
+	s.indexLocked(name, writeEntryOf(name, rep))
 }
 
 // getWrite reads the written report of a file and language.
@@ -255,6 +256,17 @@ func (s *reportStore) getWrite(fileID int64, lang string) (*writeReport, bool) {
 	}
 	rep.Score.sortParts()
 	return &rep, true
+}
+
+// wrote is the key of the subtitle written last for a file and language, as
+// its report has it.
+func (s *reportStore) wrote(fileID int64, lang string) (offerKey, bool) {
+	rep, ok := s.getWrite(fileID, lang)
+	if !ok {
+		return offerKey{}, false
+	}
+	k, err := parseKey(rep.Key)
+	return k, err == nil
 }
 
 // Reference checks: with a subtitle a person made for the same video, in

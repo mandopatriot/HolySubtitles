@@ -167,20 +167,39 @@ func (r FitResult) wrongPart(cues []Cue, subLang string, wins []WindowText) (why
 			}
 		}
 	}
-	// The windows that matched too little within fitSearchMs, looked for in
-	// the whole subtitle.
+	far := r.farWindows(cues, subLang, wins)
+	if len(far) < 2 {
+		return "", false
+	}
+	first := slices.Min(slices.Collect(maps.Keys(far)))
+	return fmt.Sprintf("only part of it is in sync: %d windows, the first window %d, heard its lines %+.0f ms off, more than the %d ms a sync can move them", len(far), first+1, far[first].d, fitMaxOffsetMs), true
+}
+
+// farPart is how many windows heard their lines further off than a sync can
+// move them, and how far, in the middle of them.
+func (r FitResult) farPart(cues []Cue, subLang string, wins []WindowText) (n int, ms int64) {
+	var ds []float64
+	for _, c := range r.farWindows(cues, subLang, wins) {
+		ds = append(ds, c.d)
+	}
+	if len(ds) == 0 {
+		return 0, 0
+	}
+	return len(ds), int64(math.Round(median(ds)))
+}
+
+// farWindows are the windows that matched too little within fitSearchMs, but
+// surely do further away in the subtitle.
+func (r FitResult) farWindows(cues []Cue, subLang string, wins []WindowText) map[int]clearWindow {
+	heard, sure := windowShifts(r.anchors), clearWindows(r.anchors)
 	rest := make([]bool, len(wins))
 	for i, w := range wins {
 		_, has := heard[i]
 		rest[i] = !has && w.Err == nil && heardIn(w, subLang)
 	}
 	far := clearWindows(anchorsWithin(candidates(cues), wins, rest, 1, r.Timing == "words", math.Inf(1)))
-	maps.DeleteFunc(far, func(w int, c clearWindow) bool { return math.Abs(c.d) <= fitSearchMs || !inOrder(w, c) })
-	if len(far) < 2 {
-		return "", false
-	}
-	first := slices.Min(slices.Collect(maps.Keys(far)))
-	return fmt.Sprintf("only part of it is in sync: %d windows, the first window %d, heard its lines %+.0f ms off, more than the %d ms a sync can move them", len(far), first+1, far[first].d, fitMaxOffsetMs), true
+	maps.DeleteFunc(far, func(w int, c clearWindow) bool { return math.Abs(c.d) <= fitSearchMs || !r.inOrder(sure, w, c) })
+	return far
 }
 
 // agrees says whether a window that heard its lines d off counts as right: at

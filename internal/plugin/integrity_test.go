@@ -2,12 +2,18 @@ package plugin
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"math"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -236,7 +242,257 @@ func TestCheckMisfitTurnedDown(t *testing.T) {
 	}
 }
 
+// A stop or the time limit during a turn-down doesn't lose what HolyArrs did:
+// it is on the status page and in the report as turned down.
+func TestTurnedDownWhileStopping(t *testing.T) {
+	for _, over := range []error{context.Canceled, context.DeadlineExceeded} {
+		r := misfitRig(t, halfway)
+		r.ft.row = siteRow()
+		set := readySettings()
+		set.TurnDown = true
+		a, err := newApp(t.TempDir(), set, r.k.ha, []Folder{{"movies", filepath.Dir(filepath.Dir(r.loc.Video))}}, r.log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.checker.asr, a.checker.open = r.av, r.k.open
+		ctx, stop := withJobClock(context.Background(), time.Hour)
+		defer stop()
+		r.ft.turningDown = func() { ctx.(*jobClock).end(over); time.Sleep(100 * time.Millisecond) }
+		retry := a.runJob(ctx, Job{EventID: 1, TitleID: 7, Kind: "movie", FileID: 70, Path: r.c.SubRel})
+		rep, _ := a.reports.get(700)
+		if s, _ := a.status.recent(); len(r.turnDowns()) != 1 || len(retry) != 0 || len(s) != 1 || s[0].Outcome != "turned down" || rep == nil || rep.Outcome != "turned down" {
+			t.Errorf("%v: turned down %d times, tried again %v, status %+v, report %+v", over, len(r.turnDowns()), retry, s, rep)
+		}
+	}
+}
+
+// sharedFile is a second video of title 7 with row's file beside it too.
+func sharedFile(row SubRow) FileView {
+	row.ID, row.FileID, row.Origin, row.SiteKey = 711, 71, "found", nil
+	return FileView{FileID: 71, RelativePath: "Film/Film.mp4", Subtitles: []SubRow{row}}
+}
+
+type longVideo struct {
+	video
+	ms int64
+}
+
+func (v longVideo) Duration() int64 { return v.ms }
+
+// sharedRig is a film whose subtitle Film.mp4 has too, which is longer by ms.
+// With err that one is Film.webm, and opening it ends so.
+func sharedRig(t *testing.T, ms int64, err error) *checkRig {
+	cues := film(21, filmMs)
+	return shareSub(t, newRig(t, newFakeAV(cues, 1, 2500), cues), ms, err)
+}
+
+// shareSub is r, of a film as long as filmMs, with that second video.
+func shareSub(t *testing.T, r *checkRig, ms int64, err error) *checkRig {
+	lib := filepath.Dir(filepath.Dir(r.loc.Video))
+	apart := t.TempDir()
+	touch(t, filepath.Join(apart, "Another/Another.mkv")) // an empty folder counts as away
+	r.k.folders, r.ft.extra = []Folder{{"other", apart}, {"movies", lib}}, []FileView{sharedFile(r.ft.row)}
+	if err != nil {
+		r.ft.extra[0].RelativePath = "Film/Film.webm"
+	}
+	// An mvhd of 1000 units a second in a moov, all an MP4 is read for.
+	b := binary.BigEndian.AppendUint32(append([]byte("\x00\x00\x00\x24moov\x00\x00\x00\x1cmvhd"), make([]byte, 12)...), 1000)
+	overwrite(t, filepath.Join(lib, r.ft.extra[0].RelativePath), string(binary.BigEndian.AppendUint32(b, uint32(filmMs+ms))))
+	r.k.open = func(p string) (video, io.Closer, error) {
+		if filepath.Base(p) != "Film.mkv" {
+			return longVideo{r.av, filmMs + ms}, io.NopCloser(nil), err
+		}
+		return r.av, io.NopCloser(nil), nil
+	}
+	return r
+}
+
+var errTestDisk = &fs.PathError{Op: "read", Path: "Film.webm", Err: syscall.EIO}
+
+func TestOtherCut(t *testing.T) {
+	const unknown = "Film.mp4 has the same subtitle file, and whether both videos are as long can't be told"
+	for _, c := range []struct {
+		name string
+		ms   int64
+		err  error
+		set  func(r *checkRig)
+		want string
+	}{
+		{"as long", 0, nil, nil, ""},
+		{"a second longer", 1000, nil, nil, ""},
+		{"a second shorter", -1000, nil, nil, ""},
+		{"a bit more than a second longer", 1001, nil, nil, "Film.mp4 has the same subtitle file and is 1:40:01 long, this video 1:40:00"},
+		{"three minutes shorter", -180_000, nil, nil, "Film.mp4 has the same subtitle file and is 1:37:00 long, this video 1:40:00"},
+		{"its length isn't in it", -filmMs, nil, nil, unknown},
+		{"this one's length isn't in it", 0, nil, func(r *checkRig) { r.av.dur = 0 }, unknown},
+		{"one the plugin can't read", 0, fmt.Errorf("%w: can't read it", errRule), nil, strings.ReplaceAll(unknown, "mp4", "webm")},
+		{"its file is gone", 0, nil, func(r *checkRig) { os.Remove(strings.TrimSuffix(r.loc.Video, "mkv") + "mp4") }, unknown},
+		{"the folder isn't known", 0, nil, func(r *checkRig) { r.k.folders = r.k.folders[:1] }, unknown},
+		{"the second other one", 0, nil, func(r *checkRig) {
+			r.ft.extra = append(r.ft.extra, FileView{FileID: 72, RelativePath: "Film/Film.avi"})
+		}, strings.ReplaceAll(unknown, "mp4", "avi")},
+	} {
+		r := sharedRig(t, c.ms, c.err)
+		if c.set != nil {
+			c.set(r)
+		}
+		if got, err := r.k.otherCut(r.loc, r.ft.extra); got != c.want || err != nil {
+			t.Errorf("%s: %q, %v, want %q", c.name, got, err, c.want)
+		}
+	}
+	for name, set := range map[string]func(r *checkRig){
+		"the disk fails":              func(*checkRig) {},
+		"this one's folder went away": func(r *checkRig) { r.k.folders[1].Path = filepath.Join(t.TempDir(), "gone") },
+		"this video is gone": func(r *checkRig) {
+			r.k.open = func(p string) (video, io.Closer, error) { _, err := os.Open(p + "x"); return nil, nil, err }
+		},
+	} {
+		r := sharedRig(t, 0, errTestDisk)
+		set(r)
+		if got, err := r.k.otherCut(r.loc, r.ft.extra); got != "" || !stoppedByLimit(context.Background(), err) {
+			t.Errorf("%s: %q, %v, want another try", name, got, err)
+		}
+	}
+}
+
+// An MP4 is known by its name, in small or capital letters.
+func TestVideoLength(t *testing.T) {
+	r := sharedRig(t, 0, nil)
+	b := readFile(t, filepath.Join(r.k.folders[1].Path, "Film/Film.mp4"))
+	r.k.open = openVideo
+	for name, want := range map[string]int64{"a.mp4": filmMs, "a.MP4": filmMs, "a.m4v": filmMs, "a.M4V": filmMs, "a.avi": 0, "a.mkv": 0} {
+		p := filepath.Join(t.TempDir(), name)
+		overwrite(t, p, b)
+		if ms, err := r.k.length(p); ms != want || (err == nil) != (want > 0) {
+			t.Errorf("%s: %d ms, %v, want %d", name, ms, err, want)
+		}
+	}
+	if _, err := r.k.length(filepath.Join(t.TempDir(), "a.mp4")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("an MP4 that is gone: %v", err)
+	}
+}
+
+// Reading the lengths can take seconds: a subtitle that changed meanwhile isn't
+// synced by what was heard before.
+func TestCheckSharedFileChangedMeanwhile(t *testing.T) {
+	r := sharedRig(t, 0, nil)
+	open, opened := r.k.open, 0
+	r.k.open = func(p string) (video, io.Closer, error) {
+		if opened++; opened == 2 { // the first is the check's own
+			writeSRT(t, r.loc.Sub, film(4, filmMs))
+		}
+		return open(p)
+	}
+	err := r.run()
+	if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "the file changed since it was read") || opened != 2 {
+		t.Errorf("%v, opened %d times", err, opened)
+	}
+	r.noSync(t)
+}
+
+// The app's own checker knows the folders, and so finds the other video.
+func TestAppSyncsSharedFile(t *testing.T) {
+	for ms, synced := range map[int64]int{0: 1, 180_000: 0} {
+		r := sharedRig(t, ms, nil)
+		a, err := newApp(t.TempDir(), readySettings(), r.k.ha, r.k.folders, r.log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.checker.asr, a.checker.open = r.av, r.k.open
+		a.runJob(context.Background(), Job{EventID: 1, TitleID: 7, Kind: "movie", FileID: 70, Path: r.c.SubRel})
+		if len(r.ft.syncs) != synced || strings.Contains(r.log.String(), "can't be told") {
+			t.Errorf("%d ms longer: synced %v, log:\n%s", ms, r.ft.syncs, r.log)
+		}
+	}
+}
+
+func overwrite(t *testing.T, p, s string) {
+	t.Helper()
+	if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readFile(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// A sync changes the file for each video that has it, so it's only made when
+// all of them are as long, as two copies of one cut are.
+func TestCheckSharedFile(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		ms   int64
+		err  error
+		set  func(r *checkRig)
+		want string // "synced", "would sync", "left alone" or "failed"
+	}{
+		{"as long", 0, nil, nil, "synced"},
+		{"longer", 180_000, nil, nil, "left alone"},
+		{"longer, check only", 180_000, nil, func(r *checkRig) { r.k.checkOnly = true }, "left alone"},
+		{"the disk fails", 0, errTestDisk, nil, "failed"},
+	} {
+		r := sharedRig(t, c.ms, c.err)
+		if c.set != nil {
+			c.set(r)
+		}
+		out := &syncOutcome{}
+		err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc)
+		e := syncEntryFor(r.c, out, err, time.Now())
+		if e.Outcome != c.want || (len(r.ft.syncs) == 1) != (c.want == "synced") {
+			t.Errorf("%s: %s (%s), synced %v, want %s", c.name, e.Outcome, e.Note, r.ft.syncs, c.want)
+		}
+		if c.want != "left alone" {
+			continue
+		}
+		// The page shows a note up to its semicolon. The report has the fix as
+		// one held back, and measures the file as it still is.
+		if note, _, _ := strings.Cut(e.Note, ";"); note != "only reported, as Film.mp4 has the same subtitle file and is 1:43:00 long, this video 1:40:00" {
+			t.Errorf("%s: %q", c.name, note)
+		}
+		rep := out.Report
+		if rep == nil || rep.Fix != nil || rep.Unsent == nil || rep.Unsent.Why != unsentShared || abs64(rep.Unsent.Ms-2500) > 30 {
+			t.Fatalf("%s: report %+v", c.name, rep)
+		}
+		if s := scoreSync(rep); s.Score >= refreshBelow || rep.LinesIn1000 > 0 {
+			t.Errorf("%s: 2.5 s off and left so, it scores %d, with %d lines within a second", c.name, s.Score, rep.LinesIn1000)
+		}
+	}
+	// With a break and at an odd speed the report says what was held back too:
+	// of several parts the furthest shift.
+	cues := film(47, filmMs)
+	for name, c := range map[string]struct {
+		rig  *checkRig
+		want unsentFix
+	}{
+		"a break": {breakRig(t, cues, func(ms int64) (float64, bool) {
+			if ms < cues[700].StartMs {
+				return float64(ms) + 2000, true
+			}
+			return float64(ms) + 6500, true
+		}, true, 47), unsentFix{Why: unsentShared, Ms: 6500, Parts: true}},
+		"an odd speed": {speedRig(t, 1.096, func(int) bool { return false }), unsentFix{Why: unsentShared, Speed: true}},
+	} {
+		r := shareSub(t, c.rig, 180_000, nil)
+		out := &syncOutcome{}
+		err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc)
+		if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "only reported, as") || len(r.ft.syncs) != 0 || out.Report == nil {
+			t.Fatalf("%s: %v, synced %v", name, err, r.ft.syncs)
+		}
+		got := out.Report.Unsent
+		if got == nil || out.Report.Fix != nil || got.Why != c.want.Why || got.Parts != c.want.Parts || got.Speed != c.want.Speed || c.want.Ms != 0 && abs64(got.Ms-c.want.Ms) > 30 {
+			t.Errorf("%s: %+v, want %+v; fix %v", name, got, c.want, out.Report.Fix)
+		}
+	}
+}
+
 func TestCheckMisfitNotTurnedDown(t *testing.T) {
+	share := func(r *checkRig) { r.ft.extra = []FileView{sharedFile(r.ft.row)} }
 	cases := []struct {
 		name string
 		sub  func([]Cue) []Cue
@@ -248,6 +504,8 @@ func TestCheckMisfitNotTurnedDown(t *testing.T) {
 		{"chosen by a person", halfway, func(r *checkRig) { r.c.Fetched = false }, "(only reported: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down)", "doesn't fit"},
 		{"waited for room", halfway, func(r *checkRig) { r.c.Late = true }, "(only reported: this check had to wait for room in the queue)", "doesn't fit"},
 		{"only too sparse", func(c []Cue) []Cue { return keepOneIn(c, 25) }, func(*checkRig) {}, "(only reported: a subtitle that is only too sparse is never turned down)", "doesn't fit"},
+		{"shared with another video", halfway, share, "(only reported: another video has the same subtitle file, and it may fit that one)", "doesn't fit"},
+		{"shared, check only", halfway, func(r *checkRig) { share(r); r.k.checkOnly = true }, "(only reported: another video has the same subtitle file, and it may fit that one)", "doesn't fit"},
 		{"HolyArrs refuses", halfway, func(r *checkRig) { r.ft.turnDownErr = http.StatusBadRequest },
 			"(turning it down failed: HolyArrs answered 400: only a subtitle HolyArrs fetched from a site can be turned down)", "doesn't fit"},
 	}

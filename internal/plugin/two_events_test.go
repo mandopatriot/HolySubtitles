@@ -72,12 +72,13 @@ func TestNextWaitsForSameSubtitle(t *testing.T) {
 	a, _ := testApp(t, readySettings(), t.TempDir())
 	one, title := Job{EventID: 1, TitleID: 42, FileID: 311, Path: "a.en.srt"}, Job{TitleID: 42, Manual: true}
 	other, elsewhere := Job{EventID: 2, TitleID: 42, FileID: 311, Path: "a.fr.srt"}, Job{EventID: 3, TitleID: 43, FileID: 311, Path: "a.en.srt"}
-	again := one
+	again, twin := one, one
 	again.EventID = 4
+	twin.EventID, twin.FileID = 5, 312 // another video that has the file too
 	for _, c := range []struct {
 		running, next Job
 		waits         bool
-	}{{one, again, true}, {one, title, true}, {title, one, true}, {one, other, false}, {title, elsewhere, false}} {
+	}{{one, again, true}, {one, twin, true}, {one, title, true}, {title, one, true}, {one, other, false}, {title, elsewhere, false}} {
 		a.inFlight = map[Job]bool{c.running: true}
 		a.st.Pending = []Job{c.running, c.next}
 		if _, ok, _ := a.next(); ok == c.waits {
