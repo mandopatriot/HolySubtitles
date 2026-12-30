@@ -56,12 +56,12 @@ func writeFileAtomic(dir, name string, b []byte) error {
 
 // cleanTempFiles removes the temporary files of writeFileAtomic that a stop
 // left behind, everywhere the plugin writes them: the data folder itself
-// (state, status, language checks), made, reports and each work folder. It
+// (state, status, language checks), made, reports, heard and each work folder. It
 // runs at start, when nothing is being written.
 func cleanTempFiles(dataDir string) {
 	// Directory entries, not filepath.Glob: the data folder's own path may
 	// hold pattern characters.
-	dirs := []string{dataDir, filepath.Join(dataDir, madeDirName), filepath.Join(dataDir, reportsDirName)}
+	dirs := []string{dataDir, filepath.Join(dataDir, madeDirName), filepath.Join(dataDir, reportsDirName), filepath.Join(dataDir, heardDirName)}
 	workRoot := filepath.Join(dataDir, workDirName)
 	works, _ := os.ReadDir(workRoot)
 	for _, w := range works {
@@ -92,9 +92,10 @@ func madeID(fileID int64, key string) string {
 // madeTiming names how word times are read: wordLeadSec for every answer
 // in 1.4.1; since 1.4.2 decided once per make by decideWordTiming, on the
 // first chunk that can tell, and kept for the rest; since 1.4.3 aligned
-// words also move alignLeadSec earlier; now words whose server added its
-// model's lead aren't moved any further (dtwLead).
-const madeTiming = "word-timing-4"
+// words also move alignLeadSec earlier; since 2.2.0 words whose server added
+// its model's lead aren't moved any further, and now by exactly what the
+// server says remains (dtwLead).
+const madeTiming = "word-timing-5"
 
 // madeCuts names how the chunks are joined: before "cuts-2" every chunk was
 // 90 s and lines at the cuts could be lost.

@@ -251,13 +251,16 @@ func (d *langDetector) check(ctx context.Context, j detectJob) (detection, error
 		return detection{At: d.now().Unix()}, nil // too large to send: never sure
 	}
 	durMs = min(durMs, detectWindowMs)
+	d.mu.Lock()
+	late := d.known[j.key.String()].Late > 0 // uploaded then, also after a restart
+	d.mu.Unlock()
 	votes := map[string][]float64{}
 	answered := 0
 	var lastErr error
 	for i, st := range detectStarts(v.Duration()) {
 		// The middle of the usual window, or of what the video has of it.
 		st += max(0, (min(media.WindowMs, v.Duration()-st)-durMs)/2)
-		lang, conf, err := d.window(ctx, fmt.Sprintf("language check of %s, track %d, window %d of %d", j.key.Path, j.key.Track, i+1, detectWindows), v, j.track, st, durMs)
+		lang, conf, err := d.window(ctx, fmt.Sprintf("language check of %s, track %d, window %d of %d", j.key.Path, j.key.Track, i+1, detectWindows), v, j.track, st, durMs, late)
 		if ctx.Err() != nil {
 			return detection{}, ctx.Err()
 		}
@@ -315,8 +318,25 @@ func (d *langDetector) check(ctx context.Context, j detectJob) (detection, error
 }
 
 // window cuts one window to a file in the data folder, sends it to
-// /detect-language through the queue and removes the file.
-func (d *langDetector) window(ctx context.Context, name string, v video, t media.Track, startMs, durMs int64) (string, float64, error) {
+// /detect-language through the queue and removes the file, or has the server
+// read it by path (byPath) unless upload is set.
+func (d *langDetector) window(ctx context.Context, name string, v video, t media.Track, startMs, durMs int64, upload bool) (string, float64, error) {
+	ctx = withUploadName(ctx, name)
+	var p *pathWindow
+	if !upload {
+		p = byPath(ctx, name, d.asr, v, t, startMs, durMs)
+	}
+	if p != nil {
+		var lang string
+		var conf float64
+		err := p.ask(func() (err error) {
+			lang, conf, err = d.send(ctx, p.detect)
+			return err
+		})
+		if !p.refused(err) {
+			return lang, conf, err
+		}
+	}
 	f, err := newWindowFile(d.dataDir)
 	if err != nil {
 		return "", 0, err
@@ -334,11 +354,13 @@ func (d *langDetector) window(ctx context.Context, name string, v video, t media
 	case win.Blocks == 0:
 		return "", 0, fmt.Errorf("no audio at %d ms", startMs)
 	}
-	var lang string
-	var conf float64
-	err = d.queue.send(ctx, prioDetect, nil, nil, func() error {
-		var err error
-		lang, conf, err = d.asr.DetectLanguage(withUploadName(ctx, name), f.Name())
+	return d.send(ctx, func(ctx context.Context) (string, float64, error) { return d.asr.DetectLanguage(ctx, f.Name()) })
+}
+
+// send has ask ask the server when it is this check's turn.
+func (d *langDetector) send(ctx context.Context, ask func(context.Context) (string, float64, error)) (lang string, conf float64, err error) {
+	err = d.queue.send(ctx, prioDetect, nil, nil, func() (err error) {
+		lang, conf, err = ask(ctx)
 		return err
 	})
 	switch {

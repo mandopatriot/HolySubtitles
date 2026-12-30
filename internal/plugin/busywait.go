@@ -43,31 +43,28 @@ type statusTask struct {
 	VideoDuration float64 `json:"video_duration"` // seconds of audio
 }
 
-// readStatusTasks reads the "tasks" list of a /status answer, stopping
-// right after it. ok is false for anything that isn't a JSON object with
-// a "tasks" list.
-func readStatusTasks(r io.Reader) (tasks []statusTask, ok bool) {
+// readStatusKey reads the value of want in a /status answer into v, such as
+// its "tasks" list, stopping right after it. ok is false for anything that
+// isn't a JSON object with such a value.
+func readStatusKey(r io.Reader, want string, v any) (ok bool) {
 	dec := json.NewDecoder(r)
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return nil, false
+		return false
 	}
 	for dec.More() {
 		t, err := dec.Token()
 		if err != nil {
-			return nil, false
+			return false
 		}
-		if key, _ := t.(string); key == "tasks" {
-			if err := dec.Decode(&tasks); err != nil {
-				return nil, false
-			}
-			return tasks, true
+		if key, _ := t.(string); key == want {
+			return dec.Decode(v) == nil
 		}
 		var skip json.RawMessage
 		if err := dec.Decode(&skip); err != nil {
-			return nil, false
+			return false
 		}
 	}
-	return nil, false
+	return false
 }
 
 // busyWith says whether tasks show the server busy with someone else's
@@ -75,7 +72,8 @@ func readStatusTasks(r io.Reader) (tasks []statusTask, ok bool) {
 // by file name and length only. It is busy when this upload is listed as
 // queued behind another task, or when another client's task of at least
 // longJobSec of audio is running (with this upload running beside it, or
-// not listed yet).
+// not listed yet). A task that long is never ours: a window asked for by path
+// has its film's name, and so has another client's job on that film.
 func busyWith(tasks []statusTask, ours string) (bool, string) {
 	var mine, longest, longestActive *statusTask
 	for i := range tasks {
@@ -83,7 +81,7 @@ func busyWith(tasks []statusTask, ours string) (bool, string) {
 		if t.Status != "active" && t.Status != "queued" {
 			continue
 		}
-		if t.Filename == ours {
+		if t.Filename == ours && t.VideoDuration < longJobSec {
 			mine = t
 			continue
 		}
@@ -144,36 +142,47 @@ func busyStart(ctx context.Context) time.Time {
 // that the server has ours and works on nothing else. The read gets at most
 // limit.
 func (w *Whisper) serverBusy(ctx context.Context, ours string, limit time.Duration) (busy bool, why string, alone bool) {
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, w.Base+"/status", nil)
-	if err != nil {
-		return false, "", false
-	}
-	req.Header.Set("Accept", "application/json")
-	c := *w.HTTP
-	c.Timeout = 0 // ctx bounds it
-	resp, err := c.Do(req)
-	if err != nil {
-		return false, "", false
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return false, "", false
-	}
-	tasks, ok := readStatusTasks(io.LimitReader(resp.Body, statusMaxBytes))
-	if !ok {
+	var tasks []statusTask
+	if w.getStatus(ctx, limit, "tasks", &tasks) != nil {
 		return false, "", false
 	}
 	busy, why = busyWith(tasks, ours)
 	for _, t := range tasks {
-		if t.Filename == ours {
+		if t.Filename == ours && t.VideoDuration < longJobSec {
 			alone = alone || t.Status == "active" || t.Status == "queued"
 		} else if t.Status == "active" {
 			return busy, why, false
 		}
 	}
 	return busy, why, alone
+}
+
+// errNotInStatus is a GET /status that was answered, but without the key.
+var errNotInStatus error = markErr("in it")
+
+// getStatus reads key's value in GET /status into v, within limit.
+func (w *Whisper) getStatus(ctx context.Context, limit time.Duration, key string, v any) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, w.Base+"/status", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	c := *w.HTTP
+	c.Timeout = 0 // ctx bounds it
+	resp, err := c.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("it answered %d", resp.StatusCode)
+	}
+	if !readStatusKey(io.LimitReader(resp.Body, statusMaxBytes), key, v) {
+		return fmt.Errorf("no %s %w", key, errNotInStatus)
+	}
+	return nil
 }
 
 // uploadEnd is how an upload's time limit ended it: expired, and then why the

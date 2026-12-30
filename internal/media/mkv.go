@@ -124,7 +124,9 @@ type MKV struct {
 }
 
 // OpenMKV reads a Matroska file's header, tracks, cues and tags. It never
-// reads clusters, so its cost does not depend on the file's size.
+// reads clusters, so its cost does not depend on the file's size. Only when
+// damage hides the first one does it look at the start of those the cues
+// point at.
 func OpenMKV(r io.ReaderAt, size int64) (*MKV, error) {
 	f := &file{r: r, size: size}
 	h, err := f.header(0, size)
@@ -162,6 +164,9 @@ func OpenMKV(r io.ReaderAt, size int64) (*MKV, error) {
 	var seekCues, seekTags int64 = -1, -1
 	var info, tracks, cues, tags *elem
 	err = f.children(seg, nil, func(c elem) (int64, error) {
+		if c.Size == unknownSize && c.ID != idCluster {
+			return 0, corrupt("element %#x at %d has an unknown size", c.ID, c.Off)
+		}
 		c2 := c
 		switch c.ID {
 		case idSeekHead:
@@ -180,13 +185,16 @@ func OpenMKV(r io.ReaderAt, size int64) (*MKV, error) {
 			m.firstCluster = c.Off
 			return 0, errStop{at: c.Off}
 		}
-		if c.Size == unknownSize {
-			return 0, corrupt("element %#x at %d has an unknown size", c.ID, c.Off)
-		}
 		return 0, nil
 	})
 	if _, stopped := err.(errStop); stopped {
 		err = nil
+	}
+	// Damage after Tracks, as in the first cluster's header: the cues may know
+	// the way past it. Not without Info, which says what the times count in.
+	var damage error
+	if errors.Is(err, ErrCorrupt) && info != nil && tracks != nil {
+		damage, err = err, nil
 	}
 	if err != nil {
 		return nil, err
@@ -232,6 +240,20 @@ func OpenMKV(r io.ReaderAt, size int64) (*MKV, error) {
 	}
 	if tags != nil {
 		_ = m.readTags(*tags) // tags only help choose a track; a bad one is ignored
+	}
+	if damage != nil {
+		next, _, ok, err := m.pastDamage(tracks.End(), 0)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, damage
+		}
+		m.firstCluster = next
+		// The film's start leads to the damage, so that a window there says
+		// what it hid, also when no cue pointed into it.
+		m.cues = append([]cue{{pos: tracks.End()}}, m.cues...)
+		m.Warnings = append(m.Warnings, fmt.Sprintf("damaged before the cluster at %d (%v); reading from there", next, damage))
 	}
 	if m.firstCluster < 0 && len(m.cues) == 0 {
 		return nil, corrupt("no clusters")

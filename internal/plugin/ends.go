@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 
 	"whisper-subtitles/internal/media"
 )
@@ -150,21 +151,8 @@ func (r FitResult) wrongPart(cues []Cue, subLang string, wins []WindowText) (why
 		return "", false
 	}
 	heard, sure := windowShifts(r.anchors), clearWindows(r.anchors)
-	agrees := func(w int) bool {
-		return math.Abs(heard[w]-float64(r.OffsetMs)) <= fitInlierTolMs ||
-			slices.ContainsFunc(r.stay, func(g fitSegment) bool { return math.Abs(heard[w]-g.raw) <= fitInlierTolMs })
-	}
-	// A window that hears a song or a scene again, which the subtitle has
-	// only once, matches the lines of the first time. A part that is off
-	// still comes after every line heard before it, and before the later ones.
-	inOrder := func(w int, c clearWindow) bool {
-		for o, x := range sure {
-			if agrees(o) && (w > o && c.first <= x.last || w < o && c.last >= x.first) {
-				return false
-			}
-		}
-		return true
-	}
+	agrees := func(w int) bool { return r.agrees(heard[w]) }
+	inOrder := func(w int, c clearWindow) bool { return r.inOrder(sure, w, c) }
 	ws := slices.Sorted(maps.Keys(heard))
 	back := slices.Clone(ws)
 	slices.Reverse(back)
@@ -193,6 +181,55 @@ func (r FitResult) wrongPart(cues []Cue, subLang string, wins []WindowText) (why
 	}
 	first := slices.Min(slices.Collect(maps.Keys(far)))
 	return fmt.Sprintf("only part of it is in sync: %d windows, the first window %d, heard its lines %+.0f ms off, more than the %d ms a sync can move them", len(far), first+1, far[first].d, fitMaxOffsetMs), true
+}
+
+// agrees says whether a window that heard its lines d off counts as right: at
+// the offset of most windows, or at the shift of a part that stays as it is.
+func (r FitResult) agrees(d float64) bool {
+	return math.Abs(d-float64(r.OffsetMs)) <= fitInlierTolMs ||
+		slices.ContainsFunc(r.stay, func(g fitSegment) bool { return math.Abs(d-g.raw) <= fitInlierTolMs })
+}
+
+// inOrder says whether the lines window w heard come after those of the
+// agreeing windows before it, and before those of the later ones. A window
+// that hears a song or a scene again, which the subtitle has only once,
+// matches the lines of the first time; a part that is off keeps its place.
+func (r FitResult) inOrder(sure map[int]clearWindow, w int, c clearWindow) bool {
+	for o, x := range sure {
+		if r.agrees(x.d) && (w > o && c.first <= x.last || w < o && c.last >= x.first) {
+			return false
+		}
+	}
+	return true
+}
+
+// oddPieces names the windows of a subtitle in sync that heard their lines
+// a second or more off, or gives "". They change nothing, as one piece can be
+// misheard. But then nobody has to find out by watching.
+func (r FitResult) oddPieces(wins []WindowText) string {
+	if !r.inSync {
+		return ""
+	}
+	sure := clearWindows(r.anchors)
+	var odd []string
+	for _, w := range slices.Sorted(maps.Keys(sure)) {
+		c := sure[w]
+		if r.agrees(c.d) || min(math.Abs(c.d), math.Abs(c.d-float64(r.OffsetMs))) < fitTolMs || !r.inOrder(sure, w, c) {
+			continue
+		}
+		side := "late"
+		if c.d > 0 {
+			side = "early"
+		}
+		odd = append(odd, fmt.Sprintf("at %s %.1f s %s", clockWord(wins[w].BaseMs), math.Abs(c.d)/1000, side))
+	}
+	switch len(odd) {
+	case 0:
+		return ""
+	case 1:
+		return "one piece heard its lines off: " + odd[0]
+	}
+	return fmt.Sprintf("%d pieces heard their lines off: %s", len(odd), strings.Join(odd, ", "))
 }
 
 // worseStepMs is how much further off lines under fitTolMs off may get

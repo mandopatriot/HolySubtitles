@@ -480,9 +480,11 @@ func TestDataUsage(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "other"), make([]byte, 2), 0o600)
 	os.MkdirAll(filepath.Join(dir, reportsDirName), 0o700)
 	os.WriteFile(filepath.Join(dir, reportsDirName, "52.json"), make([]byte, 40), 0o600)
+	os.MkdirAll(filepath.Join(dir, heardDirName), 0o700)
+	os.WriteFile(filepath.Join(dir, heardDirName, "a.json"), make([]byte, 60), 0o600)
 	all, parts := dataUsage(dir)
 	total := all.Bytes
-	want := map[string]int64{"Finished subtitles": 1024, "Unfinished subtitles": 300, "Language checks": 50, "Waiting syncs and settings": 7, "This page's history": 0, "Sync reports": 40}
+	want := map[string]int64{"Finished subtitles": 1024, "Unfinished subtitles": 300, "Language checks": 50, "Waiting syncs and settings": 7, "This page's history": 0, "Sync reports": 40, "Heard in the last day": 60}
 	if len(parts) != len(want) {
 		t.Fatalf("parts %+v", parts)
 	}
@@ -491,7 +493,7 @@ func TestDataUsage(t *testing.T) {
 			t.Errorf("%s: %d bytes, want %d", p.Name, p.Bytes, want[p.Name])
 		}
 	}
-	if total != 1024+300+50+7+2+40 || all.Approx {
+	if total != 1024+300+50+7+2+40+60 || all.Approx {
 		t.Errorf("total %+v", all)
 	}
 	for _, p := range parts {
@@ -546,7 +548,7 @@ func TestStatusDataNoSecrets(t *testing.T) {
 	}
 	var d statusData
 	json.Unmarshal(b, &d)
-	if d.Server.State != "up" || !d.Settings.Sync || !d.Settings.Transcribe || d.Syncs[0].File != "Tin Harbor (2016).en.srt" || len(d.Data.Parts) != 6 {
+	if d.Server.State != "up" || !d.Settings.Sync || !d.Settings.Transcribe || d.Syncs[0].File != "Tin Harbor (2016).en.srt" || len(d.Data.Parts) != 7 {
 		t.Errorf("status data %s", b)
 	}
 	a.set.ASRURL = ""

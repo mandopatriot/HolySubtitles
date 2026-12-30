@@ -1,7 +1,7 @@
 {
   "id": "whisper-subtitles",
   "name": "HolySubtitles",
-  "version": "2.2.1",
+  "version": "2.3.0",
   "author": "mandopatriot",
   "description": "Writes subtitles from the video's audio and lines up saved subtitles with the speech, using your own Whisper server.",
   "long_description": "Two jobs, one Whisper server of your own.\n\nSubtitles from the audio: as a subtitle site, it writes one subtitle per wanted language spoken in the video's dialogue tracks (never commentary or audio description), from 90-second pieces. HolyArrs marks it Written from the audio and prefers any subtitle made by a person.\n\nSync: when HolyArrs saves a subtitle, it listens to pieces of the sound and fixes one that is early, late, made for another frame rate, or (with word timings) for another cut. When it isn't sure, or the subtitle plainly doesn't fit the speech, it leaves it alone and says why; one that doesn't fit can be turned down so HolyArrs looks for another. Every change goes through HolyArrs, so History shows it.",
@@ -13,7 +13,7 @@
     "With word timings (Faster-Whisper, WhisperX, INTEL-WHISPER word timestamps), sync fixes lines 0.3 s late or 0.65 s early; phrases: 1 second (subgen 0.5 s).",
     "Its status page on the plugin's card shows the Whisper server, the queue, and recent syncs and transcriptions."
   ],
-  "whats_new": "A repair for subtitles made for another cut of a film: the last lines are no longer moved when nobody was heard saying them, and a beginning or end that is only a little early stays as it is.",
+  "whats_new": "Subtitles whose language isn't in the video's audio, or that follow the original instead of the dub, are now lined up by when somebody speaks. That gives your Whisper server more to do. Japanese, Chinese and Thai subtitles can be synced too: hardly tested, please report problems on GitHub.",
   "licence": "AGPL-3.0",
   "category": "Subtitles",
   "repo": "https://github.com/mandopatriot/HolySubtitles",
@@ -45,7 +45,8 @@
     {"key": "check_only", "label": "Check only", "type": "toggle", "default": "false", "help": "Sync logs what it would change and changes nothing. Writing subtitles is not affected."},
     {"key": "turn_down_misfits", "label": "Turn down subtitles that don't fit the speech", "type": "toggle", "default": "false", "help": "A site-fetched subtitle made by a person matching under 10% of the speech, or stopping early, is turned down so HolyArrs looks for another. Off: only reported."},
     {"key": "refresh_from_list", "label": "Refresh subtitles that fit badly", "type": "toggle", "default": "false", "help": "Buttons on the status page's refresh list for subtitles surely under 40: turn down a site's, or write ours again. 3 a run, 10 a day; never hand-chosen ones."},
-    {"key": "recheck_synced", "label": "Check subtitles this plugin synced again", "type": "toggle", "default": "false", "help": "Checks each subtitle this plugin synced once more; Check these titles includes them. Subtitles a person synced, or synced before 1.2.0, are never checked again."}
+    {"key": "recheck_synced", "label": "Check subtitles this plugin synced again", "type": "toggle", "default": "false", "help": "Checks each subtitle this plugin synced once more; Check these titles includes them. Subtitles a person synced, or synced before 1.2.0, are never checked again."},
+    {"key": "library_paths", "label": "Library folders on the Whisper server", "type": "text", "default": "", "help": "Only if that server can read your library and uploads to it are slow. Folder name here = its path there: movies=/media/movies, shows=/media/tv. Empty: off."}
   ],
   "resources": {"memory_mib": 384, "cpus": 1, "processes": 64, "open_files": 256},
   "min_app_version": "1.3.23"

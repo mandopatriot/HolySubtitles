@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -115,6 +117,64 @@ func TestWrittenSurvivesRestart(t *testing.T) {
 	stop()
 	if st, _ := loadState(dir); len(st.Written) != 0 {
 		t.Errorf("still saved: %+v", st.Written)
+	}
+}
+
+// A check of the whole title can take the place of a written subtitle's own
+// event, when the queue is full. It notes the ids too.
+func TestWrittenNotedByTitleCheck(t *testing.T) {
+	var code atomic.Int32
+	code.Store(http.StatusOK)
+	a, log := writtenApp(t, t.TempDir(), &code)
+	a.check = func(context.Context, Candidate, Located) error { return nil }
+	a.reports.putWrite(&writeReport{FileID: 311, Language: "fr", Lines: 8})
+	a.runJob(context.Background(), Job{TitleID: 42, Manual: true})
+	if r, ok := a.reports.getWrite(311, "fr"); !ok || r.TitleID != 42 || r.SubtitleID != 4 {
+		t.Errorf("report %+v\n%s", r, log)
+	}
+}
+
+// The file as a check of the whole title finds it is the one this plugin wrote
+// only when it was saved soon after: a person may have repaired it since, and
+// writing it again would throw that away. The subtitle's own event comes when
+// HolyArrs saves the file, so it counts whenever it was written.
+func TestWrittenRepairedBeforeTitleCheck(t *testing.T) {
+	event := Job{EventID: 5121, TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).fr.srt"}
+	for _, c := range []struct {
+		name  string
+		saved time.Duration // the file's time, after the subtitle was written
+		job   Job
+		ours  bool
+	}{
+		{"saved soon after", 3 * time.Hour, Job{TitleID: 42, Manual: true}, true},
+		{"repaired days later", 5 * 24 * time.Hour, Job{TitleID: 42, Manual: true}, false},
+		{"older than it", -2 * time.Hour, Job{TitleID: 42, Manual: true}, false},
+		{"its own event days later", 5 * 24 * time.Hour, event, true},
+	} {
+		var code atomic.Int32
+		code.Store(http.StatusOK)
+		a, _ := writtenApp(t, t.TempDir(), &code)
+		a.check = func(context.Context, Candidate, Located) error { return nil }
+		lib, now := a.folders[0].Path, time.Now()
+		video, rel := "Tin Harbor (2016)/Tin Harbor (2016).mkv", event.Path
+		touch(t, filepath.Join(lib, video))
+		writeSRT(t, filepath.Join(lib, rel), film(3, filmMs))
+		wrote := now.Add(-6 * 24 * time.Hour)
+		if err := os.Chtimes(filepath.Join(lib, rel), wrote.Add(c.saved), wrote.Add(c.saved)); err != nil {
+			t.Fatal(err)
+		}
+		a.reports.now = func() time.Time { return wrote }
+		a.reports.putWrite(&writeReport{FileID: 311, Language: "fr", Lines: 8})
+		a.reports.now = func() time.Time { return now }
+		a.runJob(context.Background(), c.job)
+		r, _ := a.reports.getWrite(311, "fr")
+		if r.SubtitleID != 4 {
+			t.Fatalf("%s: report %+v", c.name, r)
+		}
+		err := a.asChecked(*writeEntryOf("w311-fr.json", r), nil, video, &SubRow{ID: 4, RelativePath: &rel})
+		if (err == nil) != c.ours {
+			t.Errorf("%s: %v", c.name, err)
+		}
 	}
 }
 

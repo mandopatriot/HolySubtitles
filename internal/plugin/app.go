@@ -79,7 +79,9 @@ type app struct {
 	// page shows of recent work, and pages serves that page.
 	queue  *asrQueue
 	status *statusLog
-	pages  *pageServer
+	// library is nil without library_paths.
+	library *pathLibrary
+	pages   *pageServer
 	// reports keeps each check's report (reports/ in the data folder).
 	reports *reportStore
 	// scrub takes secrets, addresses and folder paths out of a note.
@@ -124,12 +126,17 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 	a.labels = newLabeler(ha, time.Now, a.logf)
 	a.pages.label = a.labels.label
 	a.pages.refresh = a.refresh
-	k := &checker{ha: ha, queue: q, dataDir: dataDir, checkOnly: set.CheckOnly, turnDown: set.TurnDown, logf: a.logf, open: openVideo}
+	k := &checker{ha: ha, queue: q, dataDir: dataDir, checkOnly: set.CheckOnly, turnDown: set.TurnDown, logf: a.logf, open: openVideo, heard: heardVideos{dataDir, set.ASRURL}}
+	k.heard.prune()
 	if set.ASRURL != "" {
 		w := newWhisper(set.ASRURL).withKey(set.APIKey)
 		w.Logf = a.logf
+		if len(set.LibraryPaths) > 0 {
+			a.library = newLibrary(set.LibraryPaths, folders, a.logf)
+			w.library = a.library
+		}
 		k.asr = w
-		q.watchDown(w.Ready, a.logf)
+		q.watchDown(w.probe, a.logf)
 		if set.Transcribe {
 			a.detect = newLangDetector(dataDir, w, q, openVideo, a.logf)
 			s := &searcher{set: set, folders: folders, tracks: newTrackCache(openVideo), wait: searchWait, logf: a.logf, detect: a.detect, gen: a.gen}
@@ -552,6 +559,14 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 	a.reports.noteGone(j.TitleID, files)
 	var cands []Candidate
 	if j.wholeTitle() {
+		// It may have taken the place of a written subtitle's own event.
+		for _, f := range files {
+			for _, r := range f.Subtitles {
+				if r.Made != nil && *r.Made == madeTranscribed && r.State == "present" && r.RelativePath != nil {
+					a.referenceWritten(files, Job{TitleID: j.TitleID, FileID: f.FileID, SubtitleID: r.ID, Path: *r.RelativePath})
+				}
+			}
+		}
 		var skipped []string
 		cands, skipped = pickForTitle(files, a.set, a.ours(files))
 		for _, s := range skipped {
@@ -890,11 +905,11 @@ func (a *app) noteWritten(ctx context.Context) {
 }
 
 // referenceWritten adds the reference checks to the written report of the
-// subtitle an event names, when it is one this plugin wrote from the audio
+// subtitle a job names, when it is one this plugin wrote from the audio
 // and the same video has a subtitle a person made, in any language, to
 // compare with. HolyArrs saves a written subtitle after the make, and only
-// its event names the title, so this is where the other subtitles can be
-// listed.
+// its event, or a check of the whole title, names the title, so this is
+// where the other subtitles can be listed.
 func (a *app) referenceWritten(files []FileView, j Job) {
 	if a.reports == nil {
 		return
@@ -930,9 +945,20 @@ func (a *app) referenceWritten(files []FileView, j Job) {
 		// The ids the refresh list needs to write it again, saved now
 		// whatever the reference checks do.
 		if rep.SubtitleID != written.ID || rep.TitleID != j.TitleID {
+			wrote := time.Unix(rep.At, 0)
 			rep.SubtitleID, rep.TitleID, rep.SHA256 = written.ID, j.TitleID, ""
+			if j.EventID == 0 {
+				rep.SHA256 = "not known" // never a file's
+			}
 			if loc, err := locateIn(a.folders, files, f.RelativePath, *written.RelativePath); err == nil {
-				if _, sum, err := readSub(loc.Sub); err == nil {
+				// Its event comes as HolyArrs saves it. Without one, a file
+				// from a day later may be one a person repaired.
+				ours := j.EventID != 0
+				if fi, err := os.Stat(loc.Sub); err == nil && !ours {
+					age := fi.ModTime().Sub(wrote)
+					ours = age > -time.Minute && age < 24*time.Hour
+				}
+				if _, sum, err := readSub(loc.Sub); err == nil && ours {
 					rep.SHA256 = fmt.Sprintf("%x", sum)
 				}
 			}

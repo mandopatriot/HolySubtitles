@@ -822,6 +822,118 @@ func (f *failingAfter) ReadAt(p []byte, off int64) (int, error) {
 	return f.r.ReadAt(p, off)
 }
 
+// A film whose first cluster can't be found opens at the next one its cues
+// know, and a window at its start says what the damage hid.
+func TestOpenDamagedFirstCluster(t *testing.T) {
+	good, _ := buildMKV(srcOpts{tags: true})
+	open := func(b []byte) (*MKV, error) { return OpenMKV(bytes.NewReader(b), int64(len(b))) }
+	sound, err := open(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second, third := sound.cues[0].pos, sound.cues[1].pos, sound.cues[2].pos
+	info := bytes.Index(good, ebmlID(nil, idInfo))
+	tracks := bytes.Index(good, ebmlID(nil, idTracks))
+	cues := int(first) + bytes.Index(good[first:], ebmlID(nil, idCues))
+	cue, err := sound.f.header(int64(cues), sound.segEnd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extract := func(m *MKV, start, dur int64) (Window, []byte) {
+		var out bytes.Buffer
+		win, err := m.Extract(m.Tracks[1], start, dur, 64<<20, &out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return win, out.Bytes()
+	}
+	_, want := extract(sound, 20_000, 20_000)
+
+	for name, tc := range map[string]struct {
+		damage func(b []byte)
+		base   int64 // where the film can be read from; 0 when it is refused
+	}{
+		"header wiped":              {func(b []byte) { clear(b[first : first+12]) }, 5000},
+		"longer than the film":      {func(b []byte) { copy(b[first+4:], sizeOfLen(1<<28-2, 4)) }, 5000},
+		"reads as another element":  {func(b []byte) { copy(b[first:], append([]byte{0xEC}, sizeOfLen(500, 2)...)) }, 5000},
+		"the second one too":        {func(b []byte) { clear(b[first:third]) }, 10_000},
+		"no cue for it":             {func(b []byte) { b[first] = 0; b[cue.DataOff] = 0xEC }, 5000}, // its CuePoint made a Void
+		"cues wiped":                {func(b []byte) { b[first] = 0; b[cues] = 0 }, 0},
+		"Tracks wiped":              {func(b []byte) { b[first] = 0; b[tracks] = 0 }, 0},
+		"Tracks of an unknown size": {func(b []byte) { copy(b[tracks+4:], sizeOfLen(1<<14-1, 2)) }, 0},
+		"a track wiped":             {func(b []byte) { b[first] = 0; b[tracks+6] = 0 }, 0},
+		"no Info":                   {func(b []byte) { b[first] = 0; b[info+3]++ }, 0}, // an element nobody knows
+	} {
+		b := bytes.Clone(good)
+		tc.damage(b)
+		m, err := open(b)
+		if tc.base == 0 {
+			if !errors.Is(err, ErrCorrupt) {
+				t.Errorf("%s: %v, want refused", name, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v, want it opened", name, err)
+			continue
+		}
+		win, _ := extract(m, 0, 60_000)
+		if win.BaseMs < tc.base || win.BaseMs > tc.base+100 || !win.BrokenAtStart || win.BrokenTo != 0 || win.EndMs < 59_900 {
+			t.Errorf("%s: %+v, want from %d to the end", name, win, tc.base)
+		}
+		if win, got := extract(m, 20_000, 20_000); win.BrokenAtStart || !bytes.Equal(got, want) {
+			t.Errorf("%s: a window further in isn't the sound film's: %+v", name, win)
+		}
+	}
+
+	// Without cues there is no way past it, and a film that is only cut off,
+	// or still being written, holds none.
+	noCues, _ := buildMKV(srcOpts{noCues: true})
+	noCues[bytes.Index(noCues, ebmlID(nil, idCluster))] = 0
+	growing, _ := buildMKV(srcOpts{unknownSegment: true})
+	growing = growing[:bytes.Index(growing, ebmlID(nil, idCluster))+2000]
+	for name, b := range map[string][]byte{"no cues": noCues, "still being written": growing} {
+		if _, err := open(b); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s: %v, want refused", name, err)
+		}
+	}
+
+	// Rubbish from the first cluster to the cues costs one read for each cue
+	// tried.
+	b, _ := buildMKV(srcOpts{clusterMs: 50})
+	m, err := open(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := m.cues[0].pos
+	clear(b[from : from+int64(bytes.Index(b[from:], ebmlID(nil, idCues)))])
+	cr := &countReader{r: bytes.NewReader(b)}
+	n := allocs(func() { _, err = OpenMKV(cr, int64(len(b))) })
+	if !errors.Is(err, ErrCorrupt) || cr.calls > 100+maxDamagedCues || n > 8<<20 {
+		t.Errorf("rubbish: %v, %d reads, %d bytes allocated", err, cr.calls, n)
+	}
+
+	// A disk that fails at the next cluster says nothing about the film.
+	b = bytes.Clone(good)
+	b[first] = 0
+	if _, err := OpenMKV(failingAt{bytes.NewReader(b), second}, int64(len(b))); err == nil || errors.Is(err, ErrCorrupt) {
+		t.Errorf("a disk that fails: %v", err)
+	}
+}
+
+// failingAt fails the reads that begin at at.
+type failingAt struct {
+	r  io.ReaderAt
+	at int64
+}
+
+func (f failingAt) ReadAt(p []byte, off int64) (int, error) {
+	if off == f.at {
+		return 0, errors.New("input/output error")
+	}
+	return f.r.ReadAt(p, off)
+}
+
 // countReader counts ReadAt calls.
 type countReader struct {
 	r     io.ReaderAt

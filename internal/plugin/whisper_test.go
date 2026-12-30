@@ -790,6 +790,14 @@ func TestParseTimingMarkers(t *testing.T) {
 			t.Errorf("%s: %v, %+v", m, err, tr)
 		}
 	}
+	// What remains of the lead: 0 is an answer, unlike a missing field, and
+	// one no server can mean is taken as not sent.
+	for m, want := range map[string]*float64{`0`: ptr(0.0), `0.09`: ptr(0.09), `null`: nil, `"x"`: nil, `-0.1`: nil, `1.5`: nil} {
+		tr, err = parseTranscript([]byte(`{"language":"en","language_probability":1,"video_duration_sec":90,"word_lead_corrected_sec":0,"word_lead_remaining_sec":` + m + `,"segments":[]}`))
+		if err != nil || tr.LeadDone == nil || (tr.LeadLeft == nil) != (want == nil) || want != nil && *tr.LeadLeft != *want {
+			t.Errorf("remaining %s: %v, %+v", m, err, tr)
+		}
+	}
 	for _, k := range []string{"dtw", "ASR", " align ", "Mixed"} {
 		tr, _ = parseTranscript([]byte(`{"language":"en","language_probability":1,"video_duration_sec":90,"word_timing":"` + k + `","segments":[]}`))
 		if tr.WordTiming == nil || *tr.WordTiming != strings.ToLower(strings.TrimSpace(k)) {
@@ -898,7 +906,7 @@ func TestAnswerBeforeUploadEnds(t *testing.T) {
 	w := newWhisper(srv.URL)
 	lost := 0
 	for range 40 {
-		_, _, err := w.transcribeOnce(context.Background(), w.HTTP, file, "en", true, false)
+		_, _, err := w.transcribeOnce(context.Background(), w.HTTP, file, nil, "en", true, false)
 		var se statusError
 		if !errors.As(err, &se) || se.code != http.StatusRequestEntityTooLarge {
 			if lost++; lost == 1 {

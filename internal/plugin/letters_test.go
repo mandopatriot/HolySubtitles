@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -85,6 +86,62 @@ func TestLetters(t *testing.T) {
 		}
 		if got := latinCues([]Cue{{Text: in}}, "mk")[0].Text; got != in {
 			t.Errorf("Macedonian %q became %q", in, got)
+		}
+	}
+}
+
+// A subtitle with a Chinese translation in each line, marked as English, is
+// checked by its English words: as it is it's left alone, shifted it's synced,
+// and it is never turned down. One that is Chinese throughout still is.
+func TestTranslationInEachLine(t *testing.T) {
+	chinese := func(i int) string {
+		line := make([]rune, 9)
+		for j := range line {
+			line[j] = rune(0x4e00 + (i*9+j*7)%3000)
+		}
+		return string(line)
+	}
+	for _, c := range []struct {
+		name       string
+		text       func(i int, en string) string
+		shift      float64
+		signs      int // events with nothing but Chinese beside each line
+		sent, down bool
+	}{
+		{"Chinese over English, as it is", func(i int, en string) string { return chinese(i) + "\n" + en }, 0, 0, false, false},
+		{"Chinese over English, off", func(i int, en string) string { return chinese(i) + "\n" + en }, 2500, 0, true, false},
+		{"Chinese over English with signs, off", func(i int, en string) string { return chinese(i) + "\n" + en }, 2500, 4, true, false},
+		{"English over Chinese, off", func(i int, en string) string { return en + "\n" + chinese(i) }, -1800, 0, true, false},
+		{"Chinese alone", func(i int, _ string) string { return chinese(i) }, 2500, 0, false, true},
+		{"Chinese with a name", func(i int, _ string) string { return "Jack，" + chinese(i) + "ー" }, 2500, 0, false, true},
+	} {
+		cues := film(26, filmMs)
+		av := newFakeAV(cues, 1, c.shift)
+		both := slices.Clone(cues)
+		for i := range both {
+			both[i].Text = c.text(i, cues[i].Text)
+		}
+		for i := range cues {
+			for n := range c.signs { // a sign set frame by frame
+				at := both[i].StartMs + int64(n)*42
+				both = append(both, Cue{StartMs: at, EndMs: at + 42, Text: chinese(5000 + i)})
+			}
+		}
+		slices.SortStableFunc(both, func(a, b Cue) int { return cmp.Compare(a.StartMs, b.StartMs) })
+		r := newRig(t, av, both)
+		r.k.turnDown, r.c.Fetched = true, true
+		err := r.run()
+		down := len(r.turnDowns()) > 0
+		r.ft.mu.Lock()
+		sent := len(r.ft.syncs) > 0
+		r.ft.mu.Unlock()
+		if sent != c.sent || down != c.down {
+			t.Errorf("%s: sent %t, turned down %t, want %t and %t: %v", c.name, sent, down, c.sent, c.down, err)
+		}
+		if f := (SyncFix{}); sent && c.sent {
+			if f = r.syncBody(t); abs64(f.OffsetMS-int64(c.shift)) > 60 || len(f.Breaks) > 0 {
+				t.Errorf("%s: sent %s", c.name, f)
+			}
 		}
 	}
 }

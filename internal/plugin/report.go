@@ -43,12 +43,16 @@ type syncReport struct {
 	Outcome string `json:"outcome"` // as on the status page
 	Note    string `json:"note,omitempty"`
 	Timing  string `json:"timing,omitempty"` // "words" or "phrases"
+	// ByVoice: the subtitle's language isn't in the audio, so it was checked
+	// by when somebody speaks (voicealone.go). No window or line is measured
+	// then, and Timing is empty.
+	ByVoice bool `json:"by_voice,omitempty"`
 	// Fix is what was sent (or would be, with Check only); nil when nothing
 	// was. Errors after the fix are measured against it, or against the
 	// subtitle as it is without one.
 	Fix        *SyncFix       `json:"fix,omitempty"`
 	DurationMs int64          `json:"duration_ms"`
-	HeardMs    int64          `json:"heard_ms"` // video covered by windows heard in the language
+	HeardMs    int64          `json:"heard_ms"` // video covered by windows heard in the language, or with a voice
 	Windows    []reportWindow `json:"windows"`
 	// Lines measured: lines matched to speech heard with word timings. With
 	// phrase timings lines aren't measured one by one (phrase starts were
@@ -108,7 +112,8 @@ type reportWindow struct {
 	StartMs int64 `json:"start_ms"`
 	EndMs   int64 `json:"end_ms"`
 	// State: "measured", "no match" (heard in the language, no line
-	// matched), "language" (another language, or unsure), "lost".
+	// matched), "language" (another language, or unsure), "lost". Checked by
+	// the voice: "voice", "no voice" (too little to count) or "lost".
 	State   string `json:"state"`
 	Anchors int    `json:"anchors,omitempty"`
 	// ErrMs is the median of (where a matched line was heard - where the
@@ -173,7 +178,7 @@ func fixedAt(fix SyncFix, ms int64) int64 {
 // was sent; r and ig are nil when the check didn't get that far.
 func buildReport(c Candidate, cues []Cue, wins []WindowText, durMs int64, r *FitResult, fix *SyncFix, ig *integrity) *syncReport {
 	rep := &syncReport{SubtitleID: c.SubtitleID, TitleID: c.TitleID, FileID: c.FileID, Language: c.Language,
-		File: filepath.Base(c.SubRel), DurationMs: durMs}
+		File: filepath.Base(c.SubRel), DurationMs: durMs, ByVoice: ig != nil && ig.byVoice}
 	var use SyncFix
 	if fix != nil {
 		f := *fix
@@ -182,12 +187,14 @@ func buildReport(c Candidate, cues []Cue, wins []WindowText, durMs int64, r *Fit
 	want := media.BaseLanguage(c.Language)
 	counts := make([]bool, len(wins))
 	for i, w := range wins {
-		counts[i] = w.Err == nil && want != "" && media.BaseLanguage(w.Tr.Language) == want && w.Tr.Probability >= fitLangProbMin
+		counts[i] = !rep.ByVoice && w.Err == nil && want != "" && media.BaseLanguage(w.Tr.Language) == want && w.Tr.Probability >= fitLangProbMin
 	}
 	words := wordTimings(wins, counts)
-	rep.Timing = "phrases"
-	if words {
+	switch {
+	case words:
 		rep.Timing = "words"
+	case !rep.ByVoice:
+		rep.Timing = "phrases"
 	}
 	k := 1.0
 	if r != nil {
@@ -222,6 +229,10 @@ func buildReport(c Candidate, cues []Cue, wins []WindowText, durMs int64, r *Fit
 		switch {
 		case w.Err != nil:
 			rw.State = "lost"
+		case rep.ByVoice && len(newVoice(voicePieces(wins[i:i+1]), voiceStepMs).pieces) > 0:
+			rw.State = "voice"
+		case rep.ByVoice:
+			rw.State = "no voice"
 		case !counts[i]:
 			rw.State = "language"
 		case len(errs[i]) == 0:
@@ -281,12 +292,12 @@ func windowSpanMs(w WindowText) int64 {
 	return w.endMs(media.WindowMs) - w.BaseMs
 }
 
-// heardSpan is the video covered by windows heard in the language, with
-// overlaps (refine windows) counted once.
+// heardSpan is the video covered by windows heard in the language, or with a
+// voice, with overlaps (refine windows) counted once.
 func heardSpan(ws []reportWindow) int64 {
 	var spans [][2]int64
 	for _, w := range ws {
-		if w.State == "measured" || w.State == "no match" {
+		if w.State == "measured" || w.State == "no match" || w.State == "voice" {
 			spans = append(spans, [2]int64{w.StartMs, w.EndMs})
 		}
 	}

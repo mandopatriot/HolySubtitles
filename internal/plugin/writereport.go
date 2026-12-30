@@ -38,7 +38,7 @@ type writeReport struct {
 	TitleID    int64  `json:"title_id,omitempty"`
 	SubtitleID int64  `json:"subtitle_id,omitempty"`
 	// SHA256 is the file as HolyArrs saved it, set with the ids (see
-	// syncReport.SHA256).
+	// syncReport.SHA256), or words when it may have changed before that.
 	SHA256 string `json:"sha256,omitempty"`
 	// Label names the video in a few words (titlelabel.go), set when a
 	// page asks, not saved.

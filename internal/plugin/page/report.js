@@ -70,6 +70,13 @@
     return t ? t.split(' - ').join(' · ') : s;
   }
   window.whisperCompactName = compactName;
+  // whisperQuality is the picture's size in a file name, which compactName
+  // leaves out: an HD and a 4K copy of a film would read the same. The number
+  // goes first: "UHD BluRay 1080p" is an HD copy made from a 4K disc.
+  window.whisperQuality = function (file) {
+    var m = /(?:^|[^a-z0-9])((?:480|576|720|1080|2160|4320)[ip])(?![a-z0-9])/i.exec(String(file || ''));
+    return m ? m[1].toLowerCase() : /(^|[^a-z0-9])(4k|uhd)(?![a-z0-9])/i.test(String(file || '')) ? '4K' : '';
+  };
   window.whisperTimingFix = timingFix;
   // plainReason is a note's reason in words, without the numbers (as on
   // the status page).
@@ -80,7 +87,8 @@
     s = s.replace(/ \((?:[^()]|\([^()]*\))*\)/g, '');
     return s.charAt(0).toUpperCase() + s.slice(1);
   }
-  var stateWords = { measured: 'measured', 'no match': 'no line matched', language: 'not in the language', lost: 'lost' };
+  var stateWords = { measured: 'measured', 'no match': 'no line matched', language: 'not in the language', lost: 'lost',
+    voice: 'somebody speaks', 'no voice': 'too little speech to count' };
 
   function fixWords(rep) {
     var f = rep.fix;
@@ -97,10 +105,10 @@
     if (dur <= 0) dur = 1;
     var x = function (ms) { return Math.max(0, Math.min(1000, num(ms) / dur * 1000)); };
     var s = svg('svg', { viewBox: '0 0 1000 64', preserveAspectRatio: 'none', role: 'img' }, 'tl');
-    s.setAttribute('aria-label', 'Windows heard along the video, coloured by how far the subtitle is from the speech there');
+    s.setAttribute('aria-label', rep.by_voice ? 'Pieces heard along the video' : 'Windows heard along the video, coloured by how far the subtitle is from the speech there');
     s.appendChild(svg('rect', { x: 0, y: 22, width: 1000, height: 6, rx: 3 }, 'tl-base'));
     wins.forEach(function (w) {
-      var cls = w.state === 'measured' ? errClass(w.err_ms) : w.state === 'no match' ? 'tl-none' : 'tl-other';
+      var cls = w.state === 'measured' ? errClass(w.err_ms) : w.state === 'no match' || w.state === 'voice' ? 'tl-none' : 'tl-other';
       var r = svg('rect', { x: x(w.start_ms), y: 14, width: Math.max(3, x(w.end_ms) - x(w.start_ms)), height: 22, rx: 2 }, 'tl-win ' + cls);
       var t = svg('title', {});
       t.textContent = clock(w.start_ms) + '–' + clock(w.end_ms) + ': ' +
@@ -259,22 +267,28 @@
     var name = el('b', '', rep.label || compactName(rep.file) || 'Subtitle');
     if (rep.file) name.title = rep.file;
     head.appendChild(name);
-    head.appendChild(el('span', 'muted small', [rep.language, rep.outcome, fixWords(rep), rep.timing === 'words' ? 'word timings' : 'phrase timings']
+    head.appendChild(el('span', 'muted small', [rep.language, rep.outcome, fixWords(rep), rep.by_voice ? '' : rep.timing === 'words' ? 'word timings' : 'phrase timings']
       .filter(Boolean).join(' · ')));
     box.appendChild(head);
     box.appendChild(scoreBlock(rep.score));
     // Left alone, there is no fix to measure after: the lines are measured
     // as they are.
-    var fixed = !!rep.fix;
-    var heard = el('p', 'small muted', 'Heard ' + Math.round(num(rep.heard_ms) / 60000) + ' of ' + Math.round(num(rep.duration_ms) / 60000) +
-      ' minutes. Colours show ' + (fixed ? 'how far each line still is from the audio after the fix' : 'how far each line is from the audio') +
-      ': within 0.3 s, within 1 s, or more; grey where nothing was measured.');
+    var fixed = !!rep.fix, fit = rep.fit;
+    // A subtitle that follows another version is only ever fixed by the
+    // voice: what its words say doesn't go with that fix.
+    var voiceFix = fixed && !!(fit && fit.other_version);
+    var coloured = (rep.windows || []).some(function (w) { return w.state === 'measured'; });
+    var heard = el('p', 'small muted', 'Heard ' + Math.round(num(rep.heard_ms) / 60000) + ' of ' + Math.round(num(rep.duration_ms) / 60000) + ' minutes. ' +
+      (rep.by_voice ? 'Checked by when somebody speaks, because its words can’t be compared with what was heard. Grey shows the pieces heard, light grey those with too little speech or no answer.' :
+        voiceFix && !coloured ? 'The fix goes by when somebody speaks, not by the words, so no piece has a colour.' :
+          'Colours show ' + (fixed ? 'how far each line still is from the audio after the fix' : 'how far each line is from the audio') +
+            ': within 0.3 s, within 1 s, or more; grey where nothing was measured.'));
     box.appendChild(timeline(rep));
     box.appendChild(heard);
     // Confidence is absent when the check didn't get as far as a fit; zero
     // values that are there are shown.
     var c = rep.confidence;
-    if (c && typeof c === 'object') {
+    if (c && typeof c === 'object' && !voiceFix) {
       var sure = [];
       if (has(c.usable)) sure.push(num(c.agreeing) + ' of ' + c.usable + ' usable windows agree (sync needs ' + num(c.need_agreeing) + ' and ' + pct(c.need_share) + ')');
       if (has(c.fit_after)) sure.push(pct(c.fit_after) + ' of matched lines fit' + (fixed ? ' the fix' : '') + ' (needs ' + pct(c.need_fit_after) + ')');
@@ -284,10 +298,9 @@
     if (rep.timing === 'words' && num(rep.lines_measured)) {
       box.appendChild(el('p', 'small', rep.lines_measured + ' lines measured: ' + pct(num(rep.lines_in_300) / rep.lines_measured) +
         ' within 0.3 s, ' + pct(num(rep.lines_in_1000) / rep.lines_measured) + ' within 1 s.'));
-    } else if (rep.timing === 'phrases') {
+    } else if (rep.timing === 'phrases' && (coloured || !voiceFix)) {
       box.appendChild(el('p', 'small muted', 'Phrase timings: windows are measured, single lines aren’t (phrase starts can be off by up to 0.5 s).'));
     }
-    var fit = rep.fit;
     if (fit && fit.flags && fit.flags.length) box.appendChild(el('p', 'small note wait', 'Doesn’t fit the speech: ' + fit.flags.join(', ') + '.'));
     // The reason in words; the full note, with its numbers, and the file
     // name once, under Details.

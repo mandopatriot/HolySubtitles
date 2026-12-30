@@ -3,6 +3,7 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -124,6 +125,46 @@ func TestBuildReportWindowStates(t *testing.T) {
 	}
 	if want := int64(len(wins)-3) * 90_000; rep.HeardMs != want {
 		t.Errorf("heard %d ms, want %d", rep.HeardMs, want)
+	}
+}
+
+// A subtitle whose language isn't in the audio is checked by the voice: each
+// window with one counts as heard, nothing is measured, and no timings are
+// named, not even for a scene in the subtitle's language. Any other report is
+// saved without the mark, as older versions did.
+func TestBuildReportByVoice(t *testing.T) {
+	cues := film(33, filmMs)
+	wins := hearWords(cues, filmMs, 1, 2500, "ja", 33)
+	wins[0].Err = errors.New("lost")
+	wins[1].Tr.Segments = nil
+	wins[2].Tr.Segments = []Segment{{Start: 1, End: 3, Text: "hardly a word"}}
+	wins[3].Tr.Language = "en"
+	c := Candidate{SubtitleID: 1, Language: "en"}
+	rep := buildReport(c, cues, wins, filmMs, nil, &SyncFix{OffsetMS: 2500}, &integrity{byVoice: true, OtherVersion: "why"})
+	for i, w := range rep.Windows {
+		want := map[int]string{0: "lost", 1: "no voice", 2: "no voice"}[i]
+		if want == "" {
+			want = "voice"
+		}
+		if w.State != want || w.Anchors != 0 {
+			t.Errorf("window %d: %+v, want %s", i, w, want)
+		}
+	}
+	if want := int64(len(wins)-3) * 90_000; rep.HeardMs != want || rep.LinesMeasured != 0 || len(rep.Lines) != 0 {
+		t.Errorf("heard %d ms, want %d; %d lines measured", rep.HeardMs, want, rep.LinesMeasured)
+	}
+	saved := func(rep *syncReport) string {
+		b, err := json.Marshal(rep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if s := saved(rep); !strings.Contains(s, `"by_voice":true`) || strings.Contains(s, `"timing"`) {
+		t.Errorf("saved as %s", s)
+	}
+	if s := saved(buildReport(c, cues, wins, filmMs, nil, nil, &integrity{})); strings.Contains(s, "by_voice") || !strings.Contains(s, `"timing":"words"`) || !strings.Contains(s, `"state":"language"`) {
+		t.Errorf("one checked by its words is saved as %s", s)
 	}
 }
 

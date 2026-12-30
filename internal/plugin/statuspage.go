@@ -43,6 +43,9 @@ type statusServer struct {
 	Name  bool   `json:"name,omitempty"`  // away, and at an address that needsName
 	// Doing is what uploads now: "writing", "syncing", "checking" or "".
 	Doing string `json:"doing,omitempty"`
+	// Folders is one line for each Library folder whose audio is uploaded
+	// although library_paths names it.
+	Folders []string `json:"folders,omitempty"`
 }
 
 type statusQueue struct {
@@ -100,6 +103,7 @@ func (a *app) statusData() any {
 		if q.Uploading {
 			d.Server.Doing = doingWords[q.Holder]
 		}
+		d.Server.Folders = a.library.lines()
 		d.Queue.UploadsWaiting = map[string]int{}
 		for p, n := range q.Waiting {
 			if n > 0 {

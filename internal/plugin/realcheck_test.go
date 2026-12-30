@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -52,7 +53,8 @@ func TestRealCheck(t *testing.T) {
 	rel, score := "Film/Film.en.srt", 80
 	ft.row = SubRow{ID: 700, FileID: 70, Language: "en", Place: "beside", RelativePath: &rel, Score: &score, Origin: "fetched", State: "present"}
 	log := &syncBuf{}
-	k := &checker{ha: ft.server(t), asr: newWhisper(asr), queue: newASRQueue(), dataDir: t.TempDir(), open: openVideo,
+	data := t.TempDir()
+	k := &checker{ha: ft.server(t), asr: newWhisper(asr), queue: newASRQueue(), dataDir: data, heard: heardVideos{data, asr}, open: openVideo,
 		logf: func(f string, a ...any) { io.WriteString(log, strings.TrimSpace(fmt.Sprintf(f, a...))+"\n") }}
 	c := Candidate{TitleID: 7, SubtitleID: 700, FileID: 70, VideoRel: "Film/Film.mkv", SubRel: rel, Language: "en", Format: "srt", Score: &score}
 	err = k.check(context.Background(), c, Located{Video: vid, Sub: shifted})
@@ -64,7 +66,7 @@ func TestRealCheck(t *testing.T) {
 	if d := f.OffsetMS + shift; d < -tol || d > tol || f.FromFPS != 0 {
 		t.Errorf("sent %s for a %+d ms shift; want %+d within %d ms", f, shift, -shift, tol)
 	}
-	if m, _ := filepath.Glob(filepath.Join(k.dataDir, "*")); len(m) != 0 {
+	if m, _ := filepath.Glob(filepath.Join(k.dataDir, "*")); len(m) != 0 && !slices.Equal(m, []string{k.heard.dir()}) {
 		t.Errorf("left in the data folder: %v", m)
 	}
 }

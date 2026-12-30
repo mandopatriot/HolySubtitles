@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -86,9 +87,10 @@ const (
 	// the server in language detection; a call over this is not retried.
 	asrUploadTimeout = 9*time.Minute + 40*time.Second
 	// asrIdle is how long a connection without a request is kept. uvicorn, which
-	// HolyWhisper and others run on, closes one after 5 s, and an upload sent at
-	// that very moment is lost: it goes out again only after asrRetryWait, and a
-	// language check's not at all.
+	// HolyWhisper and others run on, closes one after 5 s, and a request sent at
+	// that very moment is lost: an upload goes out again only after asrRetryWait, a
+	// language check's not at all, and a video read from the server's own library
+	// folders is uploaded from there on.
 	asrIdle = 4 * time.Second
 	// asrChunkTimeout is one transcription chunk's call: up to 2 min of
 	// audio, which INTEL-WHISPER decodes in about 15 s.
@@ -119,6 +121,8 @@ type Whisper struct {
 	// (subgen): untagged tracks can't be checked with it, so nothing more
 	// is sent to /detect-language until the plugin restarts.
 	noDetect atomic.Bool
+	// library is set with library_paths: windows the server reads itself.
+	library *pathLibrary
 	// busyMax replaces busyWaitMax in tests, and detectLimit asrDetectTimeout.
 	busyMax, detectLimit time.Duration
 }
@@ -235,6 +239,9 @@ type Transcript struct {
 	// them. Word times are kept as the server sent them.
 	WordTiming *string  `json:",omitempty"`
 	LeadDone   *float64 `json:",omitempty"`
+	// LeadLeft is how early DTW words still run by the server's own account
+	// (word_lead_remaining_sec, from HolyWhisper 2.3 on); nil when not sent.
+	LeadLeft *float64 `json:",omitempty"`
 	// Subgen marks an answer in subgen's shape (subgenShape). Its phrase
 	// times are closer to the speech than other servers' phrases, so sync
 	// takes a smaller minimum shift from it (fitMinShiftSubgenMs).
@@ -283,9 +290,10 @@ func (gatewayError) Is(t error) bool { return t == errASRDown || t == ErrASR }
 // like either: the proxy can't connect, answers 403 with an empty body and
 // closes. After one, GET /asr is tried (asrQueue.send): if it fails too, the
 // server is away. errASRKey, a 401, is a server that wants an API key: it
-// goes the same way, so uploads wait instead of failing one by one.
+// goes the same way, so uploads wait instead of failing one by one. Its text
+// has no colon after "key": HolyArrs's log hides the word after one.
 var (
-	errASRKey       error = markErr("whisper: 401 Unauthorized, the server wants an API key: set Whisper API key to its API_KEY, or check the one set")
+	errASRKey       error = markErr("whisper: 401 Unauthorized, the server wants an API key. Set Whisper API key to its API_KEY, or check the one set")
 	errASRLost      error = markErr("whisper: the connection was lost")
 	errASRForbidden error = markErr("whisper: 403 Forbidden")
 )
@@ -483,13 +491,13 @@ func (w *Whisper) transcribe(ctx context.Context, hc *http.Client, path, lang st
 // server until restart. retry says whether the connection dropped.
 func (w *Whisper) sendVAD(ctx context.Context, hc *http.Client, path, lang string, sync bool) (Transcript, bool, error) {
 	vad, clean := !w.noVAD.Load(), sync && !w.noClean.Load()
-	tr, retry, err := w.transcribeOnce(ctx, hc, path, lang, vad, clean)
+	tr, retry, err := w.transcribeOnce(ctx, hc, path, nil, lang, vad, clean)
 	if !refusedOption(err) {
 		return tr, retry, err
 	}
 	if clean {
 		// The server may not know clean_audio: the same request without it.
-		tr, retry, err = w.transcribeOnce(ctx, hc, path, lang, vad, false)
+		tr, retry, err = w.transcribeOnce(ctx, hc, path, nil, lang, vad, false)
 		if err == nil && !w.noClean.Swap(true) {
 			w.logf("Whisper server %s refused clean_audio=false but took the request without it; sync uploads follow the server's own vocal isolation setting, until the plugin restarts", w.Base)
 		}
@@ -501,7 +509,7 @@ func (w *Whisper) sendVAD(ctx context.Context, hc *http.Client, path, lang strin
 		return tr, retry, err
 	}
 	// The server may not know vad_filter: the same request without it.
-	tr, retry, err = w.transcribeOnce(ctx, hc, path, lang, false, false)
+	tr, retry, err = w.transcribeOnce(ctx, hc, path, nil, lang, false, false)
 	if err == nil && !w.noVAD.Swap(true) {
 		w.logf("Whisper server %s refused vad_filter but took the request without it; silence is no longer skipped before decoding, until the plugin restarts", w.Base)
 	}
@@ -544,12 +552,12 @@ func strangeAnswer(err error) bool {
 	return se.code < 500
 }
 
-func (w *Whisper) transcribeOnce(ctx context.Context, hc *http.Client, path, lang string, vad, clean bool) (tr Transcript, retry bool, err error) {
+func (w *Whisper) transcribeOnce(ctx context.Context, hc *http.Client, path string, pw *pathWindow, lang string, vad, clean bool) (tr Transcript, retry bool, err error) {
 	q := asrQueryFor(lang, vad)
 	if clean {
 		q += noCleanQuery
 	}
-	body, retry, err := w.postFile(ctx, hc, "/asr?"+q, path, true)
+	body, retry, err := w.postFile(ctx, hc, "/asr?"+q, path, pw, true)
 	if err != nil {
 		return tr, retry, err
 	}
@@ -566,19 +574,32 @@ func (w *Whisper) transcribeOnce(ctx context.Context, hc *http.Client, path, lan
 // may be sent again. With waitBusy, an upload that runs into hc's time limit
 // while the server is busy with someone else's long job is sent again at once
 // (busyWaitMax), and so is, once, one the server had alone by then: that job
-// may just have ended.
-func (w *Whisper) postFile(ctx context.Context, hc *http.Client, endpoint, path string, waitBusy bool) (body []byte, retry bool, err error) {
+// may just have ended. With pw nothing is uploaded: the server is asked for
+// that window by path, and its path is kept out of every error.
+func (w *Whisper) postFile(ctx context.Context, hc *http.Client, endpoint, path string, pw *pathWindow, waitBusy bool) (body []byte, retry bool, err error) {
+	name := filepath.Base(path)
+	if pw != nil {
+		name = filepath.Base(pw.path)
+	}
 	for alone := false; ; {
 		var end uploadEnd
-		body, retry, err = w.postOnce(ctx, hc, endpoint, path, waitBusy, &end)
+		body, retry, err = w.postOnce(ctx, hc, endpoint, path, pw, name, waitBusy, &end)
 		why := end.busy.Load()
 		if !errors.Is(err, errASRTimeout) || why == nil && !end.alone.Load() {
+			if pw != nil && w.busyLeft(ctx) <= 0 {
+				pw.busy = true // only a server at work for others is waited for that long
+			}
 			return body, retry, err
 		}
 		who, waited := uploadName(ctx), time.Since(busyStart(ctx)).Round(time.Second)
+		if pw != nil {
+			pw.busy = why != nil
+		}
 		switch {
 		case w.busyLeft(ctx) <= 0:
 			return nil, false, err
+		case pw != nil && !pw.still(ctx):
+			return nil, false, errNoPaths
 		case why != nil:
 			w.logf("%s: Whisper server busy with a long job (%s), sending it again to stay in its queue; this upload has waited %s, at most %s", who, *why, waited, cmp.Or(w.busyMax, busyWaitMax))
 		case alone:
@@ -592,60 +613,50 @@ func (w *Whisper) postFile(ctx context.Context, hc *http.Client, endpoint, path 
 	}
 }
 
-// postOnce is one try of postFile. end says how the time limit ended it.
-func (w *Whisper) postOnce(ctx context.Context, hc *http.Client, endpoint, path string, waitBusy bool, end *uploadEnd) (body []byte, retry bool, err error) {
+// postOnce is one try of postFile. name is what /status calls it, and end says
+// how the time limit ended it.
+func (w *Whisper) postOnce(ctx context.Context, hc *http.Client, endpoint, path string, pw *pathWindow, name string, waitBusy bool, end *uploadEnd) (body []byte, retry bool, err error) {
 	parent, limit := ctx, hc.Timeout
+	if pw != nil {
+		pw.busy = false
+	}
 	if waitBusy && limit > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
 		defer cancel()
-		defer w.watchUpload(ctx, cancel, end, limit, filepath.Base(path))()
+		defer w.watchUpload(ctx, cancel, end, limit, name)()
 		c := *hc
 		c.Timeout = 0 // the watch is the limit
 		hc = &c
 	}
 	timedOut := func(err error) bool { return end.expired.Load() || isTimeout(err) }
-	f, err := os.Open(path)
+	var req *http.Request
+	sent := func() {}
+	if pw != nil {
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, w.Base+pw.endpoint(endpoint), nil)
+	} else {
+		req, sent, err = uploadRequest(ctx, w.Base+endpoint, path)
+	}
 	if err != nil {
 		return nil, false, err
 	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, false, err
-	}
-	// The multipart body is the file between a fixed head and tail, so its
-	// length is known and the upload is never held in memory.
-	pr, pw := io.Pipe()
-	mw := multipart.NewWriter(pw)
-	head, tail, err := multipartFrame(mw.Boundary(), filepath.Base(path))
-	if err != nil {
-		return nil, false, err
-	}
-	go func() {
-		_, err := io.Copy(pw, io.MultiReader(strings.NewReader(head), f, strings.NewReader(tail)))
-		pw.CloseWithError(err)
-	}()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.Base+endpoint, pr)
-	if err != nil {
-		pr.Close()
-		return nil, false, err
-	}
-	req.ContentLength = int64(len(head)) + fi.Size() + int64(len(tail))
-	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("Accept", "application/json")
 	// Closed only once the answer is read: before, the rest of the upload
 	// would fail and take the connection, and the answer, with it.
-	defer pr.Close()
+	defer sent()
 	resp, err := hc.Do(req)
 	if err != nil {
 		if parent.Err() != nil {
 			return nil, false, parent.Err()
 		}
+		if ue := (*url.Error)(nil); pw != nil && errors.As(err, &ue) {
+			err = ue.Err // without the address, which holds the path
+		}
 		if end.expired.Load() {
 			return nil, false, fmt.Errorf("%w (%s): %v", errASRTimeout, limit, err)
 		}
 		if isUnreachable(err) {
+			w.library.forget()
 			return nil, false, fmt.Errorf("%w (%s): %v", errASRDown, w.Base, err)
 		}
 		if isTimeout(err) {
@@ -666,6 +677,29 @@ func (w *Whisper) postOnce(ctx context.Context, hc *http.Client, endpoint, path 
 	}
 	if resp.StatusCode != http.StatusOK {
 		msg := w.said(string(body))
+		if pw != nil {
+			msg = "its message may name the path, so it isn't shown"
+			var a struct {
+				Reason string `json:"reason"`
+			}
+			known := json.Unmarshal(body, &a) == nil && refusalWord.MatchString(a.Reason)
+			if known && resp.StatusCode == http.StatusNotFound && a.Reason == folderSilent {
+				return nil, false, errFolderSilent
+			}
+			if known {
+				msg = a.Reason // such as "not_readable"
+				pw.busy = resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable
+			} else if c := resp.StatusCode; c == http.StatusTooManyRequests || c >= http.StatusBadGateway && c <= http.StatusGatewayTimeout {
+				// A proxy doesn't say whether the server was slow or at work
+				// for others, but the server may.
+				pw.busy, _, _ = w.serverBusy(parent, name, statusTimeout)
+			}
+			if known && a.Reason == noTempSpace {
+				// Not busy: the upload is a few MB, where the window by path
+				// needs room for all its channels, so that may still fit.
+				return nil, false, statusError{resp.StatusCode, fmt.Sprintf("whisper: %s answered %d: %s", w.Base, resp.StatusCode, msg)}
+			}
+		}
 		switch resp.StatusCode {
 		case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 			return nil, false, fmt.Errorf("%w %d for %s: %s", errASRGateway, resp.StatusCode, w.Base, msg)
@@ -682,7 +716,46 @@ func (w *Whisper) postOnce(ctx context.Context, hc *http.Client, endpoint, path 
 	if len(body) > maxASRBody {
 		return nil, false, fmt.Errorf("%w: the answer is over %d bytes", ErrASR, maxASRBody)
 	}
-	return body, false, nil
+	if pw != nil {
+		err = pw.check(resp.Header.Get("X-Window"), body)
+	}
+	return body, false, err
+}
+
+// uploadRequest is the POST of the file at path to u. sent is called once
+// its answer was read or it failed.
+func uploadRequest(ctx context.Context, u, path string) (req *http.Request, sent func(), err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	// The multipart body is the file between a fixed head and tail, so its
+	// length is known and the upload is never held in memory.
+	pr, pw := io.Pipe()
+	sent = func() { pr.Close(); f.Close() }
+	mw := multipart.NewWriter(pw)
+	head, tail, err := multipartFrame(mw.Boundary(), filepath.Base(path))
+	if err != nil {
+		sent()
+		return nil, nil, err
+	}
+	req, err = http.NewRequestWithContext(ctx, http.MethodPost, u, pr)
+	if err != nil {
+		sent()
+		return nil, nil, err
+	}
+	go func() {
+		_, err := io.Copy(pw, io.MultiReader(strings.NewReader(head), f, strings.NewReader(tail)))
+		pw.CloseWithError(err)
+	}()
+	req.ContentLength = int64(len(head)) + fi.Size() + int64(len(tail))
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	return req, sent, nil
 }
 
 // multipartFrame returns the bytes before and after the file in a body with
@@ -715,6 +788,7 @@ func parseTranscript(body []byte) (Transcript, error) {
 		// Read leniently: a marker of the wrong type is taken as not sent,
 		// never as a reason to refuse the answer.
 		LeadDone   json.RawMessage `json:"word_lead_corrected_sec"`
+		LeadLeft   json.RawMessage `json:"word_lead_remaining_sec"`
 		WordTiming json.RawMessage `json:"word_timing"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
@@ -778,6 +852,10 @@ func parseTranscript(body []byte) (Transcript, error) {
 	var done *float64
 	if json.Unmarshal(raw.LeadDone, &done) == nil && done != nil && finite(*done) {
 		tr.LeadDone = done
+	}
+	var left *float64
+	if json.Unmarshal(raw.LeadLeft, &left) == nil && left != nil && *left >= 0 && *left <= maxLeadLeft {
+		tr.LeadLeft = left
 	}
 	var kind *string
 	if json.Unmarshal(raw.WordTiming, &kind) == nil && kind != nil {
@@ -1018,6 +1096,11 @@ func cleanWindowFiles(dataDir string) {
 // for this: after the first such answer, it is logged once and nothing more
 // is sent here until the plugin restarts, so untagged tracks aren't offered.
 func (w *Whisper) DetectLanguage(ctx context.Context, path string) (string, float64, error) {
+	return w.detectLanguage(ctx, path, nil)
+}
+
+// detectLanguage is DetectLanguage, or with pw the same for that window by path.
+func (w *Whisper) detectLanguage(ctx context.Context, path string, pw *pathWindow) (string, float64, error) {
 	if w.noDetect.Load() {
 		return "", 0, errNoConfidence
 	}
@@ -1026,9 +1109,16 @@ func (w *Whisper) DetectLanguage(ctx context.Context, path string) (string, floa
 	if w.detectLimit > 0 {
 		c.Timeout = w.detectLimit
 	}
+	name := filepath.Base(path)
+	if pw != nil {
+		name = filepath.Base(pw.path)
+	}
 	var end uploadEnd
-	body, _, err := w.postOnce(ctx, &c, "/detect-language", path, true, &end)
+	body, _, err := w.postOnce(ctx, &c, "/detect-language", path, pw, name, true, &end)
 	if why := end.busy.Load(); errors.Is(err, errASRTimeout) && why != nil {
+		if pw != nil {
+			pw.busy = true
+		}
 		return "", 0, fmt.Errorf("%w (%s): the server is busy with a long job (%s)", errASRQueued, c.Timeout, *why)
 	}
 	if err != nil {

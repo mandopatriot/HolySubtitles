@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -97,6 +98,162 @@ func TestLongBreakInAnotherLanguage(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "nobody was heard saying") {
 			t.Errorf("%+v: %v, told %q\n%s", c, err, av.langs, r.log)
 		}
+	}
+}
+
+// The same scene, with what the video has more in the film's own language. A
+// piece in there holds lines at both shifts, so it is asked first, and says
+// nothing about the scene around it: the other pieces still have to be asked.
+func TestLongBreakAddedPartInFilmsLanguage(t *testing.T) {
+	for _, c := range []struct {
+		first       int // the piece the scene comes after
+		into, added int64
+		prob        float64    // what the server says of any language it finds
+		bits        [][2]int64 // more in the film's own language, within the scene
+	}{
+		{5, 100_000, 120_000, 0.98, nil}, {5, 60_000, 120_000, 0.98, nil}, {5, 60_000, 180_000, 0.98, nil}, {5, 100_000, 180_000, 0.98, nil},
+		{4, 240_000, 240_000, 0.98, nil}, // the four pieces with the most lines lie in the added part
+		// Two pieces have to name the scene's language: those with the most
+		// lines are asked first, wherever the added part was heard.
+		{5, 30_000, 210_000, 1, [][2]int64{{290_000, 300_000}, {460_000, 510_000}}},
+		{5, 60_000, 110_000, 1, [][2]int64{{290_000, 350_000}, {100_000, 140_000}}},
+		{5, 60_000, 180_000, 1, nil},
+	} {
+		cues, at := film(26, filmMs), media.WindowStarts(filmMs)
+		from, to := at[c.first], at[6]
+		cut := from + media.WindowMs + c.into
+		added := func(ms int64) bool { return ms >= cut+2000 && ms < cut+2000+c.added }
+		av := newFakeAV(nil, 1, 0)
+		av.heard, av.hearAt = nil, func(start int64) Transcript {
+			r := lcg(uint64(start) + 7)
+			return hearWindow(cues, start, func(ms int64) (float64, bool) {
+				if ms < cut {
+					return float64(ms) + 2000, true
+				}
+				return float64(ms+c.added) + 2000, true
+			}, "en", &r, true).Tr
+		}
+		r := newRig(t, av, cues)
+		french, more := otherLanguage(film(77, filmMs)), film(78, filmMs)
+		r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
+			if start <= from || start >= to {
+				return Transcript{}, nil, false
+			}
+			x, name := lcg(uint64(start)+3), "fr"
+			bit := slices.ContainsFunc(c.bits, func(b [2]int64) bool {
+				at := start - from - media.WindowMs
+				return at >= b[0] && at < b[1]
+			})
+			if bit || added(start) { // the start of a piece names its language
+				name = "en"
+			}
+			tr := hearWindow(french, start, func(ms int64) (float64, bool) { return float64(ms), !added(ms) }, cmp.Or(lang, name), &x, true).Tr
+			own := hearWindow(more, start, func(ms int64) (float64, bool) { return float64(ms), added(ms) }, "en", &x, true).Tr
+			tr.Segments = append(tr.Segments, own.Segments...)
+			if tr.Probability = c.prob; lang != "" {
+				tr.Probability = 1
+			}
+			slices.SortFunc(tr.Segments, func(a, b Segment) int { return cmp.Compare(a.Start, b.Start) })
+			return tr, nil, true
+		}}
+		err := r.run()
+		r.noSync(t)
+		if err == nil || !strings.Contains(err.Error(), "nobody was heard saying") {
+			t.Errorf("%+v: %v, told %q\n%s", c, err, av.langs, r.log)
+		}
+	}
+}
+
+// A shorter scene in another language where the shift changes, on a track
+// without a language tag. The pieces sent there are told none, although the
+// first ones agreed on one: told it, the server writes the scene down in it,
+// and the break would go in there as a guess.
+func TestBreakInShortSceneUntagged(t *testing.T) {
+	for _, c := range []struct {
+		seed                 uint64
+		from, ms, cut, added int64 // the scene, the change in it, and what the video has more
+		prob                 float64
+	}{{125, 52_340, 130_516, 15_288, 5000, 0.98}, {158, 155_976, 174_795, 95_028, 5000, 1}} {
+		cues, at := film(c.seed, filmMs), media.WindowStarts(filmMs)
+		from := at[4] + media.WindowMs + c.from
+		n := 0
+		cues = slices.DeleteFunc(cues, func(q Cue) bool { // one line in four of the scene has no subtitle
+			if q.StartMs < from-3000 || q.StartMs > from+c.ms {
+				return false
+			}
+			n++
+			return n%4 < 1
+		})
+		in := func(ms int64) bool { return ms >= from && ms < from+c.ms+c.added }
+		av := newFakeAV(nil, 1, 0)
+		av.tracks[0].Language = "und"
+		av.heard, av.hearAt = nil, func(int64) Transcript { return Transcript{} }
+		r, french := newRig(t, av, cues), otherLanguage(film(c.seed+400, filmMs))
+		r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
+			x, y := lcg(uint64(start)+7), lcg(uint64(start)+3)
+			tr := hearWindow(cues, start, func(ms int64) (float64, bool) {
+				if ms += 2000; ms >= from+c.cut+2000 {
+					ms += c.added
+				}
+				return float64(ms), !in(ms)
+			}, "en", &x, true).Tr
+			fr := hearWindow(french, start, func(ms int64) (float64, bool) { return float64(ms), in(ms) }, "fr", &y, true).Tr
+			if len(fr.Segments) > len(tr.Segments) {
+				tr.Language = "fr"
+			}
+			tr.Probability = c.prob
+			if lang != "" {
+				tr.Language, tr.Probability = lang, 1
+			}
+			tr.Segments = append(tr.Segments, fr.Segments...)
+			slices.SortFunc(tr.Segments, func(a, b Segment) int { return cmp.Compare(a.Start, b.Start) })
+			return tr, nil, true
+		}}
+		err := r.run()
+		r.noSync(t)
+		if err == nil || !strings.Contains(err.Error(), "the shift still changes somewhere") && !strings.Contains(err.Error(), "no new place to listen") {
+			t.Errorf("%+v: %v, told %q\n%s", c, err, av.langs, r.log)
+		}
+	}
+}
+
+// The lines of the scene all lie in one piece, and the server can't say how
+// sure it is. A second piece still has to name the language again, though the
+// subtitle has no line there.
+func TestBreakNamedAgainWithoutLines(t *testing.T) {
+	cues, at := film(26, filmMs), media.WindowStarts(filmMs)
+	from, to := at[5], at[6]
+	first, cut := from+3*60_000, from+3*60_000+20_000
+	cues = slices.DeleteFunc(cues, func(c Cue) bool {
+		return c.StartMs > from+media.WindowMs-10_000 && c.StartMs < first || c.StartMs > first+38_000 && c.StartMs < to
+	})
+	av := newFakeAV(nil, 1, 0)
+	av.heard, av.hearAt = nil, func(start int64) Transcript {
+		r := lcg(uint64(start) + 7)
+		return hearWindow(cues, start, func(ms int64) (float64, bool) {
+			if ms < cut {
+				return float64(ms) + 2000, true
+			}
+			return float64(ms) + 6000, true
+		}, "en", &r, true).Tr
+	}
+	r, french, untold := newRig(t, av, cues), otherLanguage(film(77, filmMs)), 0
+	r.k.asr = answerAV{av, func(start int64, lang string) (Transcript, error, bool) {
+		if start <= from || start >= to {
+			return Transcript{}, nil, false
+		}
+		if lang == "" {
+			untold++
+		}
+		x := lcg(uint64(start) + 3)
+		tr := hearWindow(french, start, func(ms int64) (float64, bool) { return float64(ms), true }, cmp.Or(lang, "fr"), &x, true).Tr
+		tr.Probability = 1
+		return tr, nil, true
+	}}
+	err := r.run()
+	r.noSync(t)
+	if err == nil || !strings.Contains(err.Error(), "nobody was heard saying") || untold != 2 {
+		t.Errorf("%v, %d pieces asked again\n%s", err, untold, r.log)
 	}
 }
 
@@ -279,7 +436,7 @@ func TestAskedAgainServerFails(t *testing.T) {
 // again, not every one there is.
 func TestBreakAsksOnlyAFew(t *testing.T) {
 	cues, at := film(26, filmMs), media.WindowStarts(filmMs)
-	from, to := at[5], at[6]
+	from, to := at[4], at[6]
 	av := newFakeAV(nil, 1, 0)
 	av.heard, av.hearAt = nil, func(start int64) Transcript {
 		r := lcg(uint64(start) + 7)
@@ -304,8 +461,8 @@ func TestBreakAsksOnlyAFew(t *testing.T) {
 			untold++
 		}
 	}
-	if untold != breakAskMax {
-		t.Errorf("%d pieces asked again, want %d: %v\n%s", untold, breakAskMax, err, r.log)
+	if want := breakAskMax + breakAskOwn; untold != want {
+		t.Errorf("%d pieces asked again, want %d: %v\n%s", untold, want, err, r.log)
 	}
 }
 

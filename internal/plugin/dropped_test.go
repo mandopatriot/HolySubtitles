@@ -290,6 +290,40 @@ func TestAskedForAnew(t *testing.T) {
 	}
 }
 
+// The retries of a put-off title that was cut off wait in Left when the queue
+// is long. Asked for anew, such a check isn't run a second time as the late one.
+func TestAskedForAnewWhileItsRetryWaits(t *testing.T) {
+	late := func(i int64) Job {
+		return Job{TitleID: 7, FileID: i, Path: "x.srt", SubtitleID: 80 + i, Manual: true, Late: true, Tries: 1}
+	}
+	hand := late(2)
+	hand.Late = false
+	for _, c := range []struct {
+		name string
+		j    Job
+		want []Job // still in Left
+	}{
+		{"by hand", Job{TitleID: 7, FileID: 1, Path: "x.srt", SubtitleID: 81, Manual: true}, []Job{hand, late(3)}},
+		{"the title", Job{TitleID: 7, Manual: true}, []Job{hand}},
+		{"another title", Job{TitleID: 8, Manual: true}, []Job{late(1), hand, late(3)}},
+		{"put off itself", Job{TitleID: 7, Manual: true, Late: true}, []Job{late(1), hand, late(3)}},
+		{"an event, which leaves a high score alone", Job{EventID: 9, TitleID: 7, FileID: 1, Path: "x.srt"}, []Job{late(1), hand, late(3)}},
+	} {
+		s := State{Left: []Job{late(1), hand, late(3)}}
+		s.push(c.j)
+		if !slices.Equal(s.Left, c.want) || !slices.Equal(s.Pending, []Job{c.j}) {
+			t.Errorf("%s: left %+v, waiting %+v", c.name, s.Left, s.Pending)
+		}
+	}
+	// Moving on from Left loses none of them.
+	a, _ := testApp(t, readySettings(), t.TempDir())
+	a.st.Left = []Job{late(1), hand, late(3)}
+	a.queueLeftLocked()
+	if len(a.st.Left) != 0 || !slices.Equal(a.st.Pending, []Job{late(1), hand, late(3)}) {
+		t.Errorf("left %+v, waiting %+v", a.st.Left, a.st.Pending)
+	}
+}
+
 // A title asked for while it is checked runs once more: what was put off since
 // may not be on the list the first run read.
 func TestSameTitleWhileItRuns(t *testing.T) {

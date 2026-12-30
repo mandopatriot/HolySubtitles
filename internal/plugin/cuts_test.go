@@ -257,6 +257,8 @@ func TestLeftBehind(t *testing.T) {
 			[]Segment{line(88.4, "Rain."), line(91.4, "Rain on the well.")}, "Rain. | Rain on the well."},
 		{"the last word before the cut", []Segment{line(86, "It was the rain.")}, []Segment{line(91, "Rain on the well.")},
 			[]Segment{line(86.4, "It was the rain."), line(91.4, "on the well.")}, "on the well."},
+		{"the same word a while before", []Segment{line(78, "Rain.")}, []Segment{line(91, "Rain. He waits by the well.")},
+			[]Segment{line(78, "Rain."), line(88.4, "Rain."), line(91.4, "He waits by the well.")}, "Rain. | He waits by the well."},
 		{"both hear it after the cut", []Segment{line(86, "a roof of straw.")}, []Segment{line(91, "Rain on the well.")},
 			[]Segment{line(88.4, "Rain."), line(91.4, "Rain on the well.")}, "Rain on the well."},
 		{"only this one hears it", []Segment{line(86, "a roof of straw.")}, []Segment{line(91, "He waits by the well.")},
@@ -287,6 +289,78 @@ func TestLeftBehind(t *testing.T) {
 			if g := strings.Join(got, " | "); g != c.want {
 				t.Errorf("%s, word times %t: %q, want %q", c.name, timed, g, c.want)
 			}
+		}
+	}
+}
+
+// Speech across a cut is kept once: by the chunk it starts in.
+func TestOwnSegmentsEcho(t *testing.T) {
+	start := int64(600_000)
+	base := start - chunkPadMs
+	sec := func(ms int64) float64 { return float64(ms-base) / 1000 }
+	tr := Transcript{Segments: []Segment{
+		{Start: sec(start - 3000), End: sec(start + 1000), Text: "before the cut"},        // the previous chunk's
+		{Start: sec(start + 1000), End: sec(start + 4000), Text: "rest of the last line"}, // heard again
+		{Start: sec(start + 5000), End: sec(start + 7000), Text: "new line"},
+		{Start: sec(start + 8000), End: sec(start + 9000), Text: "   "},
+		{Start: sec(start + 700_000), End: sec(start + 701_000), Text: "next chunk's"},
+	}}
+	kept, dropped, _ := ownSegments(tr, base, start, start+chunkMs, []tSeg{{StartMs: start - 3000, EndMs: start + 4000, Text: "before the cut, rest of the last line"}}, nil)
+	if len(kept) != 1 || kept[0].Text != "new line" || kept[0].StartMs != start+5000 || dropped != 0 {
+		t.Fatalf("kept %+v, dropped %d", kept, dropped)
+	}
+	// Past the overlap, a line starting inside the last one is kept: only
+	// the cut makes echoes.
+	tr = Transcript{Segments: []Segment{{Start: sec(start + 60_000), End: sec(start + 61_000), Text: "late"}}}
+	if kept, _, _ := ownSegments(tr, base, start, start+chunkMs, []tSeg{{StartMs: start, EndMs: start + 70_000, Text: "long"}}, nil); len(kept) != 1 {
+		t.Errorf("kept %+v", kept)
+	}
+	// The first chunk has nothing before it: speech right at the start is
+	// kept.
+	tr = Transcript{Segments: []Segment{{Start: 0, End: 2.5, Text: "first"}, {Start: 4, End: 6.5, Text: "second"}}}
+	if kept, _, _ := ownSegments(tr, 0, 0, chunkMs, nil, nil); len(kept) != 2 {
+		t.Errorf("start of the film: kept %+v", kept)
+	}
+}
+
+// A lone thanks or "you" is dropped only where an upload or one of the
+// engine's 30 s steps starts; the same words elsewhere, or with more words,
+// are kept.
+func TestOwnSegmentsEdgeFiller(t *testing.T) {
+	if engineStepMs != 30_000 || edgeSlackMs != 250 {
+		t.Fatal("edges are every 30 s, with 250 ms either side")
+	}
+	for _, c := range []struct {
+		text string
+		at   float64 // seconds into the upload
+		drop bool
+	}{
+		{"you", 15.0, false},  // inside a step: said by someone
+		{" you", 30.0, true},  // a 30 s mark
+		{"You.", 0.0, true},   // the upload's start
+		{"you", 60.25, true},  // 250 ms after a mark
+		{"you", 59.75, true},  // 250 ms before one
+		{"you", 60.26, false}, // just past
+		{"you", 89.74, false}, // just before
+		{"Thank you.", 90.1, true},
+		{"Thank", 30.0, true},
+		{"Thank you for watching!", 60.0, true},
+		{"Thanks for watching.", 60.0, true},
+		{"thank-you", 30.0, true},
+		{"Thank you, Marta.", 30.0, false}, // more than the filler
+		{"You're", 30.0, false},
+		{"Thanks.", 30.0, false}, // not in the list
+		{"Thank you.", 45.0, false},
+	} {
+		tr := Transcript{Segments: []Segment{{Start: c.at, End: c.at + 1, Text: c.text}}}
+		// The upload starts at 75 s and owns from 90 s; the times above are
+		// past its own start.
+		kept, _, fillers := ownSegments(tr, 75_000-15_000, 75_000, 75_000+chunkMs*2, nil, nil)
+		if c.at*1000+60_000 < 75_000 {
+			kept, _, fillers = ownSegments(tr, 0, 0, chunkMs*2, nil, nil)
+		}
+		if got := len(kept) == 0; got != c.drop || len(fillers) != map[bool]int{true: 1}[c.drop] {
+			t.Errorf("%q at %.2f s: kept %v, fillers %v, want dropped %v", c.text, c.at, kept, fillers, c.drop)
 		}
 	}
 }
