@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The report index keeps each report's score and what the status page's
@@ -33,6 +34,7 @@ type indexEntry struct {
 	FileID     int64  `json:"file_id,omitempty"`
 	TitleID    int64  `json:"title_id,omitempty"`
 	File       string `json:"file"`
+	Version    string `json:"version,omitempty"` // of the video, when its title has several (noteVersions)
 	Language   string `json:"language"`
 	At         int64  `json:"at"`
 	Outcome    string `json:"outcome,omitempty"`
@@ -81,39 +83,74 @@ func writeEntryOf(name string, rep *writeReport) *indexEntry {
 		At: rep.At, Outcome: outcome, Kind: "written", Score: sc.Score, Sure: sc.Sure, Why: sc.Why}
 }
 
-// loadIndex reads the index, or works it out again from the reports. The
-// caller holds s.mu.
+// loadIndex reads the index, or works it out again from the reports. A stop
+// just between the two saves leaves it behind: it gets the reports it lacks and
+// those saved after it, and loses those whose file is gone. The caller holds s.mu.
 func (s *reportStore) loadIndex() *reportIndex {
 	if s.index != nil {
 		return s.index
 	}
 	path := filepath.Join(filepath.Dir(s.dir), reportIndexName)
 	var x reportIndex
-	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &x) == nil && x.Version == scoreVersion && x.Schema == indexSchema && validIndex(x.Entries) {
-		s.index = &x
-		return s.index
+	var saved time.Time
+	if fi, err := os.Stat(path); err == nil {
+		saved = fi.ModTime()
 	}
-	x = reportIndex{Version: scoreVersion, Schema: indexSchema, Entries: map[string]*indexEntry{}}
-	ents, _ := os.ReadDir(s.dir)
+	changed := false
+	var was map[string]*indexEntry
+	if b, err := os.ReadFile(path); err != nil || json.Unmarshal(b, &x) != nil || x.Version != scoreVersion || x.Schema != indexSchema || !validIndex(x.Entries) {
+		was = x.Entries // for what only the index knows: an update must not list again what is gone
+		x, changed = reportIndex{Version: scoreVersion, Schema: indexSchema, Entries: map[string]*indexEntry{}}, true
+	}
+	ents, err := os.ReadDir(s.dir)
+	there := map[string]bool{}
 	for _, e := range ents {
 		name := e.Name()
 		if !e.Type().IsRegular() || !strings.HasSuffix(name, ".json") {
 			continue
 		}
+		there[name] = true
+		old := x.Entries[name]
+		if old != nil {
+			if fi, err := e.Info(); err != nil || fi.ModTime().Before(saved) {
+				continue
+			}
+		}
+		var n *indexEntry
 		if strings.HasPrefix(name, "w") {
 			if id, lang, ok := parseWriteName(name); ok {
 				if rep, ok := s.getWrite(id, lang); ok {
-					x.Entries[name] = writeEntryOf(name, rep)
+					n = writeEntryOf(name, rep)
 				}
 			}
 		} else if id, err := strconv.ParseInt(strings.TrimSuffix(name, ".json"), 10, 64); err == nil {
 			if rep, ok := s.get(id); ok {
-				x.Entries[name] = syncEntryOf(name, rep)
+				n = syncEntryOf(name, rep)
+			}
+		}
+		if n == nil {
+			continue
+		}
+		if old == nil {
+			old = was[name]
+		}
+		if old != nil { // only the index knows these
+			n.Gone, n.Version = old.Gone, old.Version
+		}
+		x.Entries[name], changed = n, true
+	}
+	if err == nil { // else they can't be seen
+		for name := range x.Entries {
+			if !there[name] {
+				delete(x.Entries, name)
+				changed = true
 			}
 		}
 	}
 	s.index = &x
-	s.saveIndex()
+	if changed {
+		s.saveIndex()
+	}
 	return s.index
 }
 
@@ -153,17 +190,23 @@ func (s *reportStore) saveIndex() {
 	}
 }
 
-// indexLocked records entry (or drops key when entry is nil) and the
-// reports pruning removed. The caller holds s.mu over the save.
-func (s *reportStore) indexLocked(key string, entry *indexEntry, pruned []string) {
+// indexLocked records entry, of a report just saved, and removes those over
+// the limit, or drops key when entry is nil. The caller holds s.mu over the
+// save.
+func (s *reportStore) indexLocked(key string, entry *indexEntry) {
 	x := s.loadIndex()
 	if entry != nil {
+		if v, ok := s.versions[entry.FileID]; ok {
+			entry.Version = v
+		} else if old := x.Entries[key]; old != nil && old.FileID == entry.FileID && old.TitleID == entry.TitleID {
+			entry.Version = old.Version
+		}
 		x.Entries[key] = entry
+		for _, p := range s.prune() {
+			delete(x.Entries, p)
+		}
 	} else {
 		delete(x.Entries, key)
-	}
-	for _, p := range pruned {
-		delete(x.Entries, p)
 	}
 	s.saveIndex()
 }
@@ -213,6 +256,30 @@ func (s *reportStore) noteGone(title int64, files []FileView) {
 		}
 		if gone := !there[e.SubtitleID] && !there[e.NowID]; gone != e.Gone {
 			e.Gone, changed = gone, true
+		}
+	}
+	if changed {
+		s.saveIndex()
+	}
+}
+
+// noteVersions notes which Version each report of title is of, by HolyArrs's
+// name for it, while files, what HolyArrs has of the title now, are of several.
+// Reports saved after this get theirs from it (indexLocked), so a job calls it
+// before its checks: one with older files that ends later changes nothing.
+func (s *reportStore) noteVersions(title int64, files []FileView) {
+	several := versionCount(files) > 1
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, f := range files {
+		if delete(s.versions, f.FileID); several {
+			s.versions[f.FileID] = f.VersionLabel
+		}
+	}
+	changed := false
+	for _, e := range s.loadIndex().Entries {
+		if v := s.versions[e.FileID]; e.TitleID == title && e.Version != v {
+			e.Version, changed = v, true
 		}
 	}
 	if changed {

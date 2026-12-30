@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -97,6 +98,9 @@ type checker struct {
 	turnDown bool
 	logf     func(format string, args ...any)
 	open     func(path string) (video, io.Closer, error)
+	// folders are the approved ones, to find another video that has the same
+	// subtitle file (otherCut).
+	folders []Folder
 	// synced, when set, is told of each subtitle row a sync created.
 	synced func(SyncedRow)
 	heard  heardVideos
@@ -123,8 +127,24 @@ func readSub(p string) ([]byte, [32]byte, error) {
 	return b, sha256.Sum256(b), nil
 }
 
-// check is the app's checkFunc.
+// errHearAnew ends a check that would turn a subtitle down by kept pieces.
+var errHearAnew = errors.New("the video has to be heard anew")
+
+// check is the app's checkFunc. HolyArrs never takes a subtitle again that was
+// turned down, so one bad hearing mustn't do that to every subtitle of the
+// video for a day: the last word is with pieces heard for this one.
 func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
+	err := k.checkBy(ctx, c, loc, true)
+	if errors.Is(err, errHearAnew) {
+		k.logf("%s: what was heard earlier would turn it down, so the video is heard anew", c)
+		*outcomeOf(ctx) = syncOutcome{}
+		err = k.checkBy(ctx, c, loc, false)
+	}
+	return err
+}
+
+// checkBy checks c, by the kept pieces of its video if it may and there are any.
+func (k *checker) checkBy(ctx context.Context, c Candidate, loc Located, mayKept bool) (err error) {
 	b, sum, err := readSub(loc.Sub)
 	if err != nil {
 		return err
@@ -135,6 +155,7 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	}
 	cues = spacedCues(latinCues(cues, c.Language), c.Language)
 	state := videoState(loc.Video)
+	loc.video = state
 	v, closer, err := k.open(loc.Video)
 	if err != nil {
 		return err
@@ -146,31 +167,61 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	if !ch.Untagged {
 		lang = media.BaseLanguage(ch.Track.Language)
 	}
-	var wins []WindowText
 	if none != nil {
 		if ch.Track, lang, err = k.voiceTrack(ctx, c, v, none); err != nil {
 			return err
 		}
-		// Kept windows without word times would count as lost here, so they
-		// are heard anew.
-		if with, kept := k.heard.of(ctx, loc.Video, state, ch.Track, lang); kept != nil && loseWordless(kept, c.Language) == 0 {
-			ctx, wins = with, kept
-			k.logf("%s: checked by what was heard of this video less than a day ago", c)
-		}
+	}
+	// Kept windows without word times would count as lost here, so they are
+	// heard anew.
+	var wins []WindowText
+	look := k.checkOnly
+	use := heardUse(c.Language, sum, look)
+	other := heardUse(c.Language, sum, !look)
+	words := none == nil // by the voice it doesn't matter which words were said
+	// Told nothing, listen goes by the subtitle's language when Whisper takes
+	// that for others: pieces heard for one of those are no use here.
+	told := lang
+	if lang == "" && closeLanguages(c.Language, c.Language) {
+		told = "?" + media.BaseLanguage(c.Language)
+	}
+	if with, kept := k.heard.of(ctx, loc.Video, state, ch.Track, told, use); mayKept && kept != nil && loseWordless(kept, c.Language) == 0 {
+		ctx, wins = with, kept
+		outcomeOf(ctx).kept = true
+		k.logf("%s: checked by what was heard of this video less than a day ago", c)
+		defer func() {
+			// A check that is tried again goes by them again.
+			if !words || err != nil && (ctx.Err() != nil || stoppedByLimit(ctx, err)) {
+				return
+			}
+			// The next one of this subtitle hears the video, also when Check only
+			// was turned on or off in between, but for the sync after a look.
+			uses := []string{use, other}
+			if outcomeOf(ctx).CheckOnly {
+				uses = uses[:1]
+			}
+			if err := k.heard.used(loc.Video, state, ch.Track, told, uses...); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				k.logf("%s: %v", c, err)
+			}
+		}()
 	}
 	durMs, err := windowDur(ch.Track)
 	if err != nil {
 		return err
 	}
 	if wins == nil {
-		if wins, err = k.listen(ctx, c.String(), v, ch.Track, lang, durMs); err != nil {
+		if wins, err = k.listen(ctx, c.String(), v, ch.Track, lang, c.Language, durMs); err != nil {
 			return err
 		}
 		if n := loseWordless(wins, c.Language); n > 0 {
 			k.logf("%s: %d of %d windows came back without word timings; they count as lost", c, n, len(wins))
 		}
 		ctx = k.timeWords(ctx, c, wins)
-		if err := k.heard.keep(ctx, loc.Video, state, ch.Track, lang, wins); err != nil {
+		heardFor := use
+		if !words {
+			heardFor = ""
+		}
+		if err := k.heard.keep(ctx, loc.Video, state, ch.Track, told, heardFor, wins); err != nil {
 			k.logf("%s: what was heard couldn't be kept for other subtitles: %v", c, err)
 		}
 	}
@@ -183,10 +234,25 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		repFit *FitResult
 		repFix *SyncFix
 		repIG  *integrity
+		unsent string // why a fix was held back
 	)
 	defer func() {
+		var held *unsentFix
+		if outcomeOf(ctx).shared { // it stays as it is, and so it is measured
+			held = FitResult{OffsetMs: repFix.OffsetMS, FromFPS: repFix.FromFPS}.unsent(unsentShared)
+			for _, b := range repFix.Breaks {
+				if held.Parts = true; abs64(b.OffsetMS) > abs64(held.Ms) {
+					held.Ms = b.OffsetMS
+				}
+			}
+			repFix = nil
+		}
 		rep := buildReport(c, cues, slices.Concat(wins, outcomeOf(ctx).others), v.Duration(), repFit, repFix, repIG)
-		rep.SHA256 = fmt.Sprintf("%x", sum)
+		rep.SHA256, rep.Folder = fmt.Sprintf("%x", sum), loc.Folder
+		rep.MaybeSpeed, rep.Kept, rep.Unsent = outcomeOf(ctx).maybeSpeed, outcomeOf(ctx).kept, held
+		if unsent != "" && !c.Machine { // a machine's is never synced, whatever it needs
+			rep.Unsent = repFit.unsent(unsent)
+		}
 		outcomeOf(ctx).Report = rep
 	}()
 	if other := heardOther(wins, c.Language); (none != nil || ch.Untagged) && !c.Forced && !c.Machine && v.Duration() >= media.ShortMs && other != "" {
@@ -204,13 +270,39 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		}
 		return fmt.Errorf("%w: %s", errRule, why)
 	}
+	words = true
+	// An odd speed comes first: read without it, such a subtitle ends early or
+	// late, and its pieces look like many breaks. At its speed it is judged like
+	// any other: one for half of the film isn't synced.
+	if none == nil && !c.Machine && !c.Forced {
+		fix, r, why, all, err := k.oddSpeed(ctx, c, v, ch.Track, lang, durMs, cues, wins)
+		if err != nil {
+			return err
+		}
+		if r != nil {
+			wins = all
+			ig, heard, err := k.fits(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins, r)
+			if err != nil {
+				return err
+			}
+			repFit, repIG, wins = r, &ig, heard
+			if len(ig.Flags) > 0 {
+				k.logf("%s: not synced, though it %s", c, why)
+				return k.misfit(ctx, c, loc, sum, ig)
+			}
+			repFix = &fix
+			return k.send(ctx, c, loc, &sum, fix, why)
+		}
+	} else if !c.Machine && !c.Forced {
+		noteSpeed(ctx, rateLook(cues, wins, c.Language), wins)
+	}
 	// A subtitle that plainly doesn't fit the speech is not synced: it is
 	// reported, and turned down when the owner asked for that.
 	// Text without spaces between words is matched by pairs of characters,
 	// which the integrity check wasn't measured with, so it is only synced.
 	if !c.Forced && !unspaced(cues, c.Language) {
 		var ig integrity
-		if ig, wins, err = k.fits(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins); err != nil {
+		if ig, wins, err = k.fits(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins, nil); err != nil {
 			return err
 		}
 		repFit, repIG = &ig.fit, &ig
@@ -273,6 +365,7 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	if !r.Sync {
 		if why, ok := r.wrongPart(cues, c.Language, wins); ok {
 			r.partOff, r.Reason = true, why
+			r.partPieces, r.partMs = r.farPart(cues, c.Language, wins)
 		} else if odd := r.oddPieces(wins); odd != "" {
 			r.Reason += ", but " + odd // no semicolon: the pages show the part before one
 		}
@@ -316,14 +409,17 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	}
 	if !c.Machine && r.lostPart(wins) { // damaged or refused: another try hears no more
 		n, first := unheardWindows(wins)
+		unsent = unsentPart
 		r.Sync, r.Reason = false, fmt.Sprintf("%d of %d windows couldn't be heard (%v), so part of the film wasn't heard; no fix is sent for lines nobody heard", n, len(wins), first)
 		return fmt.Errorf("%w: %s", errRule, r)
 	}
 	if why, ok := r.endUnheard(cues, v.Duration()); ok {
+		unsent = unsentEnd
 		r.Sync, r.Reason = false, why
 		return fmt.Errorf("%w: %s", errRule, r)
 	}
 	if why, ok := r.oddEnd(); ok {
+		unsent = unsentOdd
 		r.Sync, r.Reason = false, why
 		return fmt.Errorf("%w: %s", errRule, r)
 	}
@@ -333,6 +429,9 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	fix := SyncFix{OffsetMS: r.OffsetMs, FromFPS: r.FromFPS, ToFPS: r.ToFPS}
 	if len(r.Segments) > 1 {
 		if fix, wins, r, err = k.fixWithBreaks(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins, r); err != nil {
+			if errors.Is(err, errRule) {
+				unsent = unsentBreak
+			}
 			return err
 		}
 	}
@@ -367,10 +466,26 @@ func (k *checker) timeWords(ctx context.Context, c Candidate, wins []WindowText)
 }
 
 // send has HolyArrs sync the subtitle, whose file had the hash in sum when it
-// was read, and puts the new file's there. why is for the log.
+// was read, and puts the new file's there. why is for the log. A file that a
+// video of another length has too is left as it is: the fix fits only this one.
 func (k *checker) send(ctx context.Context, c Candidate, loc Located, sum *[32]byte, fix SyncFix, why string) error {
-	if err := k.unchanged(ctx, c, loc, *sum); err != nil {
+	others, err := k.unchanged(ctx, c, loc, *sum)
+	if err != nil {
 		return err
+	}
+	if len(others) > 0 {
+		cut, err := k.otherCut(loc, others)
+		if err != nil {
+			return err
+		}
+		if cut != "" {
+			outcomeOf(ctx).shared = true
+			return fmt.Errorf("%w: only reported, as %s; the fix would be %s: %s", errRule, cut, fix, why)
+		}
+		// A sleeping disk takes seconds to read those headers.
+		if _, err := k.unchanged(ctx, c, loc, *sum); err != nil {
+			return err
+		}
 	}
 	out := outcomeOf(ctx)
 	out.Fix = fix
@@ -381,9 +496,8 @@ func (k *checker) send(ctx context.Context, c Candidate, loc Located, sum *[32]b
 	}
 	// HolyArrs may have synced it by the time a stop or the job's time limit
 	// ends ctx, so the call gets a moment more to say so.
-	sctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	sctx, cancel := afterStop(ctx)
 	defer cancel()
-	defer context.AfterFunc(ctx, func() { time.AfterFunc(syncGrace, cancel) })()
 	nr, err := k.ha.patient().Sync(sctx, c.SubtitleID, fix)
 	if err != nil {
 		return fmt.Errorf("sync %s: %w", fix, err)
@@ -403,9 +517,16 @@ func (k *checker) send(ctx context.Context, c Candidate, loc Located, sum *[32]b
 	return nil
 }
 
-// syncGrace is how long a Sync call may run on after its job was ended. A
-// stop leaves the plugin 5 seconds.
+// syncGrace is how long a Sync call or a turn-down may run on after its job
+// was ended. A stop leaves the plugin 5 seconds.
 const syncGrace = 3 * time.Second
+
+// afterStop is ctx for such a call: it ends syncGrace after ctx does.
+func afterStop(ctx context.Context) (context.Context, context.CancelFunc) {
+	sctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(syncGrace, cancel) })
+	return sctx, func() { stop(); cancel() }
+}
 
 // machineNote says how far off a machine translation is and why it stays so.
 // HolyArrs replaces one as soon as it finds a subtitle a person made, but its
@@ -430,8 +551,9 @@ func machineNote(r FitResult) string {
 // when turn_down_misfits is on, it doesn't match the speech or ends early,
 // and HolyArrs fetched it from a site on its own. Too sparse alone is only
 // reported: a forced subtitle HolyArrs didn't mark as forced reads the
-// same. The result is errRule, as the subtitle is left as it is here, unless
-// HolyArrs failed just then: the check is tried again.
+// same. So is one that may run at an odd speed. The result is errRule, as the
+// subtitle is left as it is here, unless HolyArrs failed just then: the check
+// is tried again.
 func (k *checker) misfit(ctx context.Context, c Candidate, loc Located, sum [32]byte, ig integrity) error {
 	out := outcomeOf(ctx)
 	out.Misfit = true
@@ -440,23 +562,31 @@ func (k *checker) misfit(ctx context.Context, c Candidate, loc Located, sum [32]
 	case !k.turnDown:
 	case !ig.has(integNoMatch) && !ig.has(integEndsEarly):
 		why += " (only reported: a subtitle that is only too sparse is never turned down)"
+	case out.maybeSpeed != "": // few segments match, but those lie on one speed
+		why += " (only reported: it may run at another speed than the video)"
 	case !c.Fetched:
 		why += " (only reported: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down)"
 	case c.Late:
 		why += " (only reported: this check had to wait for room in the queue)"
-	case k.checkOnly:
-		if err := k.unchanged(ctx, c, loc, sum); err != nil {
-			out.Misfit = false // what was checked is gone: nothing to report of it
-			return err
-		}
-		out.WouldTurnDown = true
-		why += " (check only: would turn it down)"
 	default:
-		if err := k.unchanged(ctx, c, loc, sum); err != nil {
+		others, err := k.unchanged(ctx, c, loc, sum)
+		if err != nil {
 			out.Misfit = false // what was checked is gone: nothing to report of it
 			return err
 		}
-		err := k.ha.patient().TurnDown(ctx, c.SubtitleID, "HolySubtitles: "+why)
+		if len(others) > 0 {
+			why += " (only reported: another video has the same subtitle file, and it may fit that one)"
+			break
+		}
+		if out.kept {
+			return errHearAnew
+		}
+		if k.checkOnly {
+			out.WouldTurnDown = true
+			why += " (check only: would turn it down)"
+			break
+		}
+		err = k.ha.patient().TurnDown(ctx, c.SubtitleID, "HolySubtitles: "+why)
 		if holyArrsFailing(err) {
 			return fmt.Errorf("%s (turning it down failed: %w)", why, err)
 		}
@@ -535,7 +665,7 @@ func windowDur(t media.Track) (int64, error) {
 // listen sends the windows of track t to Whisper and returns what it heard
 // in each. A window too short, empty or failed counts as failed; an upload
 // that got no answer in time ends the check, since the server may be stuck.
-func (k *checker) listen(ctx context.Context, who string, v video, t media.Track, lang string, durMs int64) ([]WindowText, error) {
+func (k *checker) listen(ctx context.Context, who string, v video, t media.Track, lang, sub string, durMs int64) ([]WindowText, error) {
 	starts := media.WindowStarts(v.Duration())
 	if len(starts) == 0 {
 		return nil, fmt.Errorf("%w: the video's duration is unknown", errRule)
@@ -552,8 +682,8 @@ func (k *checker) listen(ctx context.Context, who string, v video, t media.Track
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if lang == "" {
-			lang = agreedLang(wins)
+		if l := agreedLang(wins); lang == "" && !takenFor(l, sub) {
+			lang = l
 		}
 		w := k.window(ctx, fmt.Sprintf("%s, window %d of %d", who, i+1, len(starts)), v, t, starts[i], durMs, lang)
 		if err := ctx.Err(); err != nil {
@@ -577,6 +707,13 @@ func closeLanguages(a, b string) bool {
 	return slices.ContainsFunc([][]string{{"hr", "bs", "sr"}, {"no", "nn"}, {"ms", "id"}, {"hi", "ur"}}, func(l []string) bool {
 		return slices.Contains(l, a) && slices.Contains(l, b)
 	})
+}
+
+// takenFor says whether a subtitle in sub may be of audio Whisper names lang: a
+// close language, but not the same. Told lang, it names that for every piece,
+// and the subtitle's words are never compared.
+func takenFor(lang, sub string) bool {
+	return media.BaseLanguage(lang) != media.BaseLanguage(sub) && closeLanguages(lang, sub)
 }
 
 // agreedLang is what a track without a language tag speaks, once that is
@@ -717,11 +854,14 @@ func (k *checker) sendWindow(ctx context.Context, who string, baseMs int64, ask 
 }
 
 // unchanged checks, just before the sync, that the subtitle is still the one
-// that was fitted: the same present row, never synced, and the same bytes.
-func (k *checker) unchanged(ctx context.Context, c Candidate, loc Located, sum [32]byte) error {
+// that was fitted: the same present row, never synced, and the same bytes. So
+// is the video, or another file took its place, such as a better copy, and what
+// was heard isn't of that one: the check is tried again.
+// others are the title's other videos that have the file too.
+func (k *checker) unchanged(ctx context.Context, c Candidate, loc Located, sum [32]byte) (others []FileView, err error) {
 	files, err := k.ha.patient().TitleSubtitles(ctx, c.TitleID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var row *SubRow
 	for _, f := range files {
@@ -733,18 +873,80 @@ func (k *checker) unchanged(ctx context.Context, c Candidate, loc Located, sum [
 	}
 	switch {
 	case row == nil:
-		return fmt.Errorf("%w: the subtitle is gone from HolyArrs since it was read", errRule)
+		return nil, fmt.Errorf("%w: the subtitle is gone from HolyArrs since it was read", errRule)
 	case row.State != "present" || row.RelativePath == nil || *row.RelativePath != c.SubRel:
-		return fmt.Errorf("%w: the subtitle changed in HolyArrs since it was read (now %s)", errRule, row.State)
+		return nil, fmt.Errorf("%w: the subtitle changed in HolyArrs since it was read (now %s)", errRule, row.State)
 	case len(row.Sync) > 0 && !c.Again:
-		return fmt.Errorf("%w: its timing was changed since it was read", errRule)
+		return nil, fmt.Errorf("%w: its timing was changed since it was read", errRule)
 	}
 	_, now, err := readSub(loc.Sub)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if now != sum {
-		return fmt.Errorf("%w: the file changed since it was read", errRule)
+		return nil, fmt.Errorf("%w: the file changed since it was read", errRule)
 	}
-	return nil
+	if loc.video != "" && loc.video != videoState(loc.Video) {
+		return nil, fmt.Errorf("%w: the video changed while it was heard, or is gone", errCutOff)
+	}
+	return sharing(k.folders, loc.Folder, files, *row), nil
+}
+
+// sameCutMs is how far apart the lengths of two copies of one cut may be.
+const sameCutMs = 1000
+
+// otherCut says why a fix for the video in loc may not fit one of others, which
+// have the same subtitle file, or "" when all of them are as long as it.
+// HolyArrs doesn't say how long a video is, so each one's header is read.
+func (k *checker) otherCut(loc Located, others []FileView) (string, error) {
+	own, err := k.length(loc.Video)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("%w: the video is gone, though HolyArrs still lists it there, as while it moves the title", errCutOff)
+	}
+	if err != nil {
+		return "", err
+	}
+	for _, f := range others {
+		var ms int64
+		p, _, err := resolveVideo(k.folders, loc.Folder, f.RelativePath)
+		if err == nil {
+			ms, err = k.length(p)
+		}
+		switch {
+		case errors.Is(err, errFolderAway):
+			return "", fmt.Errorf("%w: %v", errCutOff, err)
+		case diskError(err):
+			return "", err // for now: tried again
+		}
+		switch name := path.Base(f.RelativePath); {
+		case own == 0 || ms == 0:
+			return name + " has the same subtitle file, and whether both videos are as long can't be told", nil
+		case abs64(ms-own) > sameCutMs:
+			return fmt.Sprintf("%s has the same subtitle file and is %s long, this video %s", name, clockWord(ms), clockWord(own)), nil
+		}
+	}
+	return "", nil
+}
+
+// length is how long a video says it is, in ms, and 0 when it doesn't. Of an
+// MP4 that is all that is read today.
+func (k *checker) length(p string) (int64, error) {
+	if ext := strings.ToLower(filepath.Ext(p)); ext == ".mp4" || ext == ".m4v" {
+		f, err := os.Open(p)
+		if err != nil {
+			return 0, err
+		}
+		defer f.Close()
+		fi, err := f.Stat()
+		if err != nil {
+			return 0, err
+		}
+		return media.MP4Length(f, fi.Size())
+	}
+	v, closer, err := k.open(p)
+	if err != nil {
+		return 0, err
+	}
+	defer closer.Close()
+	return v.Duration(), nil
 }

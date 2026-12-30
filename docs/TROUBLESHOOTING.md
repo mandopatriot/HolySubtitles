@@ -91,6 +91,8 @@ the share of matched lines that the shift puts right.
 | `only N% of matched lines fit the fix (need ...)` | One shift doesn't explain enough of the lines. |
 | `a frame-rate change needs N agreeing windows, has M` / `the frame-rate change improves the fit by only ...` | A frame-rate change looked possible but wasn't clear enough. |
 | `the shift drifts steadily, ... a minute, as from a frame rate not tried, rather than changing at breaks` | A drift the plugin doesn't fix. |
+| `maybe an odd speed, but ...; listening to N further windows`, and then `no odd speed: ...` | The subtitle looked as if it ran evenly too slowly or too fast, but the pieces heard weren't enough to be sure, also with up to six more. It was then checked as usual. [An odd speed](HOW-IT-WORKS.md#an-odd-speed) says what is needed. |
+| `synced ...: ran N % too slowly` (or `too fast`) | The whole subtitle ran at a speed no usual frame rate explains and was put right with one change. HolyArrs can undo it like any other sync. |
 | `offset N ms is over HolyArrs's ... ms limit` | HolyArrs's Sync fix takes at most 10 minutes. |
 | `the fix would move N lines before the start` / `the breaks would move N lines before the start` | Often a subtitle with a recap the video lacks. |
 | `parts of the video are heard at different shifts, as in a subtitle made for another cut; breaks are fixed only with word timings` | The subtitle looks made for another cut, and at least half the pieces came back with phrase timings only, which place breaks too roughly, so nothing is sent. A piece heard to place or confirm a break that has none (`... came back without word timings ...`), as when a server answers again without words after a crash, places no break either: the check is tried again later, as for a lost window. A server with word timings (see [Compatibility](../README.md#compatibility)) can fix it, or replace the subtitle with one for this cut. |
@@ -100,6 +102,7 @@ the share of matched lines that the shift puts right.
 | `break N: ...` (such as `break N: no line near it was heard at both shifts` or `break N: nobody was heard saying ... of the lines between ... and ... where they should be said, ...`) | A break between two parts couldn't be placed safely, so nothing is sent; see [Another cut](HOW-IT-WORKS.md#another-cut). This differs from the `... worth checking by eye` line below, which comes with a break that was sent. |
 | `the line at ... was heard at ... but would move by ...` / `the line at ... was heard in the audio but would be left out at a break` | A heard line would end up wrong, so nothing is sent. |
 | `it needs a shift of ..., but a machine translation isn't synced: ...` | A sync would stop HolyArrs from replacing the translation with a subtitle a person made. Nothing to do, unless you want to keep it: then re-time it with HolyArrs's Sync fix. |
+| `only reported, as ... has the same subtitle file and is ... long, this video ...; the fix would be ...` (or `..., and whether both videos are as long can't be told; ...`) | Two videos of the title share this subtitle file, and a sync would change it for both. They don't have the same length, or the plugin couldn't read the other one's. Give each video a subtitle of its own, named like it, or use HolyArrs's Sync fix if it suits both. |
 | `a person undid its Sync fix in HolyArrs (use HolyArrs's Sync fix to sync it by hand)` | HolyArrs's undo put it back; the plugin won't sync it on its own. |
 | `doesn't fit the speech: it ends early: no lines after ..., and N of the M windows with speech were heard after that` | The subtitle stops before the speech does. See [Subtitles that don't fit the speech](HOW-IT-WORKS.md#subtitles-that-dont-fit-the-speech). |
 | `doesn't fit the speech: it is too sparse: its lines hold N% as many words as were heard in M windows with speech` | Far too few lines for the speech: often a forced subtitle HolyArrs didn't mark as forced. Turn it down in HolyArrs if it isn't what you want. |
@@ -108,8 +111,15 @@ the share of matched lines that the shift puts right.
 | `...; turned down, so HolyArrs looks for another` | **Turn down subtitles that don't fit the speech** is on and HolyArrs turned it down; History shows it. |
 | `left as it is: the Whisper server can't be reached, so no new one can be written` (after **Write again**) | Nothing was changed. Start the server, then press **Write again** once more. |
 | `left as it is: its file changed since its check` (after a refresh button) | You or another program changed the file, so the plugin leaves it. Check the subtitle again to give it a new score. |
-| `left as it is: it was checked by an earlier version, ...` (after a refresh button) | That version didn't note what the file held. Check the title again from its **More** menu, then use the button. |
-| `... (only reported: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down)` / `(only reported: a subtitle that is only too sparse is never turned down)` / `(only reported: this check had to wait for room in the queue)` / `(check only: would turn it down)` | It wasn't turned down, for the reason given. |
+| `left as it is: its video changed since its check` (after a refresh button) | Another file took the video's place, such as a better copy, and the subtitle may fit that one. Check the subtitle again. |
+| `left as it is: another video has the same subtitle file, and it may fit that one` (after a refresh button) | Turning it down would take it from both videos. Give each video a subtitle of its own, named like it, or turn it down in HolyArrs if it fits neither. |
+| `left as it is: it only needed a sync, which wasn't made as another video had the same subtitle file. Once each has its own, check it again` (after a refresh button) | The text is right and only its timing is off. Give each video a subtitle of its own, named like it, then check this one again, and it is synced. |
+| `left as it is: it may run at another speed than the video` (after a refresh button) | Most of the lines heard fit one even speed, so the text is probably right, but the plugin wasn't sure enough of the speed to change it. See [An odd speed](HOW-IT-WORKS.md#an-odd-speed). Turn it down in HolyArrs if you'd rather have another. |
+| `left as it is: it was checked by what was heard of its video earlier. ...` (after a refresh button) | HolyArrs never takes a subtitle again that was turned down, so what was heard for another check isn't enough for that. Check the title again from its **More** menu: that hears the video anew. Then use the button. See [Heard once a day](HOW-IT-WORKS.md#heard-once-a-day). |
+| `left as it is: its video's size and time couldn't be read when it was checked, ...` (after a refresh button) | The disk didn't answer just then, so the plugin can't tell whether the video is still the same. Check the title again from its **More** menu, then use the button. |
+| `left as it is: it was checked again just now` (after a refresh button) | A check of the same subtitle ended after you opened the page. Reload the page and look at its new score. |
+| `left as it is: it was checked by an earlier version, ...` (after a refresh button) | That version didn't note what the subtitle's file and the video were then. Check the title again from its **More** menu, then use the button. |
+| `... (only reported: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down)` / `(only reported: a subtitle that is only too sparse is never turned down)` / `(only reported: this check had to wait for room in the queue)` / `(only reported: another video has the same subtitle file, and it may fit that one)` / `(only reported: it may run at another speed than the video)` / `(check only: would turn it down)` | It wasn't turned down, for the reason given. |
 | `... (turning it down failed: ...)` | HolyArrs refused, or failed just then. When it failed, the check is tried again by itself, after 30 minutes and then after 2 hours. If it refused, or the line ends up with `not tried again`, turn it down in HolyArrs by hand. |
 
 Other sync lines:
@@ -125,8 +135,8 @@ Other sync lines:
   it, and no break could be placed between them. Most lines are better now;
   check those by eye. The status page and the report say the same.
 - `checked by what was heard of this video less than a day ago`: another
-  subtitle of the same video was checked before, so no sound was sent again. See [Subtitles without audio in their
-  language](HOW-IT-WORKS.md#subtitles-without-audio-in-their-language).
+  subtitle of the same video was checked before, so no sound was sent again.
+  See [Heard once a day](HOW-IT-WORKS.md#heard-once-a-day).
 - `N of M windows were lost (...)`: the connection, the server or the disk
   lost windows, or some came back without word timings while most had them
   (`N of M windows came back without word timings; they count as lost`). Too

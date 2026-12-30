@@ -1,9 +1,11 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,6 +50,8 @@ type labeler struct {
 	logf  func(string, ...any)
 	mu    sync.Mutex
 	known map[int64]*titleNames
+	// folders are the approved ones, for inFolder.
+	folders []Folder
 }
 
 func newLabeler(ha *HolyArrs, now func() time.Time, logf func(string, ...any)) *labeler {
@@ -57,31 +61,54 @@ func newLabeler(ha *HolyArrs, now func() time.Time, logf func(string, ...any)) *
 // sxxeyy finds an episode's numbers in a file name, as in "S01E04".
 var sxxeyy = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])s([0-9]{1,3})e([0-9]{1,4})(?:[^0-9]|$)`)
 
-// label names title's file: "" when HolyArrs can't say, the title's name
+// label is name's, with the Library folder when HolyArrs doesn't know the video
+// by its id: its Version's name, which tells an HD from a 4K copy, may be
+// missing then.
+func (l *labeler) label(ctx context.Context, titleID, fileID int64, file, folder string) string {
+	name, sure := l.name(ctx, titleID, fileID, file)
+	if sure {
+		return name
+	}
+	if name == "" && l.inFolder("", folder) == "" {
+		return ""
+	}
+	return l.inFolder(cmp.Or(name, path.Base(file)), folder)
+}
+
+// inFolder is name with its folder, when another one of that kind is approved.
+func (l *labeler) inFolder(name, folder string) string {
+	kind := func(s string) string { return strings.TrimPrefix(s, "more_") }
+	if l == nil || !slices.ContainsFunc(l.folders, func(f Folder) bool { return f.Name != folder && kind(f.Name) == kind(folder) }) {
+		return name
+	}
+	return name + " · " + folder
+}
+
+// name names title's file, surely when HolyArrs has it by its id: "" when HolyArrs can't say, the title's name
 // alone when the file isn't known (fileID 0, or gone). file, the video's or
 // subtitle's name, names a show's episode by its SxxEyy when the id doesn't.
-func (l *labeler) label(ctx context.Context, titleID, fileID int64, file string) string {
+func (l *labeler) name(ctx context.Context, titleID, fileID int64, file string) (_ string, sure bool) {
 	if l == nil || titleID <= 0 {
-		return ""
+		return "", false
 	}
 	t := l.names(ctx, titleID)
 	if !t.ok {
-		return ""
+		return "", false
 	}
 	if f, ok := t.files[fileID]; ok {
-		return f
+		return f, true
 	}
 	if f := t.byStem(file); f != "" {
-		return f
+		return f, false
 	}
 	if m := sxxeyy.FindStringSubmatch(file); m != nil {
 		s, _ := strconv.Atoi(m[1])
 		e, _ := strconv.Atoi(m[2])
 		if f := t.eps[[2]int{s, e}]; f != "" {
-			return f
+			return f, false
 		}
 	}
-	return t.name
+	return t.name, false
 }
 
 func (l *labeler) names(ctx context.Context, id int64) *titleNames {
@@ -174,8 +201,8 @@ func (l *labeler) read(ctx context.Context, id int64) *titleNames {
 		if e, ok := eps[f.ItemID]; ok {
 			s += " · " + episodeLabel(e)
 		}
-		if versions > 1 && f.VersionLabel != "" {
-			s += " · " + f.VersionLabel
+		if c := copyOf(f, versions, t.Kind == "show"); c != "" {
+			s += " · " + c
 		}
 		out.files[f.FileID] = s
 		if b := path.Base(f.RelativePath); b != "" && b != "." && b != "/" {
@@ -190,6 +217,63 @@ func (l *labeler) read(ctx context.Context, id int64) *titleNames {
 		}
 	}
 	return out
+}
+
+// cuts are the usual names of a film's cuts, by their words in a file name.
+var cuts = []struct{ words, name string }{
+	{" directors cut ", "Director's Cut"}, {" final cut ", "Final Cut"}, {" extended ", "Extended"}, {" theatrical ", "Theatrical"}, {" unrated ", "Unrated"},
+	{" uncut ", "Uncut"}, {" special edition ", "Special Edition"}, {" open matte ", "Open Matte"}, {" imax ", "IMAX"},
+}
+
+var (
+	editionTag = regexp.MustCompile(`(?i)\{edition-([^{}]+)\}`)
+	filmYear   = regexp.MustCompile(`\((?:19|20)\d\d\)`)
+	noWord     = regexp.MustCompile(`[^\pL\pN]+`)
+)
+
+// nameWords are s's words in small letters, each between spaces.
+func nameWords(s string) string {
+	return " " + strings.Trim(noWord.ReplaceAllString(strings.ToLower(strings.NewReplacer("'", "", "’", "").Replace(s)), " "), " ") + " "
+}
+
+// cutOf is the cut a video's file name gives: the text of the tag HolyArrs
+// writes, or a usual name after a film's year. A film or an episode can be
+// called "Uncut" or "The Final Cut", so elsewhere the words say nothing.
+func cutOf(file string, show bool) string {
+	if m := editionTag.FindStringSubmatch(file); m != nil {
+		return strings.TrimSpace(m[1])
+	}
+	years := filmYear.FindAllStringIndex(file, -1)
+	if show || years == nil {
+		return ""
+	}
+	words := nameWords(file[years[len(years)-1][1]:])
+	for _, c := range cuts {
+		if strings.Contains(words, c.words) {
+			return c.name
+		}
+	}
+	return ""
+}
+
+// copyOf tells a video from the title's others: its Version's name when there
+// are several, and the cut its file name gives. One that says the other too
+// stands alone.
+func copyOf(f FileView, versions int, show bool) string {
+	v, c := "", cutOf(path.Base(f.RelativePath), show)
+	if versions > 1 {
+		v = f.VersionLabel
+	}
+	if v == "" || c == "" {
+		return v + c
+	}
+	if strings.Contains(nameWords(v), nameWords(c)) {
+		return v
+	}
+	if strings.Contains(nameWords(c), nameWords(v)) {
+		return c
+	}
+	return v + " · " + c
 }
 
 // versionCount is how many Versions a title's files are of, by name.

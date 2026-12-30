@@ -153,7 +153,9 @@ reported.
 Only a subtitle that a person made and HolyArrs fetched from a site by itself
 is turned down. One that you chose is never turned down, nor is HolyArrs's own
 translation or a site's machine translation. Nor is one that is only too
-sparse: a forced subtitle that HolyArrs didn't mark as forced looks the same.
+sparse: a forced subtitle that HolyArrs didn't mark as forced looks the same. Nor
+is one that another video of the title uses too, as it may fit that one, or one
+that might just run at [another speed](HOW-IT-WORKS.md#an-odd-speed).
 Where the words can't tell, nothing is turned down either: a subtitle whose
 language isn't in the audio, one that may follow the original instead of the
 dub, and one in the characters of Japanese, Chinese, Thai, Lao, Khmer or
@@ -178,8 +180,8 @@ does the 3 lowest at once. What the button does depends on the subtitle:
   the audio afresh with the server's current settings.
 
 Each button asks first. Before acting, the plugin checks with HolyArrs that
-the subtitle is still the one it checked, and that you didn't change its
-file since. History names the plugin, the
+the subtitle is still the one it checked, and that neither its file nor the
+video changed since. History names the plugin, the
 score and the reason. At most 3 a press and 10 in any 24 hours. Subtitles
 chosen by hand, machine translations and forced subtitles are never
 changed. With **Check only** on, the buttons say what they would do and

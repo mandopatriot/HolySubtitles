@@ -186,7 +186,9 @@ func TestVoiceAloneNotSent(t *testing.T) {
 		want  error
 		calls int
 	}{
-		"a usual piece is lost":            {lost: []int{4}, want: errCutOff, calls: 12},
+		"the first piece is lost":          {lost: []int{1}, want: errCutOff, calls: 12},
+		"the last piece is lost":           {lost: []int{12}, want: errCutOff, calls: 12},
+		"two in a row are lost":            {lost: []int{6, 7}, want: errCutOff, calls: 12},
 		"too few are left":                 {lost: []int{1, 2, 3, 4, 5, 6}, want: errCutOff, calls: 12},
 		"a piece at another place is lost": {lost: []int{14}, want: errCutOff, calls: 14},
 		"Whisper gives no answer at one":   {lost: []int{-13}, want: errASRTimeout, calls: 13},
@@ -213,6 +215,24 @@ func TestVoiceAloneNotSent(t *testing.T) {
 		if rep := out.Report; rep == nil || !rep.ByVoice || len(rep.Windows) != tc.calls || !strings.Contains(scoreSync(rep).Why, "the words can't be compared") {
 			t.Errorf("%s: report %+v", name, rep)
 		}
+	}
+}
+
+// One lost piece between others that were heard leaves no part unheard: it
+// costs neither the fix nor a second hearing of all twelve.
+func TestVoiceAloneOneLost(t *testing.T) {
+	r := japaneseRig(t, unchangedCues, 1, 2500)
+	r.av.onCall = func(n int) error {
+		if n == 6 {
+			return errASRFailed
+		}
+		return nil
+	}
+	if err := r.run(); err != nil || r.av.calls != 16 {
+		t.Fatalf("%v after %d pieces, want 16", err, r.av.calls)
+	}
+	if f := r.syncBody(t); abs64(f.OffsetMS-2500) > 300 {
+		t.Errorf("sent %+v, want 2500 ms", f)
 	}
 }
 
@@ -320,7 +340,7 @@ func TestHeardVideosKept(t *testing.T) {
 	hs, bg := heardVideos{t.TempDir(), "http://user:secret@whisper"}, context.Background()
 	keep := func(ctx context.Context, n int, wins []WindowText) {
 		t.Helper()
-		if err := hs.keep(ctx, r.loc.Video, videoState(r.loc.Video), media.Track{Number: uint64(n)}, "ja", wins); err != nil {
+		if err := hs.keep(ctx, r.loc.Video, videoState(r.loc.Video), media.Track{Number: uint64(n)}, "ja", "", wins); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -342,7 +362,7 @@ func TestHeardVideosKept(t *testing.T) {
 		t.Errorf("%d kept, want %d", len(ents), heardVideosMax)
 	}
 	for i, want := range map[int]bool{0: false, 1: false, 2: true, n - 1: true, n: false} {
-		ctx, got := hs.of(bg, r.loc.Video, videoState(r.loc.Video), media.Track{Number: uint64(i)}, "ja")
+		ctx, got := hs.of(bg, r.loc.Video, videoState(r.loc.Video), media.Track{Number: uint64(i)}, "ja", "")
 		if (got != nil) != want {
 			t.Fatalf("video %d kept: %t, want %t", i, got != nil, want)
 		}
@@ -355,11 +375,11 @@ func TestHeardVideosKept(t *testing.T) {
 		}
 	}
 	wins[0].Tr.Segments = append(slices.Clone(wins[0].Tr.Segments), Segment{Start: 1, End: 2, Text: strings.Repeat("a", heardMaxBytes)})
-	if err := hs.keep(bg, r.loc.Video, videoState(r.loc.Video), media.Track{Number: 99}, "ja", wins); err == nil {
+	if err := hs.keep(bg, r.loc.Video, videoState(r.loc.Video), media.Track{Number: 99}, "ja", "", wins); err == nil {
 		t.Error("kept however much a server says")
 	}
 	hs.dataDir = filepath.Join(hs.dir(), ents[0].Name()) // no folder can be made in a file
-	if err := hs.keep(bg, r.loc.Video, videoState(r.loc.Video), media.Track{Number: 1}, "ja", voiced(film(21, filmMs), 1, 0)); err == nil {
+	if err := hs.keep(bg, r.loc.Video, videoState(r.loc.Video), media.Track{Number: 1}, "ja", "", voiced(film(21, filmMs), 1, 0)); err == nil {
 		t.Error("no error when nothing can be written")
 	}
 }
@@ -435,5 +455,26 @@ func TestOtherPlaces(t *testing.T) {
 				t.Errorf("%d ms: the piece at %d was heard in part: %v", ms, x, usual)
 			}
 		}
+	}
+}
+
+// Eight pieces of a track without a tag are named Serbian and four Croatian. A
+// Croatian subtitle has too few to be fixed by its words, so the voice places it.
+func TestVoiceAloneCloseLanguage(t *testing.T) {
+	r := japaneseRig(t, unchangedCues, 1, 2500)
+	r.av.tracks[0].Language, r.ft.made = "und", "hr"
+	hear, at := r.av.hearAt, media.WindowStarts(filmMs)
+	r.av.hearAt = func(start int64) Transcript {
+		tr := hear(start)
+		if tr.Language = "sr"; slices.Index(at, start)%3 == 1 {
+			tr.Language = "hr"
+		}
+		return tr
+	}
+	r.k.asr = tellingAV{r.av}
+	r.c.Language = "hr"
+	out, _ := r.checked(t)
+	if !out.Synced || abs64(out.Fix.OffsetMS-2500) > 250 || !out.Report.ByVoice {
+		t.Errorf("synced %v by %+v, by voice %v, want 2500 ms by the voice", out.Synced, out.Fix, out.Report.ByVoice)
 	}
 }

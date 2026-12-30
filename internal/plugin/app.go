@@ -46,6 +46,7 @@ type app struct {
 	ha      *HolyArrs
 	folders []Folder
 	check   checkFunc
+	checker *checker // check is its method
 	out     io.Writer
 	// jobTimeout is the per-job time limit (job_timeout_minutes).
 	jobTimeout time.Duration
@@ -123,9 +124,11 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 	a.pages.checkList, a.pages.checkOne = a.menuList, a.menuCheckOne
 	a.pages.reports = a.reports
 	a.labels = newLabeler(ha, time.Now, a.logf)
+	a.labels.folders = folders
 	a.pages.label = a.labels.label
 	a.pages.refresh = a.refresh
-	k := &checker{ha: ha, queue: q, dataDir: dataDir, checkOnly: set.CheckOnly, turnDown: set.TurnDown, logf: a.logf, open: openVideo, heard: heardVideos{dataDir, set.ASRURL}}
+	a.checker = &checker{ha: ha, queue: q, dataDir: dataDir, checkOnly: set.CheckOnly, turnDown: set.TurnDown, logf: a.logf, open: openVideo, folders: folders, heard: heardVideos{dataDir, set.ASRURL}}
+	k := a.checker
 	k.heard.prune()
 	if set.ASRURL != "" {
 		w := newWhisper(set.ASRURL).withKey(set.APIKey)
@@ -138,7 +141,7 @@ func newApp(dataDir string, set Settings, ha *HolyArrs, folders []Folder, out io
 		q.watchDown(w.probe, a.logf)
 		if set.Transcribe {
 			a.detect = newLangDetector(dataDir, w, q, openVideo, a.logf)
-			s := &searcher{set: set, folders: folders, tracks: newTrackCache(openVideo), wait: searchWait, logf: a.logf, detect: a.detect, gen: a.gen}
+			s := &searcher{set: set, folders: folders, tracks: newTrackCache(openVideo), wait: searchWait, logf: a.logf, detect: a.detect, gen: a.gen, wrote: a.reports.wrote, centre: w.centreAlone}
 			mk := &maker{dataDir: dataDir, folders: folders, open: openVideo, asr: w, server: set.ASRURL, queue: q, cache: newMadeCache(dataDir), logf: a.logf, detect: a.detect, reports: a.reports}
 			a.site = newSiteServer(ha, s, mk, a.logf, a.jobTimeout)
 			a.site.done = func(e makeEntry) { a.status.addMake(e) }
@@ -363,15 +366,21 @@ func (a *app) next() (j Job, ok bool, wait time.Duration) {
 	return Job{}, false, wait
 }
 
-// fileRunning says whether another job for j's subtitle, or for its whole
-// title, is running: two at once could both sync it. a.mu must be held.
+// fileRunning says whether another job for j's subtitle file, or for its whole
+// title, is running: two at once could both sync it, also when they are for two
+// videos that share it. a.mu must be held.
 func (a *app) fileRunning(j Job) bool {
 	for k := range a.inFlight {
-		if k.TitleID == j.TitleID && (k.wholeTitle() || j.wholeTitle() || k.FileID == j.FileID && k.Path == j.Path) {
+		if k.sameFile(j) {
 			return true
 		}
 	}
 	return false
+}
+
+// sameFile says whether k and j may be for the same subtitle file.
+func (k Job) sameFile(j Job) bool {
+	return k.TitleID == j.TitleID && (k.wholeTitle() || j.wholeTitle() || k.Path == j.Path)
 }
 
 // finish removes a job that ran to its end and queues its retries, in one
@@ -556,6 +565,7 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 		return retry
 	}
 	a.reports.noteGone(j.TitleID, files)
+	a.reports.noteVersions(j.TitleID, files)
 	var cands []Candidate
 	if j.wholeTitle() {
 		// It may have taken the place of a written subtitle's own event.
@@ -619,17 +629,19 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 			}
 			continue
 		}
+		video, _ := stampOf(loc.Video) // before the check: one saved over it meanwhile is another
 		out := &syncOutcome{}
 		err = a.guarded(func() error { return a.check(withOutcome(ctx, out), c, loc) })
 		if errors.Is(err, errCrashed) {
 			out = &syncOutcome{} // half filled
 		}
 		// A check cut off by the plugin stopping stays queued and isn't
-		// recorded, unless its sync still went through; one stopped by the
-		// time limit is, as failed.
-		if !errors.Is(ctx.Err(), context.Canceled) || out.Synced {
+		// recorded, unless its sync or turn-down still went through; one
+		// stopped by the time limit is, as failed.
+		if !errors.Is(ctx.Err(), context.Canceled) || out.Synced || out.TurnedDown {
 			e := syncEntryFor(c, out, err, time.Now())
-			if err != nil && !errors.Is(err, errCrashed) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			e.Folder = loc.Folder
+			if err != nil && !out.TurnedDown && !errors.Is(err, errCrashed) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				e.Outcome, e.Note = "failed", fmt.Sprintf("stopped at the time limit of %s", a.jobTimeout)
 			}
 			if err != nil && stoppedByLimit(ctx, err) {
@@ -639,6 +651,7 @@ func (a *app) runJob(ctx context.Context, j Job) (retry []Job) {
 			a.status.addSync(e)
 			if rep := out.Report; rep != nil {
 				rep.finish(c, e, out, clip(a.scrub(e.Note), statusNoteMax))
+				rep.Video = video
 				a.reports.put(rep)
 			} else {
 				a.reports.remove(c.SubtitleID)
@@ -892,7 +905,7 @@ func (a *app) noteWritten(ctx context.Context) {
 				retry = &r
 				a.logf("%s: reading it for its written report: %v; trying again in %s", what, err, w)
 			}
-		} else if err := a.guarded(func() error { a.referenceWritten(files, j); return nil }); err != nil {
+		} else if err := a.guarded(func() error { a.reports.noteVersions(j.TitleID, files); a.referenceWritten(files, j); return nil }); err != nil {
 			a.logf("%s: %v", j, err)
 		}
 		a.mu.Lock()

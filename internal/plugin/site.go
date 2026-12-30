@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -99,9 +100,9 @@ func (c *trackCache) get(key, full string, logf func(string, ...any)) *trackList
 	return e
 }
 
-// searcher answers searches. It reads only the video's header and never
-// calls Whisper: an untagged track's language comes from a check run in the
-// background (detect), which a later search uses.
+// searcher answers searches. It reads only the video's header and sends no
+// audio: an untagged track's language comes from a check run in the background
+// (detect), which a later search uses.
 type searcher struct {
 	set     Settings
 	folders []Folder
@@ -112,6 +113,43 @@ type searcher struct {
 	// gen is a written subtitle's generation by its v1 key (refresh.go);
 	// nil offers generation 0.
 	gen func(base string) int
+	// wrote is the key of the subtitle written last for a file and language;
+	// nil knows of none.
+	wrote func(fileID int64, lang string) (offerKey, bool)
+	// centre says whether the server listens to a surround track's centre
+	// channel alone; nil says no.
+	centre func(ctx context.Context) bool
+}
+
+// pick is the track to write lang from: the one PickForWriting prefers only
+// when the server listens to its centre channel alone, as one that mixes all
+// channels would get a larger upload for nothing. A subtitle already written of
+// this same video stays with its track, whatever the server says now: HolyArrs
+// knows it by its key, which names the track, and under a new one it would
+// write again what was turned down.
+func (s *searcher) pick(tracks []media.Track, lang string, fileID int64, fi os.FileInfo, centre func() bool) (media.Choice, error) {
+	usual, err := media.PickAudio(tracks, lang)
+	if err != nil {
+		return usual, err
+	}
+	surround, err := media.PickForWriting(tracks, lang)
+	if err != nil || surround.Track.Number == usual.Track.Number {
+		return usual, nil
+	}
+	if s.wrote != nil {
+		if k, ok := s.wrote(fileID, lang); ok && k.Size == fi.Size() && k.MTime == fi.ModTime().Unix() {
+			switch k.Track {
+			case usual.Track.Number:
+				return usual, nil
+			case surround.Track.Number:
+				return surround, nil
+			}
+		}
+	}
+	if centre() {
+		return surround, nil
+	}
+	return usual, nil
 }
 
 // search lists what the plugin can write for ask: one offer per wanted
@@ -148,6 +186,7 @@ func (s *searcher) search(ctx context.Context, ask searchAsk) []offer {
 		return out
 	}
 	seen := map[string]bool{}
+	centre := sync.OnceValue(func() bool { return s.centre != nil && s.centre(ctx) }) // one question for all languages
 	for _, lang := range ask.Languages {
 		if len(out) == maxOffers {
 			break
@@ -157,7 +196,7 @@ func (s *searcher) search(ctx context.Context, ask searchAsk) []offer {
 			continue
 		}
 		seen[lang] = true
-		ch, err := media.PickAudio(e.tracks, lang)
+		ch, err := s.pick(e.tracks, lang, ask.FileID, fi, centre)
 		if err != nil {
 			continue // no track in this language
 		}

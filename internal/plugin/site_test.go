@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,6 +110,115 @@ func TestSearchLargestTrack(t *testing.T) {
 		m.av.capMs = uploadCapBytes * 8 * 1000 / bps
 		if _, err := m.run(); (err == nil) != (offers == 1) {
 			t.Errorf("%d kb/s: %d offers, and writing it: %v", bps/1000, offers, err)
+		}
+	}
+}
+
+// A subtitle is offered from the track with a centre channel when the server
+// listens to that alone. One already written of this same video keeps its key
+// either way, however often it was written again, and a kept offer can still be
+// written.
+func TestSearchCentreTrack(t *testing.T) {
+	stereo, surround := track(1, "eng", "A_AAC", 128_000), track(2, "eng", "A_AC3", 640_000)
+	stereo.Channels, stereo.Default, surround.Channels = 2, true, 6
+	r := newSearchRig(t, stereo, surround)
+	reports := newReportStore(t.TempDir(), t.Logf)
+	r.s.wrote = reports.wrote
+	key := func(track uint64, size int64, gen int) string {
+		return offerKey{Track: track, Lang: "en", Size: size, MTime: r.fi.ModTime().Unix(), Gen: gen}.String()
+	}
+	size := r.fi.Size()
+	for _, c := range []struct{ name, wrote, want, without string }{
+		{"nothing written yet", "", key(2, size, 0), key(1, size, 0)},
+		{"written from the stereo track", key(1, size, 0), key(1, size, 0), key(1, size, 0)},
+		{"and written again since", key(1, size, 2), key(1, size, 3), key(1, size, 3)},
+		{"written for the video before an upgrade", key(1, size+1, 0), key(2, size, 0), key(1, size, 0)},
+		{"written from the surround track", key(2, size, 0), key(2, size, 0), key(2, size, 0)},
+		{"a report from before they had keys", "", key(2, size, 0), key(1, size, 0)},
+	} {
+		if c.wrote != "" || c.name != "nothing written yet" {
+			reports.putWrite(&writeReport{FileID: 4182, Language: "en", File: "Tin Harbor (2016).mkv", Key: c.wrote, DurationMs: 3_600_000, Lines: 900})
+		}
+		r.s.gen = func(base string) int {
+			if base == key(1, size, 0) && strings.HasSuffix(c.wrote, ":g2") {
+				return 3
+			}
+			return 0
+		}
+		for alone, want := range map[bool]string{true: c.want, false: c.without} {
+			r.s.centre = func(context.Context) bool { return alone }
+			if offers := r.s.search(context.Background(), r.ask); len(offers) != 1 || offers[0].Key != want {
+				t.Errorf("%s, a server that listens to the centre alone %t: offers %+v, want %s", c.name, alone, offers, want)
+			}
+		}
+	}
+	r.s.wrote, r.s.centre = nil, nil
+	if offers := r.s.search(context.Background(), r.ask); len(offers) != 1 || offers[0].Key != key(1, size, 0) {
+		t.Errorf("a server nothing is known of: %+v", offers)
+	}
+	r.s.centre = func(context.Context) bool { return true }
+	if offers := r.s.search(context.Background(), r.ask); len(offers) != 1 || offers[0].Key != key(2, size, 0) {
+		t.Errorf("without reports: %+v", offers)
+	}
+
+	m := newMakeRig(t, 600_000)
+	m.av.tracks = []media.Track{stereo, surround}
+	b, err := m.run() // its key names track 1
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEveryLine(t, b, 600_000)
+}
+
+// Only a server that says so in GET /status listens to the centre alone.
+func TestCentreAlone(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"tasks":[],"features":["path_window","center_channel"]}`: true,
+		`{"features":["center_channel"]}`:                          true,
+		`{"features":["path_window"]}`:                             false,
+		`{"features":["center_channels"]}`:                         false,
+		`{"features":[]}`:                                          false,
+		`{"features":"center_channel"}`:                            false,
+		`{"center_channel":true}`:                                  false,
+		"center_channel":                                           false,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/status" {
+				http.NotFound(w, r)
+				return
+			}
+			io.WriteString(w, body)
+		}))
+		if got := newWhisper(srv.URL).centreAlone(context.Background()); got != want {
+			t.Errorf("%s: %t, want %t", body, got, want)
+		}
+		srv.Close()
+		if newWhisper(srv.URL).centreAlone(context.Background()) {
+			t.Errorf("%s: a server that is away listens to the centre alone", body)
+		}
+	}
+}
+
+// A search asks the server only for a video where its answer matters.
+func TestSearchCentreAsked(t *testing.T) {
+	stereo, surround := track(1, "eng", "A_AAC", 128_000), track(2, "eng", "A_AC3", 640_000)
+	stereo.Channels, stereo.Default, surround.Channels = 2, true, 6
+	french := func(t media.Track) media.Track { t.Number += 2; t.Language = "fre"; return t }
+	for _, c := range []struct {
+		name   string
+		tracks []media.Track
+		want   int
+	}{
+		{"stereo only", []media.Track{stereo}, 0},
+		{"surround only", []media.Track{surround}, 0},
+		{"both", []media.Track{stereo, surround}, 1},
+		{"both in two languages", []media.Track{stereo, surround, french(stereo), french(surround)}, 1},
+	} {
+		r, asked := newSearchRig(t, c.tracks...), 0
+		r.ask.Languages = []string{"en", "fr"}
+		r.s.centre = func(context.Context) bool { asked++; return true }
+		if r.s.search(context.Background(), r.ask); asked != c.want {
+			t.Errorf("%s: asked %d times, want %d", c.name, asked, c.want)
 		}
 	}
 }

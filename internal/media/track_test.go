@@ -165,6 +165,58 @@ func TestPickAudio(t *testing.T) {
 	}
 }
 
+// PickForWriting takes a track with a centre channel over a mono or stereo one,
+// which PickAudio, for a sync check, doesn't.
+func TestPickForWriting(t *testing.T) {
+	stereo := audio(1, "eng", "A_AAC", 2, 128_000, true, "")
+	flag := func(t Track, f func(*Track)) Track { f(&t); return t }
+	for _, c := range []struct {
+		name        string
+		tracks      []Track
+		sub         string
+		want, check uint64 // for writing, and PickAudio's
+		untagged    bool
+	}{
+		{"both kinds", []Track{stereo, audio(2, "eng", "A_AC3", 6, 640_000, false, "")}, "en", 2, 1, false},
+		{"both kinds, no default", []Track{audio(1, "eng", "A_AC3", 6, 384_000, false, ""), audio(2, "eng", "A_AAC", 2, 156_000, false, "")}, "en", 1, 2, false},
+		{"a mono one with no channels stated", []Track{audio(1, "eng", "A_AAC", 0, 0, true, ""), audio(2, "eng", "A_AC3", 6, 0, false, "")}, "en", 2, 1, false},
+		{"a surround default is taken for both", []Track{audio(1, "eng", "A_EAC3", 6, 640_000, true, ""), audio(2, "eng", "A_AAC", 2, 128_000, false, "")}, "en", 1, 1, false},
+		{"only stereo", []Track{stereo, audio(2, "eng", "A_AC3", 2, 192_000, false, "")}, "en", 1, 1, false},
+		{"only surround", []Track{audio(1, "eng", "A_DTS", 6, 1_509_000, true, "")}, "en", 1, 1, false},
+		{"the smallest of several with a centre", []Track{stereo, audio(2, "eng", "A_EAC3", 8, 1_536_000, false, ""), audio(3, "eng", "A_AC3", 6, 448_000, false, "")}, "en", 3, 1, false},
+		{"four channels may have no centre", []Track{stereo, audio(2, "eng", "A_AC3", 4, 448_000, false, "")}, "en", 1, 1, false},
+		// Its size.
+		{"lossless", []Track{stereo, audio(2, "eng", "A_TRUEHD", 8, 2_000_000, false, ""), audio(3, "eng", "A_FLAC", 6, 1_800_000, false, ""),
+			audio(4, "eng", "A_DTS/LOSSLESS", 6, 0, false, ""), audio(5, "eng", "A_PCM/INT/LIT", 6, 0, false, "")}, "en", 1, 1, false},
+		{"a lossy one beside a lossless one", []Track{stereo, audio(2, "eng", "A_TRUEHD", 8, 4_000_000, false, ""), audio(3, "eng", "A_AC3", 6, 640_000, false, "")}, "en", 3, 1, false},
+		{"as large as may be", []Track{stereo, audio(2, "eng", "A_AAC", 8, centreMaxBPS, false, "")}, "en", 2, 1, false},
+		{"too large", []Track{stereo, audio(2, "eng", "A_AAC", 8, centreMaxBPS+1, false, "")}, "en", 1, 1, false},
+		{"DTS", []Track{stereo, audio(2, "eng", "A_DTS", 6, 1_508_000, false, "")}, "en", 2, 1, false},
+		{"E-AC-3 of a size nobody states", []Track{stereo, audio(2, "eng", "A_EAC3", 6, 0, false, "")}, "en", 1, 1, false},
+		{"DTS that may be lossless inside", []Track{stereo, audio(2, "eng", "A_DTS", 6, 0, false, "")}, "en", 1, 1, false},
+		// What it carries.
+		{"a commentary by name", []Track{stereo, audio(2, "eng", "A_AC3", 6, 448_000, false, "Commentary")}, "en", 1, 1, false},
+		{"by flag", []Track{stereo, flag(audio(2, "eng", "A_AC3", 6, 448_000, false, ""), func(t *Track) { t.Commentary = true })}, "en", 1, 1, false},
+		{"audio description", []Track{stereo, flag(audio(2, "eng", "A_AC3", 6, 448_000, false, ""), func(t *Track) { t.Described = true })}, "en", 1, 1, false},
+		{"disabled", []Track{stereo, flag(audio(2, "eng", "A_AC3", 6, 448_000, false, ""), func(t *Track) { t.Enabled = false })}, "en", 1, 1, false},
+		{"another language", []Track{stereo, audio(2, "fre", "A_AC3", 6, 448_000, false, "")}, "en", 1, 1, false},
+		{"the same language from another country", []Track{audio(1, "es-ES", "A_AAC", 2, 128_000, true, ""), audio(2, "es-419", "A_AC3", 6, 448_000, false, "")}, "es", 1, 1, false},
+		// Untagged ones are offered by what a check heard in that very track.
+		{"untagged ones", []Track{audio(1, "", "A_AAC", 2, 0, true, ""), audio(2, "", "A_AC3", 6, 0, false, "")}, "en", 1, 1, true},
+		{"an untagged one beside a tagged one", []Track{stereo, audio(2, "und", "A_AC3", 6, 448_000, false, "")}, "en", 1, 1, false},
+	} {
+		got, err := PickForWriting(c.tracks, c.sub)
+		check, _ := PickAudio(c.tracks, c.sub)
+		if err != nil || got.Track.Number != c.want || got.Untagged != c.untagged || check.Track.Number != c.check {
+			t.Errorf("%s: track %d untagged %t for writing (%v), %d for a check; want %d, %t and %d",
+				c.name, got.Track.Number, got.Untagged, err, check.Track.Number, c.want, c.untagged, c.check)
+		}
+	}
+	if _, err := PickForWriting([]Track{stereo}, "fr"); !errors.Is(err, ErrNoTrack) {
+		t.Errorf("no track in the language: %v", err)
+	}
+}
+
 func TestUntaggedDialogue(t *testing.T) {
 	a := func(n uint64, lang string) Track { return Track{Number: n, Audio: true, Enabled: true, Language: lang} }
 	def := a(5, "")

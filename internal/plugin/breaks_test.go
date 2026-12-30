@@ -1798,6 +1798,15 @@ func TestCheckBreakMergedLines(t *testing.T) {
 // said at the later shift, the next at the first. Both are heard too badly
 // for an anchor, so only the loose look (saidAt) finds them.
 func TestCheckBreakLooseLinesOutOfOrder(t *testing.T) {
+	r := looseLinesRig(t)
+	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "but would move by") {
+		t.Errorf("%v\n%s", err, r.log)
+	}
+	r.noSync(t)
+}
+
+func looseLinesRig(t *testing.T) *checkRig {
+	t.Helper()
 	cues := film(9, filmMs)
 	sceneGap(cues, 700, 3000)
 	place := func(ms int64) (float64, bool) {
@@ -1823,10 +1832,7 @@ func TestCheckBreakLooseLinesOutOfOrder(t *testing.T) {
 		}
 		return tr
 	}
-	if err := r.run(); !errors.Is(err, errRule) || !strings.Contains(err.Error(), "but would move by") {
-		t.Errorf("%v\n%s", err, r.log)
-	}
-	r.noSync(t)
+	return r
 }
 
 // Behind a break, the lines up to the next one surely heard are heard only

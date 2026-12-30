@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -635,6 +636,63 @@ func TestCheckBothPartsStay(t *testing.T) {
 			t.Errorf("a window lost %v: %v\n%s", lose, err, r.log)
 		}
 		r.noSync(t)
+	}
+}
+
+// A fix the check was sure of, but held back: the check says how far it was
+// and why it wasn't sent.
+func TestFixHeldBack(t *testing.T) {
+	damaged := func(from int) func(int) error {
+		return func(k int) error {
+			if k >= from {
+				return fmt.Errorf("%w: damaged", media.ErrCorrupt)
+			}
+			return nil
+		}
+	}
+	late := func(to int64) func(int64) (float64, bool) {
+		return func(ms int64) (float64, bool) { return float64(ms) - 4000, ms < to }
+	}
+	cues := film(39, filmMs)
+	for _, c := range []struct {
+		name string
+		rig  func() *checkRig
+		want *unsentFix
+	}{
+		{"its last two pieces damaged", func() *checkRig {
+			r := newRig(t, newFakeAV(cues, 1, -3000), cues)
+			r.av.onCall = damaged(11)
+			return r
+		}, &unsentFix{Why: unsentPart, Ms: -3000}},
+		{"a short video, quiet at its end", func() *checkRig { return shortRig(t, 450_000, late(295_000)) }, &unsentFix{Why: unsentEnd, Ms: -4000}},
+		{"right again at its end", func() *checkRig {
+			return twoCutsRig(t, [2]int64{1_310_000, 1_447_000}, [3]int64{2500, 0, 20_000})
+		}, &unsentFix{Why: unsentOdd, Ms: 2500}},
+		{"another frame rate, right again at its end", func() *checkRig {
+			r := newRig(t, newFakeAV(cues, 25/(24000.0/1001), -120), cues)
+			w := hearWords(cues, filmMs, 1, 0, "en", 31)[11]
+			r.av.heard[w.BaseMs], r.av.hearAt = w.Tr, din
+			return r
+		}, &unsentFix{Why: unsentOdd, Ms: -120, Speed: true}},
+		{"two parts, the break between them not confirmed", func() *checkRig { return looseLinesRig(t) }, &unsentFix{Why: unsentBreak, Ms: -3000, Parts: true}},
+		{"a machine's, which is never synced", func() *checkRig {
+			r := shortRig(t, 450_000, late(295_000))
+			r.c.Machine = true
+			return r
+		}, nil},
+		{"sent", func() *checkRig { return newRig(t, newFakeAV(cues, 1, -3000), cues) }, nil},
+		{"in time", func() *checkRig { return newRig(t, newFakeAV(cues, 1, 0), cues) }, nil},
+	} {
+		r := c.rig()
+		out, _ := r.checked(t)
+		got := out.Report.Unsent
+		if (got == nil) != (c.want == nil) || got != nil && (got.Why != c.want.Why || abs64(got.Ms-c.want.Ms) > 100 || got.Parts != c.want.Parts || got.Speed != c.want.Speed) {
+			t.Errorf("%s: %+v, want %+v, log:\n%s", c.name, got, c.want, r.log)
+			continue
+		}
+		if got != nil {
+			r.noSync(t)
+		}
 	}
 }
 

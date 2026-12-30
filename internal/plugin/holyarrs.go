@@ -98,6 +98,7 @@ type FileView struct {
 	// ItemID is the episode (or the movie) the file is of, VersionLabel
 	// its Version's name, if any.
 	ItemID       int64    `json:"item_id"`
+	VersionID    int64    `json:"version_id"`
 	VersionLabel string   `json:"version_label"`
 	Subtitles    []SubRow `json:"subtitles"`
 }
@@ -256,7 +257,9 @@ const turnDownReasonMax = 500
 
 // TurnDown asks HolyArrs to turn a subtitle down: it moves the file to the
 // holding folder, never picks that subtitle for the file again and looks
-// for another. Only a subtitle HolyArrs fetched from a site can be.
+// for another. Only a subtitle HolyArrs fetched from a site can be. HolyArrs
+// moves the file before it notes that, so one that has begun isn't cut off
+// when ctx ends.
 func (h *HolyArrs) TurnDown(ctx context.Context, subtitleID int64, reason string) error {
 	if len(reason) > turnDownReasonMax {
 		reason = strings.ToValidUTF8(reason[:turnDownReasonMax], "")
@@ -265,5 +268,10 @@ func (h *HolyArrs) TurnDown(ctx context.Context, subtitleID int64, reason string
 	if err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", errHolyArrsAway, err)
+	}
+	ctx, cancel := afterStop(ctx)
+	defer cancel()
 	return h.do(ctx, http.MethodPost, "/api/v1/subtitles/"+strconv.FormatInt(subtitleID, 10)+"/turn-down", bytes.NewReader(b), nil)
 }

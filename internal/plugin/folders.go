@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -57,6 +58,8 @@ type Located struct {
 	Folder string
 	Video  string
 	Sub    string
+	// video is the state the video was in when the check opened it (videoState).
+	video string
 }
 
 // locate finds the folder that holds both the video and the subtitle, given
@@ -160,6 +163,18 @@ func (f Folder) find(rel string) (full string, away bool, err error) {
 		}
 	}
 	return "", false, err
+}
+
+// mayHold says whether the folder of that name has a file at rel, or may have
+// one: it is away, or what is there can't be read.
+func mayHold(folders []Folder, name, rel string) bool {
+	for _, f := range folders {
+		if f.Name == name {
+			_, away, err := f.find(rel)
+			return away || !errors.Is(err, fs.ErrNotExist)
+		}
+	}
+	return true
 }
 
 // sameFile says whether two paths are one file, such as in a folder approved

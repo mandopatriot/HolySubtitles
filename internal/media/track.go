@@ -370,3 +370,39 @@ func PickAudio(tracks []Track, subLang string) (Choice, error) {
 	}
 	return Choice{}, fmt.Errorf("%w: the subtitle is %s, the audio is %s", ErrNoTrack, subLang, strings.Join(have, ", "))
 }
+
+// centreMaxBPS is the most a track with a centre channel may run at to be
+// preferred for writing: a piece of it, 120 s, is then at most 32 MiB, half of
+// what one upload may hold.
+const centreMaxBPS = 32 << 20 * 8 / 120
+
+// smallCentre reports whether t has a centre channel and is small enough to
+// be sent for it. A track of 5 channels or more counts, as one of 3 or 4 may
+// have none, and only a lossy one. E-AC-3 and DTS can be larger than that, and
+// DTS lossless inside, so theirs has to be stated.
+func (t Track) smallCentre() bool {
+	rank := codecRank(t.CodecID)
+	return t.Channels >= 5 && t.BPS <= centreMaxBPS && (rank < 4 || rank <= 5 && t.BPS > 0)
+}
+
+// PickForWriting picks the audio track to write a subtitle in lang from: the
+// one PickAudio picks, but where that is mono or stereo, the smallest with a
+// centre channel (smallCentre) and the same language tag. Films have their
+// dialogue in the centre. It is for a server that reads only that channel of
+// such a track.
+func PickForWriting(tracks []Track, lang string) (Choice, error) {
+	ch, err := PickAudio(tracks, lang)
+	if err != nil || ch.Untagged || ch.Track.Channels > 2 {
+		return ch, err
+	}
+	var centre []Track
+	for _, t := range tracks {
+		if t.Dialogue() && strings.EqualFold(t.Language, ch.Track.Language) && t.smallCentre() {
+			centre = append(centre, t)
+		}
+	}
+	if len(centre) == 0 {
+		return ch, nil
+	}
+	return PickAudio(centre, lang)
+}

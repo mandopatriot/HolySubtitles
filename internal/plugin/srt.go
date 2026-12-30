@@ -591,24 +591,10 @@ func joinText(a, b string) string {
 // and the two don't fit one cue.
 const cueShortMs = 250
 
-// mergeShort joins a line into the next when the next starts before it could
-// last cueMinMs (with the gap), as Whisper's segments often do ("And lucky
-// us," then "we agreed to turn round"), and the two fit one cue: two
-// lines of cueLineRunes and cueMaxMs. Cues are sorted by start.
-func mergeShort(cues []Cue) []Cue {
-	lines := make([]madeLine, len(cues))
-	for i, c := range cues {
-		lines[i].Cue = c
-	}
-	lines = mergeShortLines(lines)
-	out := make([]Cue, len(lines))
-	for i := range lines {
-		out[i] = lines[i].Cue
-	}
-	return out
-}
-
-// mergeShortLines is mergeShort, keeping each line's words.
+// mergeShortLines joins a line into the next when the next starts before it
+// could last cueMinMs (with the gap), as Whisper's segments often do ("And lucky
+// us," then "we agreed to turn round"), and the two fit one cue: two lines of
+// cueLineRunes and cueMaxMs. Lines are sorted by start, and each keeps its words.
 func mergeShortLines(lines []madeLine) []madeLine {
 	out := make([]madeLine, 0, len(lines))
 	for i := 0; i < len(lines); i++ {

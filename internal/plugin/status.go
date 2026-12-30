@@ -35,6 +35,7 @@ type syncEntry struct {
 	// it in a few words (titlelabel.go), set when the page asks.
 	FileID int64  `json:"file_id,omitempty"`
 	Label  string `json:"label,omitempty"`
+	Folder string `json:"folder,omitempty"` // the approved folder it is in
 	// SubtitleID names the report kept of the check (report-<id>.js).
 	SubtitleID int64 `json:"subtitle_id,omitempty"`
 	// Outcome is "synced", "would sync" (check only), "left alone",
@@ -59,7 +60,8 @@ type makeEntry struct {
 	// Label names the video in a few words (titlelabel.go), set when the
 	// page asks.
 	Label   string `json:"label,omitempty"`
-	Outcome string `json:"outcome"` // "written" or "failed"
+	Folder  string `json:"folder,omitempty"` // the approved folder it is in
+	Outcome string `json:"outcome"`          // "written" or "failed"
 	Cues    int    `json:"cues,omitempty"`
 	Seconds int64  `json:"seconds"`
 	Note    string `json:"note,omitempty"`
@@ -156,8 +158,14 @@ type syncOutcome struct {
 	Misfit, TurnedDown, WouldTurnDown bool
 	// Report is what the check heard and decided, kept by runJob.
 	Report *syncReport
+	// maybeSpeed is the report's MaybeSpeed.
+	maybeSpeed string
 	// others are pieces heard at other places before a fix, for the report.
 	others []WindowText
+	// shared: its fix was held back, as another cut has the same file (otherCut).
+	shared bool
+	// kept: it went by the pieces of an earlier check (heardVideos).
+	kept bool
 }
 
 type outcomeKey struct{}

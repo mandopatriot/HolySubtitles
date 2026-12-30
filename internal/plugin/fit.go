@@ -81,6 +81,9 @@ type FitResult struct {
 	// inSync is a refusal because most of the subtitle is right as it is;
 	// partOff says a part of it isn't (wrongPart).
 	inSync, partOff bool
+	// partPieces and partMs are farPart, with partOff.
+	partPieces int
+	partMs     int64
 	// stay are the parts when there are several and all stay as they are.
 	stay []fitSegment
 	// Numbers behind the decision, for the log and the evaluation.
@@ -99,6 +102,8 @@ type FitResult struct {
 	// k is the exact frame-rate ratio the anchors were timed with (1 for
 	// none); FromFPS/ToFPS are what is sent for it.
 	k float64
+	// odd: the frame rates stand for an odd speed (oddspeed.go).
+	odd bool
 }
 
 // scale is a subtitle time after the frame-rate change, as HolyArrs's

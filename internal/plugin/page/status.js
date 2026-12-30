@@ -68,11 +68,6 @@
   // file names; without it (HolyArrs before 1.4.0) they show as saved.
   function fixed(s) { return window.whisperTimingFix ? window.whisperTimingFix(s) : s; }
   function compact(f) { return window.whisperCompactName ? window.whisperCompactName(f) : f; }
-  // quality is a file's, when its short name doesn't have it.
-  function quality(f) {
-    var q = window.whisperQuality ? window.whisperQuality(f) : '';
-    return compact(f).toLowerCase().indexOf(q.toLowerCase()) < 0 ? q : '';
-  }
   function noteLine(note, key) {
     note = fixed(note);
     var short = plainReason(note);
@@ -259,7 +254,9 @@
       var parts = [ago(x.at, d.now), x.label ? '' : 'Title ' + x.title_id, x.language];
       if (x.outcome === 'synced' || x.outcome === 'would sync') {
         parts.push([shift(x.offset_ms || 0), 'shift']);
-        if (x.from_fps && x.to_fps) parts.push([fps(x.from_fps) + ' → ' + fps(x.to_fps), 'fps']);
+        var odd = window.whisperSpeedWords ? window.whisperSpeedWords(x) : '';
+        if (odd) parts.push(odd);
+        else if (x.from_fps && x.to_fps) parts.push([fps(x.from_fps) + ' → ' + fps(x.to_fps), 'fps']);
         if (x.breaks) parts.push([x.breaks, x.breaks === 1 ? 'break' : 'breaks']);
         if (x.breaks) parts.push([x.unconfirmed || 0, 'unconfirmed ' + ((x.unconfirmed || 0) === 1 ? 'line' : 'lines') + ' at a break']);
       }
@@ -370,7 +367,7 @@
       li.appendChild(fileName(x.file, x.title_id, '', 'refresh/' + x.key));
       var score = Number.isFinite(x.score) ? x.score : 0;
       li.appendChild(pill(score + ' / 100', score < 50 ? 'fail' : 'wait'));
-      var parts = [quality(x.file), x.language, kindWords[x.kind] || x.kind];
+      var parts = [window.whisperCopy ? window.whisperCopy(x.version, x.file) : '', x.language, kindWords[x.kind] || x.kind];
       if (Number.isFinite(x.holyarrs_score)) parts.push('HolyArrs score ' + x.holyarrs_score);
       parts.push(x.sure === 'high' ? 'sure' : 'check again');
       parts.push(ago(x.at, d.now));

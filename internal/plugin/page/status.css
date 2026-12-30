@@ -103,6 +103,7 @@ ul.list li.sub .note:empty { display: none; }
 /* Reports */
 .link { appearance: none; border: 0; background: none; padding: 0 0 0 8px; font: inherit; font-size: 13px; color: var(--link); cursor: pointer; text-decoration: underline; }
 .link:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.meta .link { padding: 0; } /* the gap is enough, and a wrapped one starts at the edge */
 .report-head { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; }
 .report + .report { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
 svg.tl { width: 100%; height: 64px; display: block; margin: 8px 0 4px; }

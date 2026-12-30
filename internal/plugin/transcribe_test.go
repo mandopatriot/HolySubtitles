@@ -640,7 +640,7 @@ func TestMakeLogsEdgeFillers(t *testing.T) {
 		t.Fatal(err)
 	}
 	// One "you" is kept, the one at 45 s: it may share a cue with the line
-	// said just before it (mergeShort). The one at 30 s is dropped.
+	// said just before it (mergeShortLines). The one at 30 s is dropped.
 	cues := parseSRTBack(t, b)
 	var at []int64
 	for _, c := range cues {

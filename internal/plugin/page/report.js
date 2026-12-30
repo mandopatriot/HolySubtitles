@@ -65,11 +65,22 @@
       .replace(/\.(mkv|mp4|m4v|avi|webm|ts|mov)$/i, '');
     if (!/[\[{]/.test(t)) return s;
     // A release group ("-GRP") goes only where it follows a tag, so a
-    // title with a hyphen of its own keeps it.
-    t = t.replace(/([\]}])-[A-Za-z0-9.]+$/, '$1').replace(/\s*(\[[^\]]*\]|\{[^}]*\})/g, '').replace(/\s+-\s*$/, '').trim();
+    // title with a hyphen of its own keeps it. The cut HolyArrs writes as
+    // {edition-Director's Cut} is the one tag that stays.
+    t = t.replace(/([\]}])-[A-Za-z0-9.]+$/, '$1').replace(/(\s+-)?\s*\{edition-([^{}]+)\}/i, ' - $2').replace(/\s*(\[[^\]]*\]|\{[^}]*\})/g, '').replace(/\s+-\s*$/, '').trim();
     return t ? t.split(' - ').join(' · ') : s;
   }
   window.whisperCompactName = compactName;
+  // whisperCopy tells the copies of a film apart in a row's small line: by
+  // HolyArrs's name for its Version, when the title has several, and by the
+  // picture's size, unless the row's name says it already.
+  window.whisperCopy = function (version, file) {
+    var q = window.whisperQuality(file);
+    version = typeof version === 'string' ? version : '';
+    var name = (compactName(file) + ' ').replace(/['’]/g, '').toLowerCase();
+    if (version && name.indexOf(' · ' + version.replace(/['’]/g, '').toLowerCase() + ' ') >= 0) version = '';
+    return [version, (name + version).toLowerCase().indexOf(q.toLowerCase()) < 0 ? q : ''].filter(Boolean).join(', ');
+  };
   // whisperQuality is the picture's size in a file name, which compactName
   // leaves out: an HD and a 4K copy of a film would read the same. The number
   // goes first: "UHD BluRay 1080p" is an HD copy made from a 4K disc.
@@ -78,6 +89,17 @@
     return m ? m[1].toLowerCase() : /(^|[^a-z0-9])(4k|uhd)(?![a-z0-9])/i.test(String(file || '')) ? '4K' : '';
   };
   window.whisperTimingFix = timingFix;
+  // whisperUnsentWords says which fix a check held back, and why.
+  window.whisperUnsentWords = function (u) {
+    if (!u || typeof u !== 'object') return '';
+    var why = { 'part unheard': 'as part of the video couldn’t be heard', 'end unheard': 'as too little of the end of this short video was heard',
+      'shared file': 'as another video, maybe of another cut, has the same subtitle file',
+      'odd end': 'as that would move the first or last lines away from their speech',
+      'break unsure': 'as the place where they change couldn’t be confirmed' }[u.why];
+    if (!why) return '';
+    var ms = Number(u.ms) || 0, s = (ms < 0 ? '−' : '+') + (Math.abs(ms) / 1000).toFixed(1) + ' s';
+    return (u.speed ? 'Another speed and a shift of ' + (u.parts ? 'up to ' : '') + s + ' were' : u.parts ? 'Shifts of up to ' + s + ' were' : 'A shift of ' + s + ' was') + ' found but not sent, ' + why;
+  };
   // plainReason is a note's reason in words, without the numbers (as on
   // the status page).
   function plainReason(note) {
@@ -90,11 +112,19 @@
   var stateWords = { measured: 'measured', 'no match': 'no line matched', language: 'not in the language', lost: 'lost',
     voice: 'somebody speaks', 'no voice': 'too little speech to count' };
 
+  // speedWords says how a subtitle ran that fix f puts right, or '' when its
+  // speed wasn't odd: as speedWords in oddspeed.go.
+  function speedWords(f) {
+    if (f.from_fps !== 100 || !f.to_fps) return '';
+    var p = f.to_fps - 100;
+    return 'ran ' + Math.abs(p).toFixed(1) + ' % too ' + (p < 0 ? 'fast' : 'slowly');
+  }
+  window.whisperSpeedWords = speedWords;
   function fixWords(rep) {
     var f = rep.fix;
     if (!f) return 'No fix';
     var bits = ['Shift ' + signed(f.offset_ms)];
-    if (f.from_fps && f.to_fps) bits.push(f.from_fps + ' → ' + f.to_fps + ' fps');
+    if (f.from_fps && f.to_fps) bits.push(speedWords(f) || f.from_fps + ' → ' + f.to_fps + ' fps');
     if (f.breaks && f.breaks.length) bits.push(f.breaks.length + (f.breaks.length === 1 ? ' break' : ' breaks'));
     return bits.join(', ');
   }
@@ -189,7 +219,7 @@
   window.whisperRenderWriteReport = function (rep, box) {
     while (box.firstChild) box.removeChild(box.firstChild);
     if (!rep || typeof rep !== 'object') {
-      box.appendChild(el('p', 'muted', 'No report is kept for this subtitle: it was written before reports were kept, or it is older than the newest 500.'));
+      box.appendChild(el('p', 'muted', 'No report is kept for this subtitle: it was written before reports were kept, or it is older than the newest 2,000 of its kind.'));
       return;
     }
     var head = el('div', 'report-head');
@@ -258,7 +288,7 @@
   window.whisperRenderReport = function (rep, box) {
     while (box.firstChild) box.removeChild(box.firstChild);
     if (!rep || typeof rep !== 'object') {
-      box.appendChild(el('p', 'muted', 'No report is kept for this subtitle: it was checked before reports were kept, or it is older than the newest 500.'));
+      box.appendChild(el('p', 'muted', 'No report is kept for this subtitle: it was checked before reports were kept, or it is older than the newest 2,000 of its kind.'));
       return;
     }
     var head = el('div', 'report-head');
@@ -302,6 +332,8 @@
       box.appendChild(el('p', 'small muted', 'Phrase timings: windows are measured, single lines aren’t (phrase starts can be off by up to 0.5 s).'));
     }
     if (fit && fit.flags && fit.flags.length) box.appendChild(el('p', 'small note wait', 'Doesn’t fit the speech: ' + fit.flags.join(', ') + '.'));
+    var held = window.whisperUnsentWords(rep.unsent);
+    if (held) box.appendChild(el('p', 'small', held + '.'));
     // The reason in words; the full note, with its numbers, and the file
     // name once, under Details.
     if (rep.note || rep.file) {
