@@ -463,9 +463,13 @@ sync afterwards.
 It needs the same video file, track and Whisper server, the same language told
 to the server, and an answer for every piece. No server says which Whisper model
 it runs. So when the same subtitle gets the same kind of check again, the video
-is heard anew, in case you changed the model. One checked by [the voice
-alone](#subtitles-without-audio-in-their-language) isn't: it goes by what is
-kept, as long as that is there. A subtitle that was synced is
+is heard anew, in case you changed the model. So it is after a check that went by
+what was kept, also when you turned **Check only** off in between, unless that check
+found a sync to send. One checked by [the voice
+alone](#subtitles-without-audio-in-their-language) isn't when that was clear
+before anything was heard, as with a track tagged with another language: it goes
+by what is kept, as long as that is there. On a track without a tag it is heard
+anew. A subtitle that was synced is
 another file, though: checked again within the day, it goes by what was heard
 before. The plugin never turns a subtitle down on its own by that alone: the
 video is heard anew first. The refresh list doesn't either, and asks you to
@@ -1212,8 +1216,8 @@ follow the original](#subtitles-that-follow-the-original), as few or none of
 their words can be compared.
 
 How sure the score is shows beside it and is never folded in. It is
-**sure** with 8 or more windows heard in the language and lines matched in
-6 or more, and **check again** with fewer. (For one that doesn't match the
+**sure** with 8 or more windows heard in the language and three or more lines
+matched in 6 or more of them, and **check again** with fewer. (For one that doesn't match the
 speech, where few lines can match, the 8 windows are enough.) With under 4
 windows heard, or three or more lines matched in under 3 of them (another
 episode can share a song, and single lines can match by chance), there is

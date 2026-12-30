@@ -297,9 +297,9 @@ func (hs heardVideos) of(ctx context.Context, path, state string, t media.Track,
 	return ctx, wins
 }
 
-// used notes that the check use ended by what is kept of the track. The file
+// used notes uses, checks that needn't go by what is kept of the track again. The file
 // stays as old as it is, so its day isn't longer for it.
-func (hs heardVideos) used(path, state string, t media.Track, told, use string) error {
+func (hs heardVideos) used(path, state string, t media.Track, told string, uses ...string) error {
 	name := hs.name(path, state, t, told)
 	p := filepath.Join(hs.dir(), name)
 	fi, err := os.Stat(p)
@@ -314,7 +314,7 @@ func (hs heardVideos) used(path, state string, t media.Track, told, use string) 
 	if err := json.Unmarshal(b, &h); err != nil {
 		return err
 	}
-	h.Used = append(h.Used, use)
+	h.Used = append(h.Used, uses...)
 	if b, err = json.Marshal(h); err != nil {
 		return err
 	}

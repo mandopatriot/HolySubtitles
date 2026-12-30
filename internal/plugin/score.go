@@ -276,7 +276,9 @@ func scoreSync(rep *syncReport) *fitScore {
 			s.Parts = append(s.Parts, part("part", 100-scorePartOffMost-off, "only part of it is in sync"))
 		}
 	}
-	if lang >= scoreSureWindows && len(measured) >= scoreSureMeasured {
+	// Places with one or two matched lines alone can agree by chance, and outvote
+	// the sound ones.
+	if lang >= scoreSureWindows && sound >= scoreSureMeasured {
 		s.Sure = "high"
 	}
 	return s.total()

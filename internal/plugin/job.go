@@ -175,7 +175,9 @@ func (k *checker) checkBy(ctx context.Context, c Candidate, loc Located, mayKept
 	// Kept windows without word times would count as lost here, so they are
 	// heard anew.
 	var wins []WindowText
-	use := heardUse(c.Language, sum, k.checkOnly)
+	look := k.checkOnly
+	use := heardUse(c.Language, sum, look)
+	other := heardUse(c.Language, sum, !look)
 	words := none == nil // by the voice it doesn't matter which words were said
 	// Told nothing, listen goes by the subtitle's language when Whisper takes
 	// that for others: pieces heard for one of those are no use here.
@@ -192,7 +194,13 @@ func (k *checker) checkBy(ctx context.Context, c Candidate, loc Located, mayKept
 			if !words || err != nil && (ctx.Err() != nil || stoppedByLimit(ctx, err)) {
 				return
 			}
-			if err := k.heard.used(loc.Video, state, ch.Track, told, use); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			// The next one of this subtitle hears the video, also when Check only
+			// was turned on or off in between, but for the sync after a look.
+			uses := []string{use, other}
+			if outcomeOf(ctx).CheckOnly {
+				uses = uses[:1]
+			}
+			if err := k.heard.used(loc.Video, state, ch.Track, told, uses...); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				k.logf("%s: %v", c, err)
 			}
 		}()

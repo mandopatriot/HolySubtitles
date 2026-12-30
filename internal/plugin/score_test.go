@@ -377,6 +377,129 @@ func TestRefreshIndexConcurrent(t *testing.T) {
 	}
 }
 
+// The plugin stopped after a second check's report was saved, or one was removed,
+// and before the index was: the next start has it as the reports are.
+func TestIndexBehindAfterAStop(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, reportIndexName)
+	s := newReportStore(dir, t.Logf)
+	rep := func(id, off int64) *syncReport {
+		r := scoreRep("words", repeat(12, off)...)
+		r.SubtitleID, r.TitleID, r.FileID, r.Outcome = id, 7, 70, "left alone"
+		return r
+	}
+	s.put(rep(700, -2500))
+	s.put(rep(701, -2500))
+	s.noteGone(7, []FileView{{FileID: 70, Subtitles: []SubRow{{ID: 701, State: "present"}}}})
+	was, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.put(rep(700, 0))
+	if err := os.WriteFile(path, was, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, reportsDirName, "701.json")); err != nil {
+		t.Fatal(err)
+	}
+	for _, start := range []string{"the next start", "the one after it"} {
+		s = newReportStore(dir, t.Logf)
+		if e, ok := s.entry("700.json"); !ok || e.Score != 100 || !e.Gone {
+			t.Errorf("%s: %+v, want the newer score, and still gone", start, e)
+		}
+		if _, ok := s.entry("701.json"); ok {
+			t.Errorf("%s: one without its report is still there", start)
+		}
+	}
+	// Both written in one second, on a disk that keeps no smaller times: read
+	// once more, for the report may be the newer one.
+	s.put(rep(700, -2500))
+	was, _ = os.ReadFile(path)
+	s.put(rep(700, 0))
+	if err := os.WriteFile(path, was, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second := time.Now().Truncate(time.Second)
+	for _, p := range []string{path, filepath.Join(dir, reportsDirName, "700.json")} {
+		if err := os.Chtimes(p, second, second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e, ok := newReportStore(dir, t.Logf).entry("700.json"); !ok || e.Score != 100 {
+		t.Errorf("saved in the same second: %+v, want the newer score", e)
+	}
+	// Reports that can't be seen, as on a disk that is off, stay in the index.
+	reports := filepath.Join(dir, reportsDirName)
+	if err := os.RemoveAll(reports); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(reports, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := newReportStore(dir, t.Logf).entry("700.json"); !ok {
+		t.Error("the index was emptied")
+	}
+}
+
+// An update that scores differently works the index out again. A bad subtitle
+// HolyArrs replaced before it doesn't come back on the refresh list.
+func TestGoneAfterAnUpdate(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, reportIndexName)
+	s := newReportStore(dir, t.Logf)
+	for id := range int64(2) {
+		rep := scoreRep("words", repeat(12, -2500)...)
+		rep.SubtitleID, rep.TitleID, rep.FileID, rep.File, rep.Kind, rep.Outcome = 700+id, 7, 70, fmt.Sprintf("%d.srt", id), "site", "left alone"
+		s.put(rep)
+	}
+	s.noteGone(7, []FileView{{FileID: 70, Subtitles: []SubRow{{ID: 701, State: "present"}}}})
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := strings.Replace(string(b), fmt.Sprintf(`"version":%d`, scoreVersion), `"version":6`, 1)
+	if older == string(b) {
+		t.Fatal("the index has no version")
+	}
+	if err := os.WriteFile(path, []byte(older), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, start := range []string{"the update", "the next start"} {
+		if list, _ := newReportStore(dir, t.Logf).refreshList(refreshMax); len(list) != 1 || list[0].Key != "701.json" {
+			t.Errorf("%s: listed %+v, want 701 alone", start, list)
+		}
+	}
+}
+
+// Five places with two matched lines each can agree by chance and outvote three
+// sound ones. The score stays, but it isn't sure enough to turn anything down.
+func TestScoreThinPlacesNotSure(t *testing.T) {
+	for thin, want := range map[int]string{5: "medium", 0: "high"} {
+		rep := scoreRep("words", repeat(8, -9000)...)
+		rep.Kind, rep.Outcome, rep.SubtitleID, rep.LinesMeasured = "site", "left alone", 5, 22
+		if thin > 0 {
+			rep.LinesIn1000 = 12 // those of the sound ones
+		}
+		for i := range rep.Windows {
+			w := &rep.Windows[i]
+			if w.Anchors, w.Agrees = 4, true; i < thin {
+				w.Anchors = 2
+			} else if thin > 0 {
+				w.ErrMs, w.Agrees = 0, false
+			}
+		}
+		s := scoreSync(rep)
+		rep.Score = s
+		if act := syncEntryOf("5.json", rep).action(); s.Sure != want || s.Score >= refreshActBelow || (act == "turn down") != (want == "high") {
+			t.Errorf("%d thin places: %+v, action %q", thin, s, act)
+		}
+	}
+}
+
 // A window with one matched line, minutes from where it was said: a phrase
 // said twice in a film, not a subtitle still minutes off there.
 func TestScoreOneFalseMatch(t *testing.T) {

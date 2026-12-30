@@ -318,6 +318,38 @@ func TestHeardAgainAfterKept(t *testing.T) {
 	}
 }
 
+// A subtitle checked by kept pieces with Check only on is asked to be checked
+// again. That one hears the video, also once Check only is off, and the other
+// way round. A sync that a look found goes by them.
+func TestHeardAgainAfterCheckOnly(t *testing.T) {
+	for _, look := range []bool{true, false} {
+		r := newRig(t, newFakeAV(film(5, filmMs), 1, 0), film(21, filmMs))
+		r.c.Fetched, r.k.checkOnly = true, look
+		for i, want := range []bool{false, true, false} {
+			if i < 2 { // two subtitles of the video, then the second one again
+				writeSRT(t, r.loc.Sub, movedFrom(film(21, filmMs), 0, int64(40*i)))
+			} else {
+				r.k.checkOnly = !look
+			}
+			if out, n := r.checked(t); out.Report.Kept != want || !out.Misfit || n > 0 == want {
+				t.Errorf("Check only %v, check %d: %d pieces, kept %v", look, i+1, n, out.Report.Kept)
+			}
+		}
+	}
+	cues := film(21, filmMs)
+	r := newRig(t, newFakeAV(cues, 1, 0), cues)
+	r.k.checkOnly = true
+	r.checked(t)
+	writeSRT(t, r.loc.Sub, movedFrom(cues, 0, 1500))
+	if out, n := r.checked(t); n != 0 || !out.CheckOnly {
+		t.Errorf("the look: %d pieces, %+v", n, out)
+	}
+	r.k.checkOnly = false
+	if out, n := r.checked(t); n != 0 || !out.Synced {
+		t.Errorf("the sync after it: %d pieces, synced %v", n, out.Synced)
+	}
+}
+
 // A check by kept pieces that was cut off goes by them again.
 func TestHeardKeptAfterCutOff(t *testing.T) {
 	cues := film(21, filmMs)
