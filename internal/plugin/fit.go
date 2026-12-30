@@ -34,6 +34,7 @@ const (
 	fitMinShiftPhrasesMs = 1000   // with phrase timings only: INTEL-WHISPER's were off by up to 0.5 s per file
 	fitMinShiftSubgenMs  = 500    // one shift with subgen's phrases: within 0.22 s of word timings on 7 subtitles (parts keep 1000)
 	fitLeadTokens        = 3      // a cue's first tokens, found in the words to time its start
+	fitLeadChars         = 6      // the same in characters, in text without spaces, of which 3 must follow in order
 	fitTolMs             = 1000   // an anchor within this of the model fits it
 	fitMinFitShare       = 0.60   // of all anchors, after the fix
 	fitMinImprove        = 0.25   // fit share after minus before, for a frame-rate change
@@ -149,20 +150,52 @@ func tokens(s string) map[string]bool {
 // the typographic one, and "don’t" fell apart into two words.
 var apostrophes = strings.NewReplacer("’", "'", "‘", "'", "ʼ", "'")
 
+// plainText is s in lower case without notes and speaker labels, with every
+// apostrophe a plain one, with the wide letters and digits of Japanese and
+// Chinese text as plain ones, and with each accent in its letter. Their wide
+// angle brackets stay: narration stands in them, no tag.
+func plainText(s string) string {
+	s = apostrophes.Replace(s)
+	s = strings.Map(func(r rune) rune {
+		if r >= '！' && r <= '～' && r != '＜' && r != '＞' {
+			return r - '！' + '!'
+		}
+		return r
+	}, s)
+	return joinAccents(strings.ToLower(speakerLabel.ReplaceAllString(hiNotes.ReplaceAllString(s, " "), " ")))
+}
+
+func notWord(r rune) bool {
+	return !unicode.IsLetter(r) && !unicode.IsMark(r) && !unicode.IsDigit(r) && r != '\''
+}
+
 // tokenList is tokens in order, repeats kept. Combining marks belong to
 // their word: Hindi's vowel signs are marks, and without them a word falls
 // apart into single letters that match any line.
 func tokenList(s string) []string {
-	s = apostrophes.Replace(s)
-	s = hiNotes.ReplaceAllString(s, " ")
-	s = speakerLabel.ReplaceAllString(s, " ")
 	var out []string
-	for _, f := range strings.FieldsFunc(joinAccents(strings.ToLower(s)), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsMark(r) && !unicode.IsDigit(r) && r != '\''
-	}) {
+	for _, f := range strings.FieldsFunc(plainText(s), notWord) {
 		// Marks alone, as after an emoji, are no word.
-		if f = strings.Trim(f, "'"); strings.IndexFunc(f, func(r rune) bool { return !unicode.IsMark(r) }) >= 0 {
+		if f = strings.Trim(f, "'"); strings.IndexFunc(f, func(r rune) bool { return !unicode.IsMark(r) }) < 0 {
+			continue
+		}
+		if strings.IndexFunc(f, unspacedRune) < 0 {
 			out = append(out, f)
+			continue
+		}
+		// Text without spaces is read in pairs of characters, so two
+		// hearings of a phrase share most of them wherever each is cut. A
+		// name or number in it is a word as usual.
+		run := splitUnspaced(f)
+		for i, c := range run {
+			switch next := i+1 < len(run) && isUnspaced(run[i+1]); {
+			case !isUnspaced(c):
+				out = append(out, c)
+			case next:
+				out = append(out, c+run[i+1])
+			case i == 0 || !isUnspaced(run[i-1]):
+				out = append(out, c) // on its own
+			}
 		}
 	}
 	return out
@@ -174,17 +207,58 @@ func unspacedRune(r rune) bool {
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
 }
 
+func isUnspaced(s string) bool { return strings.IndexFunc(s, unspacedRune) >= 0 }
+
+// splitUnspaced cuts a token into single characters, each with its marks,
+// where the script has no spaces, and whole words elsewhere.
+func splitUnspaced(f string) []string {
+	var out []string
+	joined := false // the last piece is a word a letter can join
+	for _, r := range f {
+		switch {
+		case len(out) > 0 && (unicode.IsMark(r) || r == 'ー'):
+			out[len(out)-1] += string(r)
+		case unspacedRune(r):
+			out, joined = append(out, string(r)), false
+		case joined:
+			out[len(out)-1] += string(r)
+		default:
+			out, joined = append(out, string(r)), true
+		}
+	}
+	return out
+}
+
+// leadList is s for finding a line's start among words: its words, or its
+// characters where the script has no spaces.
+func leadList(s string) []string {
+	var out []string
+	for _, f := range strings.FieldsFunc(plainText(s), notWord) {
+		if isUnspaced(f) {
+			out = append(out, splitUnspaced(f)...)
+		} else if l := tokenList(f); len(l) > 0 {
+			out = append(out, l...)
+		}
+	}
+	return out
+}
+
 // unspacedLangs are written without spaces between words.
 var unspacedLangs = map[string]bool{"ja": true, "zh": true, "yue": true, "th": true, "lo": true, "km": true, "my": true}
 
+// unspacedLetter is unspacedRune with the marks for a long vowel and for a
+// voiced sound, which go with Japanese but belong to no script.
+func unspacedLetter(r rune) bool {
+	return unspacedRune(r) || strings.ContainsRune("ー\uff70\uff9e\uff9f", r)
+}
+
 // unspacedLetters counts the letters of s, its tags left out, and how many are
-// of a script written without spaces between words. The marks for a long vowel
-// and for a voiced sound go with Japanese, but belong to no script.
+// of a script written without spaces between words.
 func unspacedLetters(s string) (in, letters int) {
 	for _, r := range scTag.ReplaceAllString(s, "") {
 		if unicode.IsLetter(r) {
 			letters++
-			if unspacedRune(r) || strings.ContainsRune("ー\uff70\uff9e\uff9f", r) {
+			if unspacedLetter(r) {
 				in++
 			}
 		}
@@ -199,8 +273,7 @@ func unspacedLine(line string) bool {
 }
 
 // unspaced says whether a subtitle in lang is written without spaces between
-// words, so tokenList gives whole phrases, which never match what was heard.
-// Both the language and most of its letters or cues must say so: a subtitle in
+// words, so tokenList reads it in pairs of characters. Both the language and most of its letters or cues must say so: a subtitle in
 // the wrong script for its language is still judged. Letters alone miss one
 // with a translation, and cues alone one with a song's syllables or drawings
 // as events of their own; cues count only with a tenth of the letters, which a
@@ -258,8 +331,12 @@ func candidates(cues []Cue) []cueCand {
 	leads := make([][]string, len(cues))
 	for i, c := range cues {
 		toks[i] = tokens(c.Text)
-		l := tokenList(c.Text)
-		leads[i] = l[:min(len(l), fitLeadTokens)]
+		l := leadList(c.Text)
+		n := fitLeadTokens
+		if len(l) > 0 && isUnspaced(l[0]) {
+			n = fitLeadChars
+		}
+		leads[i] = l[:min(len(l), n)]
 	}
 	var out []cueCand
 	for i, c := range cues {
@@ -362,7 +439,8 @@ func anchorsWithin(cands []cueCand, wins []WindowText, counts []bool, k float64,
 // is the cue's first token and is followed by the most of its next tokens
 // (the earliest such word on a tie). At least two of the lead tokens must
 // follow in order, or all of them when the cue has fewer than two, so a
-// common first word ("you") elsewhere in the segment is not taken.
+// common first word ("you") elsewhere in the segment is not taken. Text
+// without spaces goes by characters, three of them.
 func leadWord(words []Word, lead []string) (Word, bool) {
 	if len(lead) == 0 {
 		return Word{}, false
@@ -370,11 +448,14 @@ func leadWord(words []Word, lead []string) (Word, bool) {
 	var wt []string
 	var of []int // the word each piece is of
 	for i, w := range words {
-		for _, p := range wordPieces(tokenList(w.Word)) {
+		for _, p := range wordPieces(leadList(w.Word)) {
 			wt, of = append(wt, p), append(of, i)
 		}
 	}
 	need := len(wordPieces(lead[:min(2, len(lead))]))
+	if isUnspaced(lead[0]) {
+		need = min(3, len(lead))
+	}
 	lead = wordPieces(lead)
 	bestAt, bestN := -1, 0
 	for p := range wt {
@@ -599,7 +680,7 @@ func fitSubtitle(cues []Cue, subLang string, wins []WindowText) FitResult {
 		}
 	}
 	if r.LangWindows < fitMinLangWindows {
-		r.Reason = fmt.Sprintf("only %d of %d windows are in the subtitle's language %s (heard %s); a subtitle in another language than the audio is not checked",
+		r.Reason = fmt.Sprintf("only %d of %d windows are in the subtitle's language %s (heard %s); too few to compare its words with",
 			r.LangWindows, len(wins), subLang, strings.Join(heard, ", "))
 		return r
 	}

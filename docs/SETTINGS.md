@@ -21,6 +21,7 @@ titles**, anything that isn't a title id is left out with a log line.
 | Turn down subtitles that don't fit the speech | `turn_down_misfits` | Toggle | Off | |
 | Refresh subtitles that fit badly | `refresh_from_list` | Toggle | Off | |
 | Check subtitles this plugin synced again | `recheck_synced` | Toggle | Off | |
+| Library folders on the Whisper server | `library_paths` | Text | (empty) | `name=/path`, separated by commas |
 
 ## Whisper server address
 
@@ -70,6 +71,12 @@ audio](HOW-IT-WORKS.md#subtitles-written-from-the-audio).
 sure; a machine translation is only checked and reported, never synced. Off,
 nothing is synced; writing subtitles carries on. See
 [Sync](HOW-IT-WORKS.md#sync).
+
+Each check usually sends your Whisper server twelve pieces of 90 seconds, and
+some send more. That goes for subtitles whose language isn't in the video's
+audio too, such as Dutch ones for English films: their timing is checked by
+[when somebody speaks](HOW-IT-WORKS.md#subtitles-without-audio-in-their-language).
+There is no separate switch for those.
 
 ## Score thresholds
 
@@ -147,6 +154,10 @@ Only a subtitle that a person made and HolyArrs fetched from a site by itself
 is turned down. One that you chose is never turned down, nor is HolyArrs's own
 translation or a site's machine translation. Nor is one that is only too
 sparse: a forced subtitle that HolyArrs didn't mark as forced looks the same.
+Where the words can't tell, nothing is turned down either: a subtitle whose
+language isn't in the audio, one that may follow the original instead of the
+dub, and one in the characters of Japanese, Chinese, Thai, Lao, Khmer or
+Burmese.
 With **Check only** on, the log says
 `would turn it down` instead. Details: [Subtitles that don't fit the
 speech](HOW-IT-WORKS.md#subtitles-that-dont-fit-the-speech).
@@ -184,6 +195,41 @@ newest 5,000 it remembers) is then checked once more, and **Check these
 titles** includes them. Subtitles a person synced, or synced before 1.2.0, are
 never checked again. Machine translations are checked but not synced again.
 Details: [What it checks](HOW-IT-WORKS.md#what-it-checks).
+
+## Library folders on the Whisper server
+
+`library_paths`. Empty: the plugin cuts the sound out of the video and
+uploads it, which is right for most setups. Fill it in only when the
+Whisper server can read the same library itself, has a fast link to it,
+and HolyArrs reaches the server over a slow one. The server then reads
+each piece from the video. Only pieces with a damaged spot are still
+uploaded. The server reads the picture along with the sound, so with a slow
+link to the library this is slower, not faster. On one machine or one fast
+network it gains next to nothing.
+
+Write each folder's name in this plugin, `=`, and the path of that same
+folder on the Whisper server, with commas between them:
+
+`movies=/media/movies, shows=/media/tv`
+
+- The names are the ones you approved on the plugin's card: `movies`,
+  `shows`, `more_movies` and `more_shows`. Use the name, not HolyArrs's own
+  path of the folder.
+- The path is what the server itself calls the folder: for a server in a
+  container, the path inside that container. It starts with `/`. A slash
+  at the end and spaces in it are fine.
+- It must be the same folder, so that what comes after it is the same on
+  both sides. With `movies` approved as `/data/media/movies`, the film
+  `/data/media/movies/Tin Harbor (2016)/Tin Harbor (2016).mkv` is asked for as
+  `/media/movies/Tin Harbor (2016)/Tin Harbor (2016).mkv`.
+- A folder you leave out is uploaded from as before, also when it lies inside
+  one you wrote down.
+
+The server must be one that can read a piece of a file by its path and says
+so, such as HolyWhisper 2.2 or later. It must be allowed to read the folder;
+read only is enough. If anything doesn't fit, the plugin uploads as without
+the setting and says why in the log. See [When the server reads the library
+itself](HOW-IT-WORKS.md#when-the-server-reads-the-library-itself).
 
 ## Outside the settings sheet
 

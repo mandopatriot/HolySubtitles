@@ -2587,3 +2587,29 @@ func TestCheckBreakEndOnlyPart(t *testing.T) {
 		})
 	}
 }
+
+// Words tell when a line begins in a script without spaces too, where Whisper
+// gives each character as a word.
+func TestBeginsAtWithoutSpaces(t *testing.T) {
+	words := func(s string) (out []Word) {
+		for i, r := range []rune(s) {
+			out = append(out, Word{Start: 10 + 0.2*float64(i), End: 10.2 + 0.2*float64(i), Word: string(r)})
+		}
+		return out
+	}
+	line := candidates([]Cue{{StartMs: 5000, EndMs: 7000, Text: "俺は明日家に帰る"}})[0]
+	if at, ok := beginsAt(words("そうか俺は明日家に帰る"), line); !ok || math.Abs(at-10.6) > 0.01 {
+		t.Errorf("begins at %.2f (%t), want 10.60", at, ok)
+	}
+	if at, ok := beginsAt(words("そうか俺は明何も知らないと言う"), line); ok {
+		t.Errorf("another line that begins alike: begins at %.2f", at)
+	}
+	en := candidates([]Cue{{StartMs: 5000, EndMs: 7000, Text: "We leave at dawn, OK?"}})[0]
+	var said []Word
+	for i, w := range []string{" Right.", " We", " leave", " at", " dawn"} {
+		said = append(said, Word{Start: 1 + float64(i), End: 2 + float64(i), Word: w})
+	}
+	if at, ok := beginsAt(said, en); !ok || at != 2 {
+		t.Errorf("English begins at %.2f (%t), want 2", at, ok)
+	}
+}

@@ -61,7 +61,9 @@ ul.list { list-style: none; margin: 0; padding: 0; }
 ul.list li { padding: 12px 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
 ul.list li > .pill { align-self: start; }
 ul.list li:first-child { border-top: 0; padding-top: 2px; }
-.name { font-weight: 550; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+/* In full: its end says which copy a row is about. */
+.name { font-weight: 550; overflow-wrap: anywhere; }
+@media (max-width: 480px) { ul.list li > .name + .pill { grid-column: 1 / -1; justify-self: start; } }
 .act { appearance: none; border: 0; border-radius: 10px; padding: 8px 16px; font-family: inherit; font-size: 15px; font-weight: 600; background: var(--accent-fill); color: var(--on-accent); cursor: pointer; }
 .act:disabled { opacity: 0.6; cursor: default; }
 .act:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }

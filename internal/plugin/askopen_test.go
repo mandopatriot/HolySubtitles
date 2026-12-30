@@ -102,7 +102,7 @@ func breakInAnotherLanguage(t *testing.T, tag string) {
 }
 
 // A subtitle that really ends early is still turned down, and that costs two
-// windows more. A track without a tag is asked without a language anyway.
+// windows more, also on a track without a tag once its language is agreed.
 func TestEndsEarlyAskedAgain(t *testing.T) {
 	for _, tag := range []string{"und", "eng"} {
 		t.Run(tag, func(t *testing.T) {
@@ -116,15 +116,11 @@ func TestEndsEarlyAskedAgain(t *testing.T) {
 			if len(r.turnDowns()) != 1 || !out.Misfit {
 				t.Errorf("not turned down: %v (told %q)", err, av.langs)
 			}
-			want := 12
-			if tag == "eng" {
-				want += 2
-				if last := av.langs[len(av.langs)-1]; last != "" {
-					t.Errorf("the last window was told %q, want nothing", last)
-				}
+			if last := av.langs[len(av.langs)-1]; last != "" {
+				t.Errorf("the last window was told %q, want nothing", last)
 			}
-			if len(av.langs) != want {
-				t.Errorf("%d windows, want %d", len(av.langs), want)
+			if len(av.langs) != 14 {
+				t.Errorf("%d windows, want 14", len(av.langs))
 			}
 		})
 	}

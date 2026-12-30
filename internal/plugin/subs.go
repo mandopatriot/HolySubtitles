@@ -146,7 +146,33 @@ func parseASSTime(s string) (int64, bool) {
 	return (h*60+m)*60_000 + int64(sf*1000+0.5), true
 }
 
-var assOverride = regexp.MustCompile(`\{[^}]*\}`)
+var (
+	assOverride = regexp.MustCompile(`\{[^}]*\}`)
+	assDrawing  = regexp.MustCompile(`\\p(\d+)`)
+)
+
+// assText is a line's text without its style codes and without drawings:
+// after {\p1} the letters and numbers up to {\p0} are a shape, not words.
+func assText(s string) (text string, drawn bool) {
+	var b strings.Builder
+	from, shape := 0, false
+	add := func(part string) {
+		if shape {
+			drawn = drawn || strings.TrimSpace(part) != ""
+		} else {
+			b.WriteString(part)
+		}
+	}
+	for _, at := range assOverride.FindAllStringIndex(s, -1) {
+		add(s[from:at[0]])
+		from = at[1]
+		if p := assDrawing.FindAllStringSubmatch(s[at[0]:at[1]], -1); len(p) > 0 { // the last one counts
+			shape = strings.Trim(p[len(p)-1][1], "0") != ""
+		}
+	}
+	add(s[from:])
+	return strings.TrimSpace(strings.NewReplacer(`\N`, "\n", `\n`, "\n", `\h`, " ").Replace(b.String())), drawn
+}
 
 func readASS(b []byte) ([]Cue, error) {
 	var cues []Cue
@@ -191,12 +217,14 @@ func readASS(b []byte) ([]Cue, error) {
 			if !ok1 || !ok2 {
 				continue
 			}
+			t, drawn := assText(f[text])
+			if t == "" && drawn {
+				continue // nothing to read in it
+			}
 			if len(cues) >= maxCues {
 				return nil, fmt.Errorf("over %d cues", maxCues)
 			}
-			t := assOverride.ReplaceAllString(f[text], "")
-			t = strings.NewReplacer(`\N`, "\n", `\n`, "\n", `\h`, " ").Replace(t)
-			cues = append(cues, Cue{StartMs: st, EndMs: en, Text: strings.TrimSpace(t)})
+			cues = append(cues, Cue{StartMs: st, EndMs: en, Text: t})
 		}
 	}
 	return cues, sc.Err()

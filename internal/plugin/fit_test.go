@@ -47,6 +47,29 @@ func TestReadCues(t *testing.T) {
 	}
 }
 
+// A drawing in an .ass file is written with letters and numbers too. They are
+// no words, and a line that is nothing else is none.
+func TestReadCuesDrawings(t *testing.T) {
+	const head = "[Events]\nFormat: Start, End, Text\n"
+	for _, c := range []struct{ text, want string }{
+		{`{\pos(10,20)\p1}m 0 0 l 100 0 100 50 0 50{\p0}`, "gone"},
+		{`{\p4\c&HFFFFFF&}m 0 0 b 5 5 6 6 7 7`, "gone"},
+		{`{\p1}m 0 0 l 100 0{\p0}Closed\Ntoday`, "Closed today"},
+		{`Closed {\p1}m 0 0 l{\bord0} 100 0{\p0}today`, "Closed today"},
+		{`{\p1}{\p0}Closed today`, "Closed today"},
+		{`{\p0\pbo20\pos(1,1)}Closed today`, "Closed today"}, // no drawing
+		{`{\pos(10,20)}`, ""}, // empty, as before
+	} {
+		got, err := readCues([]byte(head+"Dialogue: 0:00:01.00,0:00:02.00,"+c.text+"\nDialogue: 0:00:03.00,0:00:04.00,Next\n"), "ass")
+		if err != nil || got[len(got)-1].Text != "Next" {
+			t.Fatalf("%s: %+v, %v", c.text, got, err)
+		}
+		if gone := len(got) == 1; gone != (c.want == "gone") || !gone && got[0].Text != c.want {
+			t.Errorf("%s read as %+v, want %q", c.text, got, c.want)
+		}
+	}
+}
+
 // HTML codes are read as what they stand for, in every format.
 func TestReadCuesHTML(t *testing.T) {
 	for _, c := range []struct{ format, file, want string }{
@@ -227,6 +250,10 @@ func TestTokensKeepMarks(t *testing.T) {
 		"cafe\u0301 noir":       {"café", "noir"}, // the accent in its letter
 		"❤\ufe0f love you":      {"love", "you"},
 		"rock 'n' roll":         {"rock", "n", "roll"},
+		"俺はOK、帰る":               {"俺は", "ok", "帰る"},
+		"ラーメン 食べ":               {"ラーメ", "メン", "食べ"}, // ー goes with its character
+		"うん ２０人":                {"うん", "20", "人"},
+		"＜俺は帰る＞ ２０！":            {"俺は", "は帰", "帰る", "20"}, // narration, no tag
 	} {
 		if got := tokenList(in); !slices.Equal(got, want) {
 			t.Errorf("%q: %q, want %q", in, got, want)
@@ -234,6 +261,18 @@ func TestTokensKeepMarks(t *testing.T) {
 	}
 	if sh, j := overlap(tokens("तुम कहाँ जा रहे हो"), tokens("मैं तुमसे प्यार करता हूँ")); sh != 0 || j != 0 {
 		t.Errorf("two unlike Hindi lines share %d words (%.2f)", sh, j)
+	}
+}
+
+// A line without spaces is found by its characters among words of any length.
+func TestLeadWordUnspaced(t *testing.T) {
+	words := []Word{{Word: "でも"}, {Word: "俺"}, {Word: "は"}, {Word: "もう家"}, {Word: "に"}, {Word: "帰る"}}
+	lead := candidates([]Cue{{Text: "俺はもう家に帰るよ"}})[0].lead
+	if w, ok := leadWord(words, lead); !ok || w.Word != "俺" || len(lead) != fitLeadChars {
+		t.Errorf("lead %q found at %q, %t", lead, w.Word, ok)
+	}
+	if w, ok := leadWord(words, []string{"は", "も", "の"}); ok {
+		t.Errorf("two characters in a row are not enough, found %q", w.Word)
 	}
 }
 
@@ -257,9 +296,10 @@ func TestUnspaced(t *testing.T) {
 		{"ja", `<font color="#ffff00">俺はもう</font>`, true}, {"ja", `{\an8}{\fad(200,200)}俺は`, true}, {"ja", `<font color="#ffff00">Go home</font>`, false},
 		{"zh", "我要回家了\nI am going home now, don't worry", true}, {"zh", "I am going home now, don't worry\n<i>我要回家了</i>", true},
 		{"zh", "我&nbsp;&nbsp;要", true}, {"ja", "I am going home now, 俺", false},
+		{"ja", "東京|I am going home now|See you there", false}, // a sign among English lines
 		{"ja", "スーパーマーー Go", true}, {"ja", "ｶﾞｰ go", true}, {"zh", `我要回家了\NI am going home now, don't worry`, true},
 	} {
-		if got := unspaced(readText(t, "srt", c.text), c.lang); got != c.want {
+		if got := unspaced(readText(t, "srt", strings.Split(c.text, "|")...), c.lang); got != c.want {
 			t.Errorf("%s %q: %t, want %t", c.lang, c.text, got, c.want)
 		}
 	}
@@ -283,15 +323,12 @@ func TestUnspaced(t *testing.T) {
 		zh = append(zh, readText(t, "ass", "我要回家了，你不用担心我")[0])
 		zh[i].StartMs = i * 10_000
 	}
-	for _, short := range []string{"ka", `{\p1}m 0 0 l 10 0 10 10`} {
-		latin = nil
-		for i := range int64(500) {
-			latin = append(latin, readText(t, "ass", short)[0])
-			latin[i].StartMs = i*7_000 + 3_000
-		}
-		if !unspaced(slices.Concat(zh, latin), "zh") {
-			t.Errorf("350 Chinese lines and 500 of %q don't count as Chinese", short)
-		}
+	for i := range int64(500) {
+		latin = append(latin, readText(t, "ass", "ka")[0])
+		latin[i].StartMs = i*7_000 + 3_000
+	}
+	if !unspaced(slices.Concat(zh, latin), "zh") {
+		t.Error("350 Chinese lines and 500 of \"ka\" don't count as Chinese")
 	}
 	// A song's signs, each an event, in an English one marked as Chinese; and
 	// a real pair with long English lines.
@@ -457,14 +494,14 @@ func TestFitRefusals(t *testing.T) {
 		wins []WindowText
 		rule string
 	}{
-		{"other language", hear(cues, filmMs, 1, 2500, "es", 1), "another language"},
+		{"other language", hear(cues, filmMs, 1, 2500, "es", 1), "too few to compare its words with"},
 		{"low language probability", func() []WindowText {
 			w := hear(cues, filmMs, 1, 2500, "en", 1)
 			for i := range w {
 				w[i].Tr.Probability = 0.79
 			}
 			return w
-		}(), "another language"},
+		}(), "too few to compare its words with"},
 		{"3 of 12 windows in the language", func() []WindowText {
 			w := hear(cues, filmMs, 1, 2500, "en", 1)
 			for i := 3; i < len(w); i++ {

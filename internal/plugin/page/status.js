@@ -68,6 +68,11 @@
   // file names; without it (HolyArrs before 1.4.0) they show as saved.
   function fixed(s) { return window.whisperTimingFix ? window.whisperTimingFix(s) : s; }
   function compact(f) { return window.whisperCompactName ? window.whisperCompactName(f) : f; }
+  // quality is a file's, when its short name doesn't have it.
+  function quality(f) {
+    var q = window.whisperQuality ? window.whisperQuality(f) : '';
+    return compact(f).toLowerCase().indexOf(q.toLowerCase()) < 0 ? q : '';
+  }
   function noteLine(note, key) {
     note = fixed(note);
     var short = plainReason(note);
@@ -200,6 +205,7 @@
     if (s.state === 'busy' && s.until) bits.push('It didn’t answer in time. Uploads pause for ' + span(s.until - d.now) + ' more.');
     if (s.state === 'up') bits.push(s.doing ? doing[s.doing] + ' now.' : 'Idle.');
     det.textContent = bits.join(' ');
+    (s.folders || []).forEach(function (line) { det.appendChild(el('div', 'note wait', line)); });
     var chips = $('settings'); clear(chips);
     var set = d.settings || {};
     chips.appendChild(el('span', 'chip', 'Line up saved subtitles: ' + (set.sync ? 'on' : 'off')));
@@ -358,13 +364,13 @@
     var ul = $('refresh'), more = $('refresh-more'); clear(ul); clear(more);
     var checkOnly = !!(d.settings && d.settings.check_only), acts = 0;
     var xs = Array.isArray(d.refresh) ? d.refresh : [];
-    if (!xs.length) { ul.appendChild(el('li', 'empty', 'None: no score so far is under 70. A subtitle has no score when too little speech was heard, or when an older version of the plugin found that it hardly matched and it hasn’t been checked again.')); return; }
+    if (!xs.length) { ul.appendChild(el('li', 'empty', 'None: no score so far is under 70. A subtitle has no score when too little speech was heard, when its language isn’t in the audio, when it may follow the original instead of the dub, or when an older version of the plugin found that it hardly matched and it hasn’t been checked again.')); return; }
     (refreshAll ? xs : xs.slice(0, refreshShown)).forEach(function (x) {
       var li = el('li');
       li.appendChild(fileName(x.file, x.title_id, '', 'refresh/' + x.key));
       var score = Number.isFinite(x.score) ? x.score : 0;
       li.appendChild(pill(score + ' / 100', score < 50 ? 'fail' : 'wait'));
-      var parts = [x.language, kindWords[x.kind] || x.kind];
+      var parts = [quality(x.file), x.language, kindWords[x.kind] || x.kind];
       if (Number.isFinite(x.holyarrs_score)) parts.push('HolyArrs score ' + x.holyarrs_score);
       parts.push(x.sure === 'high' ? 'sure' : 'check again');
       parts.push(ago(x.at, d.now));

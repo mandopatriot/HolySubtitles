@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -60,6 +61,9 @@ type fakeAV struct {
 	// hearAt, when set, hears a window heard has none for, such as a
 	// probe between the usual windows.
 	hearAt func(start int64) Transcript
+	// heardOn, when it has the track, is what is heard on that one instead.
+	heardOn map[uint64]map[int64]Transcript
+	track   uint64 // the last one read
 	// baseOff puts each window's first block this many ms after the start
 	// asked for, as a real file's blocks do.
 	baseOff int64
@@ -72,7 +76,7 @@ func (f *fakeAV) AllTracks() []media.Track { return f.tracks }
 func (f *fakeAV) Extract(t media.Track, start, dur, max int64, w io.Writer) (media.Window, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.last = start
+	f.last, f.track = start, t.Number
 	f.extract = append(f.extract, struct{ start, dur, max int64 }{start, dur, max})
 	if f.onRead != nil {
 		if err := f.onRead(); err != nil {
@@ -90,7 +94,7 @@ func (f *fakeAV) Extract(t media.Track, start, dur, max int64, w io.Writer) (med
 func (f *fakeAV) Transcribe(ctx context.Context, path, lang string) (Transcript, error) {
 	f.mu.Lock()
 	f.calls++
-	n, start := f.calls, f.last
+	n, start, track := f.calls, f.last, f.track
 	f.langs = append(f.langs, lang)
 	f.paths = append(f.paths, path)
 	f.names = append(f.names, uploadName(ctx))
@@ -103,6 +107,9 @@ func (f *fakeAV) Transcribe(ctx context.Context, path, lang string) (Transcript,
 		if err := hook(n); err != nil {
 			return Transcript{}, err
 		}
+	}
+	if on, ok := f.heardOn[track]; ok {
+		return on[start], nil
 	}
 	if tr, ok := f.heard[start]; ok || f.hearAt == nil {
 		return tr, nil
@@ -240,7 +247,7 @@ func newRig(t *testing.T, av *fakeAV, cues []Cue) *checkRig {
 	ft := &fakeTitle{row: SubRow{ID: 700, FileID: 70, Language: "en", Place: "beside", RelativePath: &rel,
 		Score: &score, Origin: "fetched", State: "present"}}
 	log := &syncBuf{}
-	k := &checker{ha: ft.server(t), asr: av, queue: newASRQueue(), dataDir: data, logf: func(f string, a ...any) { fmt.Fprintf(log, f+"\n", a...) },
+	k := &checker{ha: ft.server(t), asr: av, queue: newASRQueue(), dataDir: data, heard: heardVideos{data, "http://whisper"}, logf: func(f string, a ...any) { fmt.Fprintf(log, f+"\n", a...) },
 		open: func(string) (video, io.Closer, error) { return av, io.NopCloser(nil), nil }}
 	c := Candidate{TitleID: 7, SubtitleID: 700, FileID: 70, VideoRel: "Film/Film.mkv", SubRel: rel, Language: "en", Format: "srt", Score: &score}
 	return &checkRig{k: k, av: av, ft: ft, c: c, loc: loc, log: log, data: data, cues: cues}
@@ -273,10 +280,11 @@ func (r *checkRig) noSync(t *testing.T) {
 	}
 }
 
-// noWindowFiles: every window file was removed after its upload.
+// noWindowFiles: every window file was removed after its upload. What was
+// heard is kept.
 func (r *checkRig) noWindowFiles(t *testing.T) {
 	t.Helper()
-	if m, _ := filepath.Glob(filepath.Join(r.data, "*")); len(m) != 0 {
+	if m, _ := filepath.Glob(filepath.Join(r.data, "*")); len(m) != 0 && !slices.Equal(m, []string{r.k.heard.dir()}) {
 		t.Errorf("left in the data folder: %v", m)
 	}
 }
@@ -556,6 +564,64 @@ func TestWrongPart(t *testing.T) {
 			t.Errorf("%s: %t (%s), want %t", c.name, wrong, why, c.wrong)
 		}
 	}
+	// A piece that disagrees is named, though it changes nothing.
+	wins := make([]WindowText, 9)
+	for i := range wins {
+		wins[i].BaseMs = int64(i) * 600_000
+	}
+	for _, c := range []struct {
+		offset  int64
+		anchors []anchor
+		want    string
+	}{
+		{0, at(0, 0, 0, 0, 0, 0, 0, 0), ""},
+		{0, at(0, 0, 0, -900, 0, 0, 0, 0), ""},
+		{500, at(500, 500, 500, 1400, 500, 500, 500, 500), ""},
+		{0, song, ""},
+		{0, noise, ""},
+		{0, at(0, 0, 0, 0, -2100, 0, 0, 0), "one piece heard its lines off: at 40:00 2.1 s late"},
+		{0, at(0, 1500, 0, 0, 0, 0, 0, -1900), "2 pieces heard their lines off: at 10:00 1.5 s early, at 1:10:00 1.9 s late"},
+	} {
+		if got := (FitResult{inSync: true, Timing: "words", OffsetMs: c.offset, anchors: c.anchors}).oddPieces(wins); got != c.want {
+			t.Errorf("got %q, want %q", got, c.want)
+		}
+	}
+	// Two parts that both stay: 1.15 s is 0.55 s from the later part's 0.6 s.
+	two := FitResult{inSync: true, Timing: "words", stay: []fitSegment{{raw: 0}, {raw: 600}}, anchors: at(0, 0, 0, 0, 600, 1150, 600, 600)}
+	if got := two.oddPieces(wins); got != "" {
+		t.Errorf("two parts that stay: %q", got)
+	}
+	if two.anchors = at(0, 0, 0, 0, 600, 1700, 600, 600); !strings.Contains(two.oddPieces(wins), "50:00 1.7 s early") {
+		t.Errorf("a piece off from both parts: %q", two.oddPieces(wins))
+	}
+	if got := (FitResult{Timing: "words", anchors: at(0, 0, 0, 0, -2100, 0, 0, 0)}).oddPieces(wins); got != "" {
+		t.Errorf("not in sync: %q", got)
+	}
+}
+
+// The reason for a subtitle in sync names the piece that heard its lines
+// off, before the semicolon, where the pages cut it. It is left alone all
+// the same.
+func TestCheckInSyncNamesOddPiece(t *testing.T) {
+	cues := film(24, filmMs)
+	at := media.WindowStarts(filmMs)[6]
+	from, to := at-30_000, at+media.WindowMs+30_000
+	av := cutAV(cues, func(ms int64) (float64, bool) {
+		if ms >= from && ms < to {
+			ms -= 2000
+		}
+		return float64(ms), true
+	}, true, 24)
+	r := newRig(t, av, cues)
+	out := &syncOutcome{}
+	err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc)
+	r.noSync(t)
+	if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "already in sync") || !regexp.MustCompile(`^[^;]*, but one piece heard its lines off: at [0-9:]+ 2\.0 s late;`).MatchString(err.Error()) {
+		t.Errorf("got %v", err)
+	}
+	if out.Report.PartOff {
+		t.Error("one odd piece counts as a part that is off")
+	}
 }
 
 // The file or the row changing while the audio was checked stops the sync.
@@ -600,37 +666,126 @@ func TestCheckChangedBeforeSync(t *testing.T) {
 	}
 }
 
-func TestCheckUntaggedTrackSendsNoLanguage(t *testing.T) {
-	cues := film(26, filmMs)
-	av := newFakeAV(cues, 1, 2500)
-	tr := engTrack()
-	tr.Language = "und"
-	av.tracks = []media.Track{tr}
-	r := newRig(t, av, cues)
-	if err := r.run(); err != nil {
-		t.Fatal(err)
-	}
-	for i, l := range av.langs {
-		if l != "" {
-			t.Errorf("upload %d sent language %q for an untagged track", i, l)
+// openFirst says whether the first n pieces were sent without a language and
+// the others with lang.
+func openFirst(langs []string, n int, lang string) bool {
+	for i, l := range langs {
+		if l != map[bool]string{true: "", false: lang}[i < n] {
+			return false
 		}
 	}
-	r.syncBody(t)
+	return len(langs) >= n
 }
 
-func TestCheckOtherLanguageUploadsNothing(t *testing.T) {
-	cues := film(27, filmMs)
-	av := newFakeAV(cues, 1, 2500)
-	tr := engTrack()
-	tr.Language = "spa"
-	av.tracks = []media.Track{tr}
-	r := newRig(t, av, cues)
-	err := r.run()
-	if !errors.Is(err, errRule) || !strings.Contains(err.Error(), "spa") {
-		t.Errorf("got %v", err)
+// An untagged track's language is told once four pieces agree on it, and never
+// when one piece names another.
+func TestCheckUntaggedTrackLanguage(t *testing.T) {
+	for other, first := range map[string]int{"": 4, "fr": media.Windows} {
+		cues := film(26, filmMs)
+		av := newFakeAV(cues, 1, 2500)
+		tr := engTrack()
+		tr.Language = "und"
+		av.tracks = []media.Track{tr}
+		if other != "" {
+			st := media.WindowStarts(filmMs)[3]
+			w := av.heard[st]
+			w.Language = other
+			av.heard[st] = w
+		}
+		r := newRig(t, av, cues)
+		if err := r.run(); err != nil {
+			t.Fatal(err)
+		}
+		if !openFirst(av.langs, first, "en") {
+			t.Errorf("sent with %q, want the first %d without a language", av.langs, first)
+		}
+		r.syncBody(t)
 	}
-	if len(av.extract) != 0 || av.calls != 0 {
-		t.Errorf("%d windows cut, %d uploads for a Spanish-only video", len(av.extract), av.calls)
+}
+
+// twoLangs is a film with some pieces in French. The server says so as long as
+// it isn't told a language, and writes something English down when it is.
+type twoLangs struct {
+	*fakeAV
+	french []int64 // where those pieces start
+	other  []Cue   // what is said there
+}
+
+func (a twoLangs) Transcribe(ctx context.Context, path, lang string) (Transcript, error) {
+	tr, err := a.fakeAV.Transcribe(ctx, path, lang)
+	if err != nil || !slices.Contains(a.french, a.last) {
+		return tr, err
+	}
+	r := lcg(uint64(a.last) + 3)
+	return hearWindow(a.other, a.last, func(ms int64) (float64, bool) { return float64(ms), true }, cmp.Or(lang, "fr"), &r, true).Tr, nil
+}
+
+// A film in two languages without a tag: a long part in the other one is
+// noticed among the first pieces, spread over the film, and no language is told.
+// Shorter ones can be heard as nonsense then, which moves nothing and turns
+// nothing down.
+func TestCheckUntaggedTwoLanguages(t *testing.T) {
+	cues := film(26, filmMs)
+	for _, c := range []struct {
+		french []int
+		off    float64
+		told   bool
+	}{
+		{[]int{6, 7, 8, 9, 10, 11}, 2500, false},
+		{[]int{1, 2, 4, 5}, 2500, true},
+		{[]int{1, 2, 4, 5}, 0, true},
+	} {
+		av := newFakeAV(cues, 1, c.off)
+		av.tracks[0].Language = "und"
+		two := twoLangs{fakeAV: av, other: film(77, filmMs)}
+		for _, i := range c.french {
+			two.french = append(two.french, media.WindowStarts(filmMs)[i])
+		}
+		r := newRig(t, av, cues)
+		r.k.asr, r.k.turnDown, r.c.Fetched = two, true, true
+		err := r.run()
+		if len(r.turnDowns()) != 0 {
+			t.Errorf("pieces %v in French, %.0f ms off: turned down: %v", c.french, c.off, err)
+		}
+		if c.off == 0 {
+			r.noSync(t)
+		} else if err != nil {
+			t.Errorf("pieces %v in French: %v", c.french, err)
+		} else if f := r.syncBody(t); abs64(f.OffsetMS-2500) > 100 || len(f.Breaks) != 0 {
+			t.Errorf("pieces %v in French: sent %+v, want 2500 ms", c.french, f)
+		}
+		open := len(av.langs)
+		if c.told {
+			open = 4
+		}
+		if !openFirst(av.langs, open, "en") {
+			t.Errorf("pieces %v in French: sent with %q, want the first %d without a language", c.french, av.langs, open)
+		}
+	}
+}
+
+func TestAgreedLang(t *testing.T) {
+	said := []Segment{{Text: "Hello."}}
+	en := WindowText{Tr: Transcript{Language: "en", Probability: 1, Segments: said}}
+	fr := WindowText{Tr: Transcript{Language: "fr", Probability: 0.3, Segments: said}}
+	for _, c := range []struct {
+		name string
+		wins []WindowText
+		want string
+	}{
+		{"nothing yet", nil, ""},
+		{"three", []WindowText{en, en, en}, ""},
+		{"four", []WindowText{en, en, en, en}, "en"},
+		{"one unsure", []WindowText{en, en, {Tr: Transcript{Language: "en", Probability: 0.7, Segments: said}}, en}, ""},
+		{"one without speech", []WindowText{en, {Tr: Transcript{Language: "fr", Probability: 1}}, en, en, en}, "en"},
+		{"one that failed", []WindowText{en, {Tr: fr.Tr, Err: errASRFailed}, en, en, en}, "en"},
+		{"one named another, not surely", []WindowText{fr, en, en, en, en}, ""},
+		{"a server that gives no confidence", []WindowText{{Tr: Transcript{Language: "en", Segments: said}}, en, en, en}, ""},
+		{"by its other names", []WindowText{en, {Tr: Transcript{Language: "eng", Probability: 1, Segments: said}}, en, en}, "en"},
+	} {
+		if got := agreedLang(c.wins); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
 	}
 }
 
@@ -913,9 +1068,92 @@ func TestCheckNamesUploads(t *testing.T) {
 	}
 }
 
-// A subtitle written without spaces between words can't be matched yet: it is
-// left alone before anything is uploaded, never turned down. The same text
-// marked as English is still judged.
+// A subtitle written without spaces between words is moved like any other,
+// and one of another film is left alone.
+func TestSyncUnspaced(t *testing.T) {
+	kana := func(s string) string { // a character for each letter, no spaces
+		return strings.Map(func(r rune) rune {
+			if r < 'a' || r > 'z' {
+				return -1
+			}
+			return 'あ' + 2*(r-'a')
+		}, s)
+	}
+	sparse := func(seed uint64) (out []Cue) { // every third line, as comparing them all takes long
+		for i, c := range film(seed, filmMs) {
+			if i%3 == 0 {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	cues := sparse(35)
+	mid := cues[len(cues)/2].StartMs
+	steady := func(k, b float64) func(int64) (float64, bool) {
+		return func(ms int64) (float64, bool) { return k*float64(ms) + b, true }
+	}
+	for name, c := range map[string]struct {
+		said  []Cue
+		place func(ms int64) (float64, bool)
+		fix   *SyncFix
+	}{
+		"late":         {cues, steady(1, -3000), &SyncFix{OffsetMS: -3000}},
+		"frame rate":   {cues, steady(24000.0/1001/25, 0), &SyncFix{FromFPS: 23.976, ToFPS: 25}},
+		"another film": {sparse(36), steady(1, 2500), nil},
+		"a break": {cues, func(ms int64) (float64, bool) {
+			if ms >= mid {
+				return float64(ms) + 6000, true
+			}
+			return float64(ms) + 2000, true
+		}, &SyncFix{OffsetMS: 2000, Breaks: []SyncBreak{{FromMS: mid, OffsetMS: 6000}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			av, r := newFakeAV(nil, 1, 0), lcg(31)
+			av.tracks[0].Language = "ja"
+			for _, base := range media.WindowStarts(filmMs) {
+				tr := hearWindow(c.said, base, c.place, "ja", &r, true).Tr
+				for i := range tr.Segments {
+					s := &tr.Segments[i]
+					s.Text = kana(s.Text)
+					for j := range s.Words {
+						s.Words[j].Word = kana(s.Words[j].Word)
+					}
+				}
+				av.heard[base] = tr
+			}
+			sub := slices.Clone(cues)
+			for i := range sub {
+				sub[i].Text = kana(sub[i].Text)
+			}
+			rig := newRig(t, av, sub)
+			rig.c.Language, rig.ft.row.Language, rig.c.Fetched, rig.k.turnDown = "ja", "ja", true, true
+			err := rig.run()
+			if len(rig.ft.turnDowns) != 0 {
+				t.Error("turned down")
+			}
+			if c.fix == nil {
+				rig.noSync(t)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := rig.syncBody(t)
+			if abs64(got.OffsetMS-c.fix.OffsetMS) > 100 || got.FromFPS != c.fix.FromFPS || got.ToFPS != c.fix.ToFPS || len(got.Breaks) != len(c.fix.Breaks) {
+				t.Fatalf("sent %+v, want about %+v", got, *c.fix)
+			}
+			for i, b := range got.Breaks {
+				if b.FromMS != c.fix.Breaks[i].FromMS || abs64(b.OffsetMS-c.fix.Breaks[i].OffsetMS) > 100 {
+					t.Errorf("break %+v, want about %+v", b, c.fix.Breaks[i])
+				}
+			}
+		})
+	}
+}
+
+// A subtitle written without spaces between words is checked, but how much
+// of it matches says nothing sure about whether it is the right one: it is
+// left alone, never turned down. The same text marked as English is judged.
 func TestCheckUnspacedLanguage(t *testing.T) {
 	cues := film(35, filmMs)
 	const ja = "俺はもう家に帰るよ\u3000心配しないで"
@@ -941,8 +1179,7 @@ func TestCheckUnspacedLanguage(t *testing.T) {
 		}
 		out := &syncOutcome{}
 		err := r.k.check(withOutcome(context.Background(), out), r.c, r.loc)
-		if !errors.Is(err, errRule) || out.TurnedDown != c.turnDown || (av.calls > 0) != c.turnDown ||
-			strings.Contains(err.Error(), "without spaces") == c.turnDown {
+		if !errors.Is(err, errRule) || out.TurnedDown != c.turnDown || av.calls == 0 {
 			t.Errorf("%s %q: turned down %t after %d uploads: %v", c.lang, c.text, out.TurnedDown, av.calls, err)
 		}
 	}
@@ -1330,18 +1567,6 @@ func TestCheckLostWindowsCutOff(t *testing.T) {
 	}
 }
 
-// el is one EBML element with an 8-byte size.
-func el(id uint32, payload []byte) []byte {
-	var b []byte
-	for s := 24; s >= 0; s -= 8 {
-		if c := byte(id >> s); c != 0 || len(b) > 0 {
-			b = append(b, c)
-		}
-	}
-	b = binary.BigEndian.AppendUint64(b, uint64(len(payload))|1<<56)
-	return append(b, payload...)
-}
-
 // cuelessMKV is an MKV of durMs without cues: one AC-3 track in English, a
 // small block every 32 ms, in clusters of 5 s.
 func cuelessMKV(durMs int64) []byte {
@@ -1389,7 +1614,7 @@ func TestReadingStopsWhenCancelled(t *testing.T) {
 	}
 	cues := film(39, filmMs)
 	rig := newRig(t, newFakeAV(cues, 1, 2500), cues)
-	rig.k.open = func(string) (video, io.Closer, error) { return mkvVideo{m}, io.NopCloser(nil), nil }
+	rig.k.open = func(string) (video, io.Closer, error) { return mkvVideo{MKV: m}, io.NopCloser(nil), nil }
 	rig.k.check(ctx, rig.c, rig.loc)
 	if late := r.n - stopAt; r.n < stopAt || late > 1000 {
 		t.Errorf("%d more reads after the check was cancelled at read %d", late, stopAt)

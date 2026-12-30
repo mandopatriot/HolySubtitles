@@ -29,8 +29,15 @@ The status page, a sync report, and recent transcriptions with the data folder. 
   subtitle made by a person.
 - **Sync.** Fixes a saved subtitle that is early, late, made for another
   frame rate, or made for another cut (with a different shift after a scene
-  the cuts don't share; this needs word timings). Not yet for Japanese,
-  Chinese, Thai, Lao, Khmer and Burmese, which put no spaces between words.
+  the cuts don't share; this needs word timings). Languages without spaces
+  between words, such as Japanese and Chinese, have [hardly been
+  tested](docs/HOW-IT-WORKS.md#what-it-checks).
+- **Works without audio in the subtitle's language.** An English subtitle for
+  a film with only Japanese audio is timed by when somebody speaks. It is moved
+  when it is a second or more off, or at another frame rate. The video must be
+  18 minutes or longer. Such a subtitle gives your Whisper server about
+  as much to do as any other. See [Subtitles without audio in their
+  language](docs/HOW-IT-WORKS.md#subtitles-without-audio-in-their-language).
 - **Careful.** When it isn't sure, it leaves the subtitle alone and logs why.
 - **Spots subtitles that don't fit.** Some subtitles stop early, hold far too
   few lines, or belong to another language, film or episode. The plugin

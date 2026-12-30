@@ -67,6 +67,8 @@ type integrity struct {
 	// tailQuiet is set when another one there heard no speech.
 	tail      map[int]int
 	tailQuiet bool
+	// byVoice: only when somebody speaks could be compared (voiceAlone).
+	byVoice bool
 	// fit is the fit it read the subtitle with, for the report.
 	fit FitResult
 }

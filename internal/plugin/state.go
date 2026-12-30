@@ -291,13 +291,14 @@ func (s State) save(dir string) error {
 	return writeFileAtomic(dir, stateFile, b)
 }
 
-// push queues j. What it covers is no longer put off, nor queued as late when
+// push queues j. What it covers is no longer put off, nor waiting as late when
 // j isn't. To make room, the oldest job that isn't running is put off, unless
 // a newer one covers it. It returns the job dropped for good, if any.
 func (s *State) push(j Job) (dropped *Job) {
 	s.Later = slices.DeleteFunc(s.Later, j.covers)
 	if !j.Late {
 		s.Pending = slices.DeleteFunc(s.Pending, func(p Job) bool { return p.Late && !s.running[p] && j.covers(p) })
+		s.Left = slices.DeleteFunc(s.Left, func(p Job) bool { return p.Late && j.covers(p) })
 	}
 	same := 0
 	for _, p := range s.Pending {

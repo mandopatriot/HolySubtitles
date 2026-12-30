@@ -44,7 +44,7 @@ func TestNotDialogueNames(t *testing.T) {
 		"", "English", "English 5.1", "Français", "Español Latino", "Español (España)", "Italiano", "Português",
 		"Português (Brasil)", "Nederlands", "Deutsch DD 5.1", "Svenska", "Norsk", "Dansk", "Suomi", "Polski", "Čeština",
 		"Slovenčina", "Hrvatski", "Русский", "Українська", "日本語", "Original", "Stereo", "Dolby Atmos", "DTS-HD MA 7.1",
-		"Director's Cut", "Ad Verrano", "Adam (AAC)", "MADE", "AD2 5.1", "Descendants of the Sun", "Commodore", "Kom en zie",
+		"Director's Cut", "Ad Verrano", "Adam (AAC)", "MADE", "AD2 5.1", "Descended by Lantern", "Commodore", "Kom en zie",
 		"Compatibility Track", "Main Audio", "Original Dual Mono", "Original Mono Soundtrack", "Multiple languages",
 		"1° Dublagem", "Inglês [original]", "Korea [Asli]", "Bahasa Inggeris", "engelska [originalspråk]",
 		"angličtina [Originál]", "Engleski [Izvorni jezik]", "angol [Eredeti]", "Αγγλικά [Αρχική]",

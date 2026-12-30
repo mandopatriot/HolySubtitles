@@ -156,6 +156,8 @@ type syncOutcome struct {
 	Misfit, TurnedDown, WouldTurnDown bool
 	// Report is what the check heard and decided, kept by runJob.
 	Report *syncReport
+	// others are pieces heard at other places before a fix, for the report.
+	others []WindowText
 }
 
 type outcomeKey struct{}
@@ -314,6 +316,7 @@ const dataMaxEntries = 5000
 
 // dataUsage sizes the data folder by part, and in all.
 func dataUsage(dataDir string) (total dataPart, parts []dataPart) {
+	heardVideos{dataDir: dataDir}.prune()
 	size := func(name, p string) dataPart {
 		part := dataPart{Name: name}
 		n := 0
@@ -341,6 +344,7 @@ func dataUsage(dataDir string) (total dataPart, parts []dataPart) {
 		{"Waiting syncs and settings", filepath.Join(dataDir, stateFile)},
 		{"This page's history", filepath.Join(dataDir, statusFile)},
 		{"Sync reports", filepath.Join(dataDir, reportsDirName)},
+		{"Heard in the last day", filepath.Join(dataDir, heardDirName)},
 	}
 	for _, x := range named {
 		parts = append(parts, size(x.name, x.p))

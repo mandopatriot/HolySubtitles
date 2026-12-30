@@ -58,7 +58,8 @@ func (c *countReader) Read(p []byte) (int, error) {
 func TestReadStatusTasks(t *testing.T) {
 	body := statusBody([]map[string]any{task("Old Mill Road (1999).mkv", "active", 6250), task("window-1.mka", "queued", 120)}, 3*statusMaxBytes)
 	cr := &countReader{r: strings.NewReader(body)}
-	tasks, ok := readStatusTasks(io.LimitReader(cr, statusMaxBytes))
+	var tasks []statusTask
+	ok := readStatusKey(io.LimitReader(cr, statusMaxBytes), "tasks", &tasks)
 	if !ok || len(tasks) != 2 || tasks[0].Filename != "Old Mill Road (1999).mkv" || tasks[0].VideoDuration != 6250 || tasks[1].Status != "queued" {
 		t.Fatalf("got %+v, %t", tasks, ok)
 	}
@@ -76,11 +77,11 @@ func TestReadStatusTasks(t *testing.T) {
 		"HTML":                   `<html>Not Found</html>`,
 		"tasks with wrong types": `{"tasks":[{"filename":3}]}`,
 	} {
-		if tasks, ok := readStatusTasks(io.LimitReader(strings.NewReader(s), statusMaxBytes)); ok {
+		if readStatusKey(io.LimitReader(strings.NewReader(s), statusMaxBytes), "tasks", &tasks) {
 			t.Errorf("%s: read %+v", name, tasks)
 		}
 	}
-	if tasks, ok := readStatusTasks(strings.NewReader(`{"tasks":[]}`)); !ok || len(tasks) != 0 {
+	if ok := readStatusKey(strings.NewReader(`{"tasks":[]}`), "tasks", &tasks); !ok || len(tasks) != 0 {
 		t.Errorf("an idle server: %+v, %t", tasks, ok)
 	}
 }
@@ -107,6 +108,7 @@ func TestBusyWith(t *testing.T) {
 		{"ours active, a short task beside it", []statusTask{st(ours, "active", 120), st("clip.mka", "active", 30)}, false, ""},
 		{"ours active, a film queued after it", []statusTask{st(ours, "active", 120), st("Old Mill Road (1999).mkv", "queued", 6250)}, false, ""},
 		{"a name cleaned for the log", []statusTask{st("evil\nFAKE LOG LINE\x1b[31m.mkv", "active", 6000)}, true, "evilFAKE LOG LINE[31m.mkv, 1h40m0s of audio"},
+		{"another client has the same film", []statusTask{st(ours, "active", 6250), st(ours, "queued", 90)}, true, "window-7.mka, 1h44m10s of audio"},
 		{"finished tasks don't count", []statusTask{st(ours, "active", 120), st("old.mkv", "completed", 6250)}, false, ""},
 	}
 	for _, c := range cases {

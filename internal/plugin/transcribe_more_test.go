@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"testing"
+
+	"whisper-subtitles/internal/media"
 )
 
 // Whisper can have a piece's last line run on past the sound, which ends where
@@ -41,6 +43,21 @@ func TestMakeLineRunsOnOverDamage(t *testing.T) {
 		if text := fmt.Sprintf("Line %d is said here.", i); !said[text] && (at >= 77_000 || at+speechLen <= 75_000) {
 			t.Errorf("%q, said at %d, is gone", text, at)
 		}
+	}
+}
+
+// The sound has a hole over the cut, so the next piece's starts after it and
+// has nothing from before. A line in it is no echo of the last one before the
+// hole, though Whisper had that one run on and both say the same.
+func TestLineSaidAgainAfterHole(t *testing.T) {
+	prev := []tSeg{{StartMs: 73_500, EndMs: 91_500, Text: "Close the door now."}}
+	left := []tSeg{{StartMs: 91_000, EndMs: 92_300, Text: "Close the door now."}}
+	tr := Transcript{Language: "en", Probability: 1, Duration: 100, Segments: []Segment{
+		{Start: 0, End: 1.3, Text: " Close the door now."}, {Start: 5, End: 6, Text: " Now."}}}
+	win := media.Window{BaseMs: 91_000, EndMs: 191_000, Blocks: 10}
+	ch := ownChunk(tr, win, 90_000, 180_000, 600_000, prev, left, nil)
+	if len(ch.Segs) != 2 || ch.Segs[0].Text != "Close the door now." || ch.Segs[0].StartMs != 91_000 {
+		t.Errorf("%+v", ch.Segs)
 	}
 }
 

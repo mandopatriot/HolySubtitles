@@ -15,6 +15,7 @@ func TestBaseLanguage(t *testing.T) {
 		// Whisper's Norwegian is Bokmål too, and Nynorsk it has apart.
 		"nob": "no", "nb": "no", "nb-NO": "no", "nor": "no", "no": "no", "nno": "nn", "nn-NO": "nn",
 		"mr": "mr", "mar": "mr", "kn": "kn", "kan": "kn", "kn-IN": "kn",
+		"guj": "gu", "bel": "be", "mao": "mi", "mri": "mi", "jav": "jw", "jv": "jw", "haw": "haw", "tib": "bo",
 		// In HolyArrs's table, but not in Whisper.
 		"ga": "", "gle": "", "ku": "", "ckb": "", "epo": "",
 		"und": "", "zxx": "", "mul": "", "": "", "xx": "", "klingon": "",
@@ -188,5 +189,35 @@ func TestUntaggedDialogue(t *testing.T) {
 	com.Language = "fre"
 	if TaggedDialogueLanguage([]Track{com}, "fr") {
 		t.Error("a commentary counted as dialogue")
+	}
+}
+
+// PickVoice prefers the title's own language, then the default track's, and
+// takes the smallest track there.
+func TestPickVoice(t *testing.T) {
+	jpnBig, jpn := audio(1, "jpn", "A_DTS", 6, 0, false, ""), audio(2, "ja", "A_AAC", 2, 0, false, "")
+	ger, spa := audio(3, "ger", "A_AC3", 6, 0, true, ""), audio(4, "spa", "A_AAC", 2, 0, false, "")
+	odd, oddDefault := audio(5, "qaa", "A_AAC", 2, 0, false, ""), audio(6, "qab", "A_AAC", 2, 0, true, "")
+	talk := audio(7, "jpn", "A_AAC", 2, 0, true, "Commentary")
+	for _, c := range []struct {
+		name   string
+		tracks []Track
+		made   string
+		want   uint64
+		lang   string
+	}{
+		{"the original's", []Track{ger, jpnBig, jpn}, "ja", 2, "ja"},
+		{"the original isn't there", []Track{spa, ger}, "ja", 3, "de"},
+		{"no original known", []Track{spa, ger, jpn}, "", 3, "de"},
+		{"no default", []Track{spa, jpn}, "", 4, "es"},
+		{"never a commentary", []Track{talk, spa}, "ja", 4, "es"},
+		{"a known tag before an unknown one", []Track{oddDefault, spa}, "", 4, "es"},
+		{"only unknown tags", []Track{odd, oddDefault}, "ja", 6, ""},
+		{"only a commentary", []Track{talk}, "ja", 0, ""},
+	} {
+		got, lang, ok := PickVoice(c.tracks, c.made)
+		if got.Number != c.want || lang != c.lang || ok != (c.want != 0) {
+			t.Errorf("%s: track %d told %q (%t), want %d told %q", c.name, got.Number, lang, ok, c.want, c.lang)
+		}
 	}
 }

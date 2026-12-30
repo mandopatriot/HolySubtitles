@@ -115,11 +115,43 @@ const tests = {
       eq(p.$('server-state').textContent !== 'Unknown' && p.$('server-detail').textContent !== '', true, state);
     }
   },
+  'a check by the voice alone shows what was found, and the rest on a click'() {
+    for (const [note, short] of [
+      ["its timing couldn't be checked by the voice alone (no place stands out, and 3 of 12 windows were lost); the video has no English audio, so the words can't be compared", "Its timing couldn't be checked by the voice alone"],
+      ["its lines are mostly in step with the voice, but a part of them can still be off; Whisper doesn't know the subtitle's language (ga), so the words can't be compared", 'Its lines are mostly in step with the voice, but a part of them can still be off'],
+    ]) {
+      const p = open('status', '', { whisperStatus: status({ syncs: [{ at: now, title_id: 7, file: 'Film.ga.srt', language: 'ga', outcome: 'left alone', note }] }) });
+      eq(p.$('syncs').querySelector('summary').textContent, short, 'in short');
+      eq(p.$('syncs').querySelector('.more').textContent, note, 'in full');
+    }
+  },
   'a subtitle written again reads like the other outcomes'() {
     const x = { at: now, title_id: 7, file: 'Film.mkv', language: 'en', outcome: 'written again' };
     const p = open('status', '', { whisperStatus: status({ syncs: [x] }) });
     const pill = p.$('syncs').querySelector('.pill');
     eq(pill.textContent + '/' + pill.className, 'Written again/pill info', 'its outcome');
+  },
+  'the refresh list tells an HD copy from a 4K one'() {
+    const says = file => {
+      const one = { key: '700.json', subtitle_id: 700, title_id: 7, file, language: 'en', kind: 'site', score: 30, sure: 'high', at: now };
+      const li = open('status', '', { whisperStatus: status({ refresh: [one] }) }).$('refresh').querySelector('li');
+      return li.querySelector('.go').textContent + ' / ' + li.querySelector('.meta').kids[0].textContent;
+    };
+    const film = 'Night Ferry (2023)';
+    for (const [file, want] of [
+      [film + ' - [Bluray-1080p][AC3 5.1][x264]-GRP.en.srt', film + ' / 1080p'],
+      [film + ' {tmdb-1} [WEBDL-2160p Proper][HDR10][h265]-GRP.en.srt', film + ' / 2160p'],
+      [film + ' [DVD 576I].en.srt', film + ' / 576i'],
+      [film + ' [4K][x265].en.srt', film + ' / 4K'],
+      [film + ' [UHD Remux].en.srt', film + ' / 4K'],
+      [film + ' [UHD BluRay 1080p][x265].en.srt', film + ' / 1080p'],
+      [film + ' [UHD BluRay 2160p].en.srt', film + ' / 2160p'],
+      [film + ' 2160p [x265].en.srt', film + ' 2160p / en'], // in the name already
+      [film + ' - 2160p.en.srt', film + ' - 2160p.en.srt / en'],
+      [film + ' [AC3 5.1][x264].en.srt', film + ' / en'],
+      ['Film.en.srt', 'Film.en.srt / en'],
+      ['Room 1080 [x264].en.srt', 'Room 1080 / en'],
+    ]) eq(says(file), want, file);
   },
   'a refresh shows its answer, and the keyboard goes to it'() {
     const one = { key: '700.json', subtitle_id: 700, title_id: 7, file: 'Film.en.srt', language: 'en', kind: 'site', score: 30, sure: 'high', at: now, action: 'turn down' };
@@ -166,6 +198,39 @@ const tests = {
     eq(box.textContent.includes(rep.damage), true, 'the sentence');
     p.win.whisperRenderWriteReport({ duration_ms: 180000, chunks: [{ start_ms: 0, end_ms: 180000 }] }, box);
     eq(box.querySelectorAll('.fail').length, 0, 'marks without damage');
+  },
+  'a check by the voice says so, and nothing about timings or colours'() {
+    const p = open('status', '', { whisperStatus: status() }), box = p.doc.createElement('div');
+    const rep = { language: 'en', outcome: 'synced', by_voice: true, fix: { offset_ms: 2500 }, duration_ms: 7200000, heard_ms: 1440000, fit: { other_version: 'why' }, score: { sure: 'none', why: 'why' },
+      windows: [{ start_ms: 0, end_ms: 90000, state: 'voice' }, { start_ms: 90000, end_ms: 180000, state: 'no voice' }, { start_ms: 180000, end_ms: 270000, state: 'lost' }] };
+    p.win.whisperRenderReport(rep, box);
+    eq(box.querySelectorAll('p').map(x => x.textContent).slice(1).join('|'), 'Heard 24 of 120 minutes. Checked by when somebody speaks, because its words can’t be compared with what was heard. ' +
+      'Grey shows the pieces heard, light grey those with too little speech or no answer.', 'under the timeline');
+    eq(box.querySelector('.report-head').textContent, 'Subtitleen · synced · Shift +2.5 s', 'its head');
+    eq(box.querySelectorAll('title').map(x => x.textContent).join('|'), '0:00–1:30: somebody speaks|1:30–3:00: too little speech to count|3:00–4:30: lost', 'the pieces');
+    eq(box.querySelectorAll('.tl-win').map(x => x.className).join(), 'tl-win tl-none,tl-win tl-other,tl-win tl-other', 'their greys');
+  },
+  'a fix by the voice names no colours or numbers of the words'() {
+    const p = open('status', '', { whisperStatus: status() }), box = p.doc.createElement('div');
+    const rep = { outcome: 'synced', timing: 'phrases', fix: { offset_ms: 2500 }, duration_ms: 6000000, heard_ms: 1080000, fit: { other_version: 'why' }, confidence: { usable: 1, agreeing: 1, need_agreeing: 4, need_share: 0.6, fit_after: 0.2, need_fit_after: 0.75, spread_ms: 0 },
+      windows: [{ start_ms: 0, end_ms: 90000, state: 'no match' }] };
+    const says = () => { p.win.whisperRenderReport(rep, box); return box.querySelectorAll('p').map(x => x.textContent).join('|'); };
+    eq(says(), 'Heard 18 of 100 minutes. The fix goes by when somebody speaks, not by the words, so no piece has a colour.', 'no line matched');
+    rep.windows.push({ start_ms: 90000, end_ms: 180000, state: 'measured', err_ms: 200, agrees: true });
+    eq(says().includes('Colours show how far each line still is') && says().includes('Phrase timings:') && !says().includes('sync needs'), true, 'a piece is measured: ' + says());
+  },
+  'a report by words, also an older one, reads as before'() {
+    const p = open('status', '', { whisperStatus: status() }), box = p.doc.createElement('div');
+    const rep = { language: 'en', outcome: 'left alone', timing: 'words', duration_ms: 6000000, heard_ms: 1080000, lines_measured: 100, lines_in_300: 50, lines_in_1000: 90,
+      confidence: { usable: 3, agreeing: 2, need_agreeing: 4, need_share: 0.6, fit_after: 0.5, need_fit_after: 0.75, spread_ms: 40 }, fit: { other_version: 'why' },
+      windows: [{ start_ms: 0, end_ms: 90000, state: 'no match' }, { start_ms: 90000, end_ms: 180000, state: 'language' }] };
+    const says = () => { p.win.whisperRenderReport(rep, box); return box.querySelectorAll('p').map(x => x.textContent).join('|'); };
+    const numbers = '|100 lines measured: 50% within 0.3 s, 90% within 1 s.', legend = ': within 0.3 s, within 1 s, or more; grey where nothing was measured.';
+    eq(says(), 'Heard 18 of 100 minutes. Colours show how far each line is from the audio' + legend + '|2 of 3 usable windows agree (sync needs 4 and 60%) · 50% of matched lines fit (needs 75%) · spread 40 ms' + numbers, 'left alone');
+    eq(box.querySelector('.report-head').textContent, 'Subtitleen · left alone · No fix · word timings', 'its head');
+    eq(box.querySelectorAll('title').map(x => x.textContent).join('|'), '0:00–1:30: no line matched|1:30–3:00: not in the language', 'the pieces');
+    Object.assign(rep, { fix: { offset_ms: 2500 }, fit: { judged: true } });
+    eq(says(), 'Heard 18 of 100 minutes. Colours show how far each line still is from the audio after the fix' + legend + '|2 of 3 usable windows agree (sync needs 4 and 60%) · 50% of matched lines fit the fix (needs 75%) · spread 40 ms' + numbers, 'fixed by the words');
   },
   'a line in Hebrew or Arabic is laid out its own way in a report'() {
     const p = open('status', '', { whisperStatus: status() }), box = p.doc.createElement('div');

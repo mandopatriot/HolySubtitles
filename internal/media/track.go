@@ -31,9 +31,21 @@ var languages = [][3]string{
 	{"zh", "chs", "chs"}, {"zh", "cht", "cht"}, {"zh", "yue", "yue"},
 }
 
+// whisperOnly are the languages Whisper has and HolyArrs's table lacks. Its
+// code for Javanese is jw.
+var whisperOnly = [][3]string{
+	{"am", "amh", "amh"}, {"as", "asm", "asm"}, {"az", "aze", "aze"}, {"ba", "bak", "bak"}, {"be", "bel", "bel"},
+	{"bo", "tib", "bod"}, {"br", "bre", "bre"}, {"fo", "fao", "fao"}, {"gu", "guj", "guj"}, {"ha", "hau", "hau"},
+	{"haw", "haw", "haw"}, {"ht", "hat", "hat"}, {"jw", "jav", "jv"}, {"la", "lat", "lat"}, {"lb", "ltz", "ltz"},
+	{"ln", "lin", "lin"}, {"lo", "lao", "lao"}, {"mg", "mlg", "mlg"}, {"mi", "mao", "mri"}, {"mt", "mlt", "mlt"},
+	{"oc", "oci", "oci"}, {"ps", "pus", "pus"}, {"sa", "san", "san"}, {"sd", "snd", "snd"}, {"sn", "sna", "sna"},
+	{"so", "som", "som"}, {"su", "sun", "sun"}, {"tg", "tgk", "tgk"}, {"tk", "tuk", "tuk"}, {"tt", "tat", "tat"},
+	{"yi", "yid", "yid"}, {"yo", "yor", "yor"},
+}
+
 var baseOfCode = func() map[string]string {
 	m := map[string]string{}
-	for _, l := range languages {
+	for _, l := range slices.Concat(languages, whisperOnly) {
 		m[l[0]], m[l[1]], m[l[2]] = l[0], l[0], l[0]
 	}
 	m["iw"], m["in"] = "he", "id" // old codes
@@ -168,6 +180,36 @@ func DialogueLanguages(tracks []Track) []string {
 		}
 	}
 	return out
+}
+
+// PickVoice picks a dialogue track to hear when somebody speaks, for a
+// subtitle in a language the video has no audio in: one in the language made,
+// the title's own, else the default one's, else the first. As PickAudio does
+// it takes the smallest in that language. lang is what to tell Whisper, "" for
+// a tag nobody knows. ok is false without a dialogue track.
+func PickVoice(tracks []Track, made string) (t Track, lang string, ok bool) {
+	langs := DialogueLanguages(tracks)
+	if lang = BaseLanguage(made); !slices.Contains(langs, lang) {
+		lang = ""
+		for _, t := range tracks {
+			if b := BaseLanguage(t.Language); t.Dialogue() && b != "" && (lang == "" || t.Default) {
+				lang = b
+				if t.Default {
+					break
+				}
+			}
+		}
+	}
+	if lang != "" {
+		ch, err := PickAudio(tracks, lang)
+		return ch.Track, lang, err == nil
+	}
+	for _, x := range tracks {
+		if x.Dialogue() && (!ok || x.Default && !t.Default) {
+			t, ok = x, true
+		}
+	}
+	return t, "", ok
 }
 
 // TaggedDialogueLanguage says whether a dialogue track tagged with lang's

@@ -359,6 +359,9 @@ func TestBuildSRTLineTimes(t *testing.T) {
 	}{
 		{"first word before the phrase", []tSeg{saidSeg(10_000, 12_000, short, 9_200, 11_200)}, "9200 12000"},
 		{"all words before the phrase", []tSeg{saidSeg(15_760, 15_920, "Yep.", 13_900, 14_200)}, "13900 16760"},
+		// Whisper often puts such a phrase at the end of the pause after it: of 16
+		// lines with a word 2 s or more before, the word was right in 15.
+		{"its word four seconds before the phrase", []tSeg{saidSeg(15_760, 15_800, "Look!", 11_700, 12_000)}, "11700 16760"},
 		{"first word after its start", []tSeg{saidSeg(10_000, 12_000, short, 10_300, 11_900)}, "10000 12200"},
 		{"first word alone, seconds before", []tSeg{alone(10_000, 11_000, "Oh, my word.", 7_000, 9_900, 10_900)}, "10000 11200"},
 		{"no word times", []tSeg{seg(10_000, 12_000, short)}, "10000 12000"},

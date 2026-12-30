@@ -1,16 +1,16 @@
 # Resources
 
-The manifest asks HolyArrs for these caps, all within its defaults, so
-installing or updating never asks you to approve them. You can change them
+The plugin runs with HolyArrs's usual limits and asks for none of its own, so
+installing or updating never asks you to approve any. You can change them
 for the plugin on its card under **Add-ons** (the **Plugins** page before
 HolyArrs 1.4.0); yours always win.
 
-| Limit | Set to | HolyArrs's default | Measured peak |
-| --- | --- | --- | --- |
-| Memory | 384 MiB | 512 MiB | 20.4 MiB |
-| CPUs | 1 | 1 | 0.39 of a core |
-| Processes | 64 | 256 | 11 threads |
-| Open files | 256 | 1024 | 10 |
+| Limit | HolyArrs's default | Measured peak |
+| --- | --- | --- |
+| Memory | 512 MiB | 20.4 MiB |
+| CPUs | 1 | 0.39 of a core |
+| Processes | 256 | 11 threads |
+| Open files | 1024 | 10 |
 
 Measured on HolyArrs 1.3.32 with plugin 1.3.1, sampling the plugin's
 process twice a second: a sync with two breaks and a transcription of a

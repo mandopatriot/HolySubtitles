@@ -10,7 +10,7 @@ import (
 
 // A subtitle and Whisper can write the same words with other letters, and
 // then no word of theirs is equal. Both are read one way: accents by
-// tokenList, Serbian by the check itself.
+// plainText, Serbian by the check itself.
 
 // accented holds, for each combining accent, pairs of a letter and that
 // letter with the accent, as one character. Whisper writes one character;
@@ -75,6 +75,40 @@ func latinCues(cues []Cue, lang string) []Cue {
 	}
 	for i := range cues {
 		cues[i].Text = serbianLatin.Replace(cues[i].Text)
+	}
+	return cues
+}
+
+// spacedCues is the lines of a subtitle in lang without a translation into a
+// language written without spaces (Chinese over the English line), when lang
+// is written with them: nobody says it, and its many pairs of characters
+// (tokenList) would hide the words that are said. A line that is nothing else
+// stays, and so do all of them when the others hold few words of their own: a
+// Chinese subtitle with names in it, marked as English, matches nothing.
+func spacedCues(cues []Cue, lang string) []Cue {
+	if unspacedLangs[media.BaseLanguage(lang)] {
+		return cues
+	}
+	rest, lines, words := map[int]string{}, 0, 0
+	for i, c := range cues {
+		if !isUnspaced(c.Text) {
+			continue
+		}
+		text := strings.Map(func(r rune) rune {
+			if unspacedLetter(r) {
+				return ' '
+			}
+			return r
+		}, c.Text)
+		if l := tokenList(text); len(l) > 0 {
+			rest[i], lines, words = text, lines+1, words+len(l)
+		}
+	}
+	if words < 2*lines {
+		return cues
+	}
+	for i, text := range rest {
+		cues[i].Text = strings.Join(strings.Fields(text), " ")
 	}
 	return cues
 }

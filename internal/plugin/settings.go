@@ -36,7 +36,10 @@ type Settings struct {
 	ASRURLBad bool
 	// APIKey is sent with every call to the server (api_key); "" sends
 	// none. It is never logged.
-	APIKey            string
+	APIKey string
+	// LibraryPaths is where the server finds each Library folder, by the
+	// plugin's name for it; nil uploads everything.
+	LibraryPaths      map[string]string
 	ThresholdEpisodes int
 	ThresholdMovies   int // movies scored before HolyArrs 1.4.0
 	ThresholdMovies14 int // movies scored by HolyArrs 1.4.0 and newer
@@ -116,6 +119,8 @@ func readSettings(getenv func(string) string) (Settings, []string) {
 		}
 	}
 	s.APIKey = get("api_key")
+	paths, badPaths := parseLibraryPaths(get("library_paths"))
+	s.LibraryPaths, warn = paths, append(warn, badPaths...)
 	toggle := func(key string, def bool) bool {
 		switch v := strings.ToLower(get(key)); v {
 		case "":

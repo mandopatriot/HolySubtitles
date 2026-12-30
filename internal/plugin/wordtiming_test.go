@@ -57,6 +57,8 @@ func TestDecideWordTiming(t *testing.T) {
 		tr.WordTiming, tr.LeadDone = ptr(kind), done
 		return tr
 	}
+	withLead := func(tr Transcript, done float64) Transcript { tr.LeadDone = ptr(done); return tr }
+	left := func(tr Transcript, sec float64) Transcript { tr.LeadLeft = ptr(sec); return tr }
 	for _, c := range []struct {
 		name string
 		trs  []Transcript
@@ -72,6 +74,10 @@ func TestDecideWordTiming(t *testing.T) {
 		{"word_timing dtw with the marker", []Transcript{withKind(f12a, "dtw", ptr(0.17))}, 0, "dtw by the server's word_timing"},
 		{"word_timing dtw with turbo's marker", []Transcript{withKind(offGrid, "dtw", ptr(0.08))}, 0, "dtw by the server's word_timing"},
 		{"word_timing dtw, correction turned off", []Transcript{withKind(offGrid, "dtw", ptr(0.0))}, wordLeadSec, "dtw by the server's word_timing"},
+		{"what remains is added, on an own setting", []Transcript{left(withKind(offGrid, "dtw", ptr(0.05)), 0.12)}, 0.12, "dtw by the server's word_timing"},
+		{"nothing remains, as medium's words aren't early", []Transcript{left(withKind(offGrid, "dtw", ptr(0.0)), 0)}, 0, "dtw by the server's word_timing"},
+		{"what remains, without word_timing", []Transcript{left(withLead(onGrid, 0), 0.08)}, 0.08, "word_lead_corrected_sec"},
+		{"mixed, what remains", []Transcript{left(withKind(offGrid, "mixed", ptr(0.0)), 0.08)}, 0.08, "dtw segments moved +0.08 s"},
 		{"word_timing align beats the grid", []Transcript{withKind(onGrid, "align", nil)}, alignLeadSec, "align by the server's word_timing"},
 		{"word_timing asr", []Transcript{withKind(onGrid, "asr", nil)}, 0, "asr by"},
 		{"word_timing mixed", []Transcript{withKind(offGrid, "mixed", nil)}, wordLeadSec, "mixed by the server's word_timing"},
@@ -154,6 +160,18 @@ func TestMoveWordsByAnswer(t *testing.T) {
 	done.LeadDone = ptr(0.08)
 	if got := moveWords(done, 0); at(got, 0) != 1 || at(got, 1) != 4 {
 		t.Errorf("mixed with word_lead_corrected_sec: %+v", got.Segments)
+	}
+	// What the server says remains is added to the dtw segments, no more.
+	for _, sec := range []float64{0, 0.09} {
+		rest := done
+		rest.LeadDone, rest.LeadLeft = ptr(0.0), ptr(sec)
+		if got := moveWords(rest, wordLeadSec); !near(at(got, 0), 1+sec) || at(got, 1) != 4 || at(got, 2) != 7 {
+			t.Errorf("mixed, %v s remain: %+v", sec, got.Segments)
+		}
+		rest.WordTiming = ptr("dtw")
+		if got := moveWords(rest, wordLeadSec); !near(at(got, 0), 1+sec) || !near(at(got, 1), 4+sec) {
+			t.Errorf("dtw, %v s remain: %+v", sec, got.Segments)
+		}
 	}
 	// Each answer goes by its own marker, whatever the check decided: one
 	// from a server before its update has none.

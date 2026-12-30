@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"whisper-subtitles/internal/media"
 )
@@ -906,6 +907,14 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 		var heardWins []WindowText
 		var quiet []WindowText // those nobody spoke in
 		var blank []WindowText // those with words, and none of a line's
+		var own []WindowText   // those of them in the film's own language, told none
+		// On a track without a language tag, what the first windows agreed on
+		// isn't told here: a scene in another language stays unheard then,
+		// and no break is placed in it.
+		tell := lang
+		if media.BaseLanguage(t.Language) == "" {
+			tell = ""
+		}
 		for w := a.LastWin; w <= b.FirstWin; w++ {
 			if silent(wins[w]) {
 				quiet = append(quiet, wins[w])
@@ -1070,7 +1079,7 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			}
 			probed[start] = true
 			name := fmt.Sprintf("%s, break %d, probe %d at %s", who, s, probe, srtStamp(start))
-			w := k.window(ctx, name, v, t, start, durMs, lang)
+			w := k.window(ctx, name, v, t, start, durMs, tell)
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -1105,7 +1114,11 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			case noSureSpeech(w) && na+nb+len(other) == 0:
 				k.logf("%s: heard no speech in a language Whisper is sure of (%s %.2f)", name, w.Tr.Language, w.Tr.Probability)
 			default:
-				if na+nb+len(other) == 0 && heardIn(w, subLang) {
+				switch {
+				case na+nb+len(other) > 0 || !heardIn(w, subLang):
+				case tell == "":
+					own = append(own, w)
+				default:
 					blank = append(blank, w)
 				}
 				k.logf("%s: heard %d lines at %+d ms, %d at %+d ms, %d at neither", name, na, a.OffsetMs, nb, b.OffsetMs, len(other))
@@ -1190,10 +1203,23 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 		// the rest are looked at. Noise it can't place in a language is no
 		// such scene, and where a server that says 1 for everything named one,
 		// a second window has to name the same.
-		named := map[string]bool{}
+		//
+		// What the video has more can be in the film's own language, and holds
+		// the lines of the scene at one shift. A window heard there (own) says
+		// nothing about the scene. Next to a scene, its lines count as unsaid
+		// too. So once the others no longer do, or the questions are used up,
+		// the next ones, breakAskOwn more at most, go as far from it as there is.
+		var foreign []WindowText
+		named := map[string]WindowText{}
 		unasked := slices.Clone(blank)
-		for n := 0; n < breakAskMax && lang != "" && len(unasked) > 0 && unsaid(quiet...) < breakUnconfirmedWarn &&
-			unsaid(slices.Concat(quiet, blank)...) >= breakUnconfirmedWarn; n++ {
+		for n, beside := 0, 0; lang != "" && len(unasked) > 0 && unsaid(quiet...) < breakUnconfirmedWarn; n++ {
+			byLines := n < breakAskMax && unsaid(slices.Concat(quiet, blank)...) >= breakUnconfirmedWarn
+			if !byLines {
+				if len(own) == 0 || n >= breakAskMax && beside >= breakAskOwn || unsaid(slices.Concat(quiet, blank, own)...) < breakUnconfirmedWarn {
+					break
+				}
+				beside++
+			}
 			holds := func(w WindowText) (n int) {
 				for _, c := range between {
 					for _, off := range []int64{a.OffsetMs, b.OffsetMs} {
@@ -1204,7 +1230,27 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 				}
 				return n
 			}
-			most := slices.MaxFunc(unasked, func(x, y WindowText) int { return cmp.Compare(holds(x), holds(y)) })
+			// One without a line between them can only name a scene again.
+			if len(named) == 0 && !slices.ContainsFunc(unasked, func(w WindowText) bool { return holds(w) > 0 }) {
+				break
+			}
+			nearest := func(w WindowText, ws []WindowText) int64 {
+				d := int64(math.MaxInt64)
+				for _, x := range ws {
+					d = min(d, max(w.BaseMs-x.BaseMs, x.BaseMs-w.BaseMs))
+				}
+				return d
+			}
+			most := slices.MaxFunc(unasked, func(x, y WindowText) int {
+				if byLines {
+					return cmp.Compare(holds(x), holds(y))
+				}
+				far := cmp.Compare(nearest(x, own), nearest(y, own))
+				if scenes := slices.Collect(maps.Values(named)); len(scenes) > 0 {
+					far = cmp.Compare(nearest(y, scenes), nearest(x, scenes)) // the same scene names it again
+				}
+				return cmp.Or(cmp.Compare(min(holds(x), 1), min(holds(y), 1)), far, cmp.Compare(holds(x), holds(y)))
+			})
 			w, err := k.askOpen(ctx, fmt.Sprintf("%s, break %d", who, s), v, t, most, durMs)
 			if err != nil {
 				return nil, err
@@ -1215,19 +1261,22 @@ func (k *checker) placeBreaks(ctx context.Context, who string, v video, t media.
 			same := func(x WindowText) bool { return x.BaseMs == most.BaseMs }
 			unasked = slices.DeleteFunc(unasked, same)
 			tongue := media.BaseLanguage(w.Tr.Language)
+			_, again := named[tongue]
 			switch {
 			case silent(w):
 				quiet = append(quiet, most)
 				blank = slices.DeleteFunc(blank, same)
-			case heardIn(w, subLang) || noSureSpeech(w):
+			case heardIn(w, subLang):
+				own, blank = append(own, most), slices.DeleteFunc(blank, same)
+			case noSureSpeech(w):
 				blank = slices.DeleteFunc(blank, same)
-			case w.Tr.Probability < 1 || tongue != "" && named[tongue]:
-				quiet, blank, unasked = append(quiet, blank...), nil, nil
+			case w.Tr.Probability < 1 || tongue != "" && again:
+				foreign, quiet, blank, unasked = blank, append(quiet, blank...), nil, nil
 			default:
-				named[tongue] = true
+				named[tongue] = w
 			}
 		}
-		if n := unsaid(quiet...); n >= breakUnconfirmedWarn {
+		if n := unsaid(quiet...) + r.unsaidBeside(between, quiet, foreign, own, a.OffsetMs, b.OffsetMs, durMs); n >= breakUnconfirmedWarn {
 			part = -1 // no fix without this break goes out instead
 			return nil, rule("break %d: nobody was heard saying %d of the lines between %s and %s where they should be said, so nothing tells where the shift changes", s, n,
 				srtStamp(cues[lastSaidA].StartMs), srtStamp(cues[firstSaidB].StartMs))
@@ -1443,6 +1492,10 @@ const breakUnconfirmedWarn = 5
 // language: each is another piece of sound for the server.
 const breakAskMax = 4
 
+// breakAskOwn is how many of them may come on top when some were in the film's
+// own language.
+const breakAskOwn = 2
+
 // unconfirmedBetween counts the lines after last and before first (the last
 // line heard at the earlier shift and the first at the later) that no
 // window heard at either shift, not even loosely (saidA, saidB). The break
@@ -1469,6 +1522,22 @@ func (r FitResult) unsaid(lines []Cue, quiet []WindowText, a, b, durMs int64) (n
 	}
 	for _, c := range lines {
 		if len(tokenList(c.Text)) > 0 && !strings.ContainsAny(c.Text, refNotes) && in(c, a) && in(c, b) {
+			n++
+		}
+	}
+	return n
+}
+
+// unsaidBeside counts the lines unsaid misses: at one shift in a window that
+// heard a scene in another language, at the other in one that heard the
+// film's own (own), but not the line.
+func (r FitResult) unsaidBeside(lines []Cue, quiet, foreign, own []WindowText, a, b, durMs int64) (n int) {
+	if len(foreign) == 0 || len(own) == 0 {
+		return 0
+	}
+	for _, c := range lines {
+		one := []Cue{c}
+		if r.unsaid(one, quiet, a, b, durMs) == 0 && r.unsaid(one, slices.Concat(foreign, own), a, b, durMs) > 0 && r.unsaid(one, own, a, b, durMs) == 0 {
 			n++
 		}
 	}
@@ -1542,11 +1611,16 @@ func beginsAt(words []Word, line cueCand) (float64, bool) {
 	if _, again := leadWord(rest[1:], line.lead); again {
 		return 0, false
 	}
-	var from strings.Builder
+	from := ""
 	for _, w := range rest[:min(len(rest), len(line.toks))] {
-		from.WriteString(w.Word + " ")
+		next := strings.TrimSpace(w.Word)
+		// Characters of a script without spaces are read in pairs (tokenList).
+		if a, _ := utf8.DecodeLastRuneInString(from); !unspacedLetter(a) || !isUnspaced(next) {
+			from += " "
+		}
+		from += next
 	}
-	said := tokens(from.String())
+	said := tokens(from)
 	n, _ := overlap(said, line.toks)
 	return first.Start, 2*n >= len(said)
 }

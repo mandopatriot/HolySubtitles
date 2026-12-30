@@ -56,7 +56,7 @@ func TestManifest(t *testing.T) {
 	if err := dec.Decode(&m); err != nil {
 		t.Fatal(err)
 	}
-	if m.ID != "whisper-subtitles" || m.Name != "HolySubtitles" || m.Licence != "AGPL-3.0" || m.MinAppVersion != "1.3.23" || m.Version != "2.2.1" {
+	if m.ID != "whisper-subtitles" || m.Name != "HolySubtitles" || m.Licence != "AGPL-3.0" || m.MinAppVersion != "1.3.23" || m.Version != "2.3.0" {
 		t.Errorf("id/name/licence/min_app_version/version = %q %q %q %q %q", m.ID, m.Name, m.Licence, m.MinAppVersion, m.Version)
 	}
 	if m.SupportURL != "https://github.com/mandopatriot/HolySubtitles/issues" {
@@ -117,6 +117,7 @@ func TestManifest(t *testing.T) {
 		{"turn_down_misfits", "toggle", strconv.Quote(strconv.FormatBool(defTurnDown))},
 		{"refresh_from_list", "toggle", `"false"`},
 		{"recheck_synced", "toggle", strconv.Quote(strconv.FormatBool(defRecheckSynced))},
+		{"library_paths", "text", `""`},
 	}
 	if len(m.Settings) != len(want) {
 		t.Fatalf("%d settings, want %d", len(m.Settings), len(want))
@@ -170,34 +171,24 @@ func TestManifest(t *testing.T) {
 	}
 }
 
-// The caps the manifest asks for stay within HolyArrs's defaults (512 MiB,
-// 1 CPU, 256 processes, 1024 open files), so they never need the owner's
-// approval, inside the catalog's bounds, and above the plugin's own memory
-// target.
+// TestManifestResources keeps the manifest free of limits of its own: the
+// catalog takes them only with a min_app_version of 1.4.25 or later, and
+// HolyArrs's usual ones (512 MiB, 1 CPU, 256 processes, 1024 open files) are
+// enough. The plugin's own memory target has to stay below the usual cap.
 func TestManifestResources(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(repoRoot, "holyarrs-plugin.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var m struct {
-		Resources map[string]int `json:"resources"`
-	}
+	var m map[string]json.RawMessage
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]int{"memory_mib": 384, "cpus": 1, "processes": 64, "open_files": 256}
-	if !reflect.DeepEqual(m.Resources, want) {
-		t.Errorf("resources = %v, want %v (and update the table in docs/RESOURCES.md)", m.Resources, want)
+	if r, ok := m["resources"]; ok {
+		t.Errorf("the manifest asks for resources %s: the catalog refuses that below min_app_version 1.4.25 (and docs/RESOURCES.md says it asks for none)", r)
 	}
-	defaults := map[string]int{"memory_mib": 512, "cpus": 1, "processes": 256, "open_files": 1024}
-	bounds := map[string][2]int{"memory_mib": {64, 65536}, "cpus": {1, 64}, "processes": {16, 4096}, "open_files": {64, 65536}}
-	for k, v := range m.Resources {
-		if v > defaults[k] || v < bounds[k][0] || v > bounds[k][1] {
-			t.Errorf("resources.%s = %d: above the default %d or outside %v", k, v, defaults[k], bounds[k])
-		}
-	}
-	if m.Resources["memory_mib"] <= memoryTargetMiB {
-		t.Errorf("memory cap %d MiB is not above the runtime target %d MiB", m.Resources["memory_mib"], memoryTargetMiB)
+	if memoryTargetMiB >= 512 {
+		t.Errorf("the memory target of %d MiB isn't below HolyArrs's usual cap of 512 MiB", memoryTargetMiB)
 	}
 }
 

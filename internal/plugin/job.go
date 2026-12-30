@@ -37,7 +37,11 @@ type video interface {
 	Extract(t media.Track, startMs, durMs, maxBytes int64, w io.Writer) (media.Window, error)
 }
 
-type mkvVideo struct{ *media.MKV }
+type mkvVideo struct {
+	*media.MKV
+	path string
+	size int64
+}
 
 func (v mkvVideo) Duration() int64          { return v.DurationMs }
 func (v mkvVideo) AllTracks() []media.Track { return v.Tracks }
@@ -73,7 +77,7 @@ func openVideo(p string) (video, io.Closer, error) {
 		f.Close()
 		return nil, nil, fmt.Errorf("%w: can't read %s: %v", errRule, filepath.Base(p), err)
 	}
-	return mkvVideo{m}, f, nil
+	return mkvVideo{m, p, fi.Size()}, f, nil
 }
 
 // transcriber is the Whisper client as the check uses it.
@@ -95,6 +99,7 @@ type checker struct {
 	open     func(path string) (video, io.Closer, error)
 	// synced, when set, is told of each subtitle row a sync created.
 	synced func(SyncedRow)
+	heard  heardVideos
 }
 
 // readSub reads a subtitle file (at most maxSubBytes) and its SHA-256. One
@@ -128,56 +133,49 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", errRule, err)
 	}
-	if unspaced(cues, c.Language) {
-		return fmt.Errorf("%w: %s is written without spaces between words, so its lines can't be matched to the speech yet", errRule, c.Language)
-	}
-	cues = latinCues(cues, c.Language)
+	cues = spacedCues(latinCues(cues, c.Language), c.Language)
+	state := videoState(loc.Video)
 	v, closer, err := k.open(loc.Video)
 	if err != nil {
 		return err
 	}
 	defer closer.Close()
 	stopWith(ctx, v)
-	ch, err := media.PickAudio(v.AllTracks(), c.Language)
-	if err != nil {
-		// No track in the subtitle's language: nothing is uploaded.
-		return fmt.Errorf("%w: %v", errRule, err)
-	}
+	ch, none := media.PickAudio(v.AllTracks(), c.Language)
 	lang := ""
 	if !ch.Untagged {
 		lang = media.BaseLanguage(ch.Track.Language)
+	}
+	var wins []WindowText
+	if none != nil {
+		if ch.Track, lang, err = k.voiceTrack(ctx, c, v, none); err != nil {
+			return err
+		}
+		// Kept windows without word times would count as lost here, so they
+		// are heard anew.
+		if with, kept := k.heard.of(ctx, loc.Video, state, ch.Track, lang); kept != nil && loseWordless(kept, c.Language) == 0 {
+			ctx, wins = with, kept
+			k.logf("%s: checked by what was heard of this video less than a day ago", c)
+		}
 	}
 	durMs, err := windowDur(ch.Track)
 	if err != nil {
 		return err
 	}
-	wins, err := k.listen(ctx, c.String(), v, ch.Track, lang, durMs)
-	if err != nil {
-		return err
-	}
-	if n := loseWordless(wins, c.Language); n > 0 {
-		k.logf("%s: %d of %d windows came back without word timings; they count as lost", c, n, len(wins))
-	}
-	// How the server timed its words is decided once for the check, from
-	// all its first windows, and applied to every window it hears later;
-	// an answer that names its own word_timing goes by that (moveWords).
-	var trs []Transcript
-	for _, w := range wins {
-		if w.Err == nil && w.Tr.Words {
-			trs = append(trs, w.Tr)
+	if wins == nil {
+		if wins, err = k.listen(ctx, c.String(), v, ch.Track, lang, durMs); err != nil {
+			return err
+		}
+		if n := loseWordless(wins, c.Language); n > 0 {
+			k.logf("%s: %d of %d windows came back without word timings; they count as lost", c, n, len(wins))
+		}
+		ctx = k.timeWords(ctx, c, wins)
+		if err := k.heard.keep(ctx, loc.Video, state, ch.Track, lang, wins); err != nil {
+			k.logf("%s: what was heard couldn't be kept for other subtitles: %v", c, err)
 		}
 	}
-	if len(trs) > 0 {
-		wt := decideWordTiming(trs)
-		if wt.perSegment {
-			k.logf("%s: word timing: %s", c.String(), wt.why)
-		} else {
-			k.logf("%s: word timing: %s; word times moved %+.2f s", c.String(), wt.why, wt.lead)
-		}
-		for i := range wins {
-			wins[i].Tr = moveWords(wins[i].Tr, wt.lead)
-		}
-		ctx = withWordLead(ctx, wt.lead)
+	if lang == "" {
+		lang = agreedLang(wins)
 	}
 	// From here on, every outcome keeps a report of what was heard and
 	// decided (buildReport); runJob saves it with the outcome.
@@ -187,13 +185,30 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		repIG  *integrity
 	)
 	defer func() {
-		rep := buildReport(c, cues, wins, v.Duration(), repFit, repFix, repIG)
+		rep := buildReport(c, cues, slices.Concat(wins, outcomeOf(ctx).others), v.Duration(), repFit, repFix, repIG)
 		rep.SHA256 = fmt.Sprintf("%x", sum)
 		outcomeOf(ctx).Report = rep
 	}()
+	if other := heardOther(wins, c.Language); (none != nil || ch.Untagged) && !c.Forced && !c.Machine && v.Duration() >= media.ShortMs && other != "" {
+		why := whyNoWords(c.Language, v.AllTracks(), ch.Track, other)
+		repIG = &integrity{byVoice: true, OtherVersion: why}
+		say, fix, err := k.voiceAlone(ctx, c, v, ch.Track, lang, durMs, cues, wins, other)
+		if err != nil {
+			return err
+		}
+		why = say + "; " + why
+		repIG.OtherVersion = why
+		if fix != nil {
+			repFix = fix
+			return k.send(ctx, c, loc, &sum, *fix, why)
+		}
+		return fmt.Errorf("%w: %s", errRule, why)
+	}
 	// A subtitle that plainly doesn't fit the speech is not synced: it is
 	// reported, and turned down when the owner asked for that.
-	if !c.Forced {
+	// Text without spaces between words is matched by pairs of characters,
+	// which the integrity check wasn't measured with, so it is only synced.
+	if !c.Forced && !unspaced(cues, c.Language) {
 		var ig integrity
 		if ig, wins, err = k.fits(ctx, c.String(), v, ch.Track, lang, c.Language, durMs, cues, wins); err != nil {
 			return err
@@ -203,7 +218,7 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 			ig = ig.without(integNoMatch)
 		}
 		if ig.has(integNoMatch) {
-			why, err := k.otherVersion(ctx, c, v.AllTracks())
+			why, audio, has, err := k.otherVersion(ctx, c, v.AllTracks())
 			if err != nil {
 				return err
 			}
@@ -211,7 +226,19 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 				ig = ig.without(integNoMatch)
 				ig.OtherVersion = fmt.Sprintf("it doesn't follow the %s audio that was heard; %s", languageName(media.BaseLanguage(c.Language)), why)
 				if len(ig.Flags) == 0 {
-					return fmt.Errorf("%w: %.0f%% of the segments heard match one of its lines, so %s", errRule, 100*ig.Match, ig.OtherVersion)
+					say, fix, err := k.byVoice(ctx, c, v, cues, wins, ig.fit.before, audio, has)
+					if err != nil {
+						return err
+					}
+					why := ig.OtherVersion
+					ig.OtherVersion += "; " + say
+					if fix != nil {
+						repFix = fix
+						return k.send(ctx, c, loc, &sum, *fix, ig.OtherVersion)
+					}
+					// What the voice says comes first: the status page shows
+					// that much of a note, and cuts a long one at its end.
+					return fmt.Errorf("%w: %s; %.0f%% of the segments heard match one of its lines, so %s", errRule, say, 100*ig.Match, why)
 				}
 			}
 		}
@@ -219,6 +246,7 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 			return k.misfit(ctx, c, loc, sum, ig)
 		}
 	}
+	usual := slices.Clone(wins)
 	// A refine that fails keeps the windows already heard for the report. A
 	// machine translation is never synced, so no window is sent to find or
 	// place its breaks.
@@ -245,6 +273,8 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 	if !r.Sync {
 		if why, ok := r.wrongPart(cues, c.Language, wins); ok {
 			r.partOff, r.Reason = true, why
+		} else if odd := r.oddPieces(wins); odd != "" {
+			r.Reason += ", but " + odd // no semicolon: the pages show the part before one
 		}
 		// Too few windows, when lost windows could be why: the language rule
 		// counts only when the lost ones could have made up the shortfall.
@@ -261,13 +291,22 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		if r.TooFew && !c.Machine && repIG != nil && repIG.Judged && repIG.Match < dubLowMatch {
 			// No score by the few lines that match, and the reason. HolyArrs
 			// failing just now costs another try, not a score it shouldn't get.
-			why, err := k.otherVersion(ctx, c, v.AllTracks())
+			why, audio, has, err := k.otherVersion(ctx, c, v.AllTracks())
 			if err != nil {
 				return err
 			}
 			if why != "" {
-				r.Reason += "; " + why
+				say, fix, err := k.byVoice(ctx, c, v, cues, usual, r.before, audio, has)
+				if err != nil {
+					return err
+				}
+				r.Reason = say + "; " + r.Reason + "; " + why
+				why += "; " + say
 				repIG.OtherVersion = fmt.Sprintf("only %.0f%% of the segments heard match one of its lines; %s", 100*repIG.Match, why)
+				if fix != nil {
+					repFix = fix
+					return k.send(ctx, c, loc, &sum, *fix, repIG.OtherVersion)
+				}
 			}
 		}
 		return fmt.Errorf("%w: %s", errRule, r)
@@ -298,13 +337,45 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		}
 	}
 	repFix = &fix
-	if err := k.unchanged(ctx, c, loc, sum); err != nil {
+	return k.send(ctx, c, loc, &sum, fix, r.String())
+}
+
+// timeWords moves the words in wins to when they are said. How the server
+// timed them is decided once for the check, from all its first windows, and
+// applied to every window it hears later, by the context returned; an answer
+// that names its own word_timing goes by that (moveWords).
+func (k *checker) timeWords(ctx context.Context, c Candidate, wins []WindowText) context.Context {
+	var trs []Transcript
+	for _, w := range wins {
+		if w.Err == nil && w.Tr.Words {
+			trs = append(trs, w.Tr)
+		}
+	}
+	if len(trs) == 0 {
+		return ctx
+	}
+	wt := decideWordTiming(trs)
+	if wt.perSegment {
+		k.logf("%s: word timing: %s", c.String(), wt.why)
+	} else {
+		k.logf("%s: word timing: %s; word times moved %+.2f s", c.String(), wt.why, wt.lead)
+	}
+	for i := range wins {
+		wins[i].Tr = moveWords(wins[i].Tr, wt.lead)
+	}
+	return withWordLead(ctx, wt.lead)
+}
+
+// send has HolyArrs sync the subtitle, whose file had the hash in sum when it
+// was read, and puts the new file's there. why is for the log.
+func (k *checker) send(ctx context.Context, c Candidate, loc Located, sum *[32]byte, fix SyncFix, why string) error {
+	if err := k.unchanged(ctx, c, loc, *sum); err != nil {
 		return err
 	}
 	out := outcomeOf(ctx)
 	out.Fix = fix
 	if k.checkOnly {
-		k.logf("%s: check only, would send %s: %s", c, fix, r)
+		k.logf("%s: check only, would send %s: %s", c, fix, why)
 		out.CheckOnly = true
 		return nil
 	}
@@ -318,8 +389,8 @@ func (k *checker) check(ctx context.Context, c Candidate, loc Located) error {
 		return fmt.Errorf("sync %s: %w", fix, err)
 	}
 	out.Synced, out.NowID = true, nr.ID
-	_, sum, _ = readSub(loc.Sub) // the file the report is about from now on
-	k.logf("%s: synced %s, now subtitle %d: %s", c, fix, nr.ID, r)
+	_, *sum, _ = readSub(loc.Sub) // the file the report is about from now on
+	k.logf("%s: synced %s, now subtitle %d: %s", c, fix, nr.ID, why)
 	if k.synced != nil {
 		k.synced(SyncedRow{SubtitleID: nr.ID, TitleID: c.TitleID, FileID: c.FileID, Path: c.SubRel, CreatedAt: nr.CreatedAt})
 	}
@@ -469,12 +540,22 @@ func (k *checker) listen(ctx context.Context, who string, v video, t media.Track
 	if len(starts) == 0 {
 		return nil, fmt.Errorf("%w: the video's duration is unknown", errRule)
 	}
-	wins := make([]WindowText, 0, len(starts))
-	for i, st := range starts {
+	order := make([]int, len(starts))
+	for i := range order {
+		order[i] = i
+	}
+	if lang == "" { // every third one first, so agreedLang goes by the whole film
+		slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(a%3, b%3) })
+	}
+	wins := make([]WindowText, len(starts))
+	for _, i := range order {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		w := k.window(ctx, fmt.Sprintf("%s, window %d of %d", who, i+1, len(starts)), v, t, st, durMs, lang)
+		if lang == "" {
+			lang = agreedLang(wins)
+		}
+		w := k.window(ctx, fmt.Sprintf("%s, window %d of %d", who, i+1, len(starts)), v, t, starts[i], durMs, lang)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -484,7 +565,7 @@ func (k *checker) listen(ctx context.Context, who string, v video, t media.Track
 		if errors.Is(w.Err, errASRKey) {
 			return nil, fmt.Errorf("%w: %w", errCutOff, w.Err) // every other window would get it too
 		}
-		wins = append(wins, w)
+		wins[i] = w
 	}
 	return wins, nil
 }
@@ -496,6 +577,31 @@ func closeLanguages(a, b string) bool {
 	return slices.ContainsFunc([][]string{{"hr", "bs", "sr"}, {"no", "nn"}, {"ms", "id"}, {"hi", "ur"}}, func(l []string) bool {
 		return slices.Contains(l, a) && slices.Contains(l, b)
 	})
+}
+
+// agreedLang is what a track without a language tag speaks, once that is
+// plain: fitMinLangWindows of wins with speech were surely in it, and none named
+// another, sure or not. A server that isn't told looks for the language of every
+// window, which can take longer than writing it down. "" leaves it to the
+// server for the whole check, as in a film in two languages.
+func agreedLang(wins []WindowText) string {
+	lang, n := "", 0
+	for _, w := range wins {
+		if w.Err != nil || silent(w) || w.Tr.Language == "" {
+			continue
+		}
+		l := media.BaseLanguage(w.Tr.Language)
+		if l == "" || lang != "" && l != lang {
+			return ""
+		}
+		if lang = l; w.Tr.Probability >= fitLangProbMin {
+			n++
+		}
+	}
+	if n < fitMinLangWindows {
+		return ""
+	}
+	return lang
 }
 
 // askOpen hears window w again without telling the server a language: told
@@ -533,8 +639,21 @@ func (k *checker) askOpen(ctx context.Context, who string, v video, t media.Trac
 }
 
 // window cuts one window to a file in the data folder, uploads it and
-// removes the file. who names it in the log when it waits for the slot.
+// removes the file, or has the server read it by path (byPath). who names it
+// in the log when it waits for the slot.
 func (k *checker) window(ctx context.Context, who string, v video, t media.Track, startMs, durMs int64, lang string) WindowText {
+	if p := byPath(ctx, who, k.asr, v, t, startMs, durMs); p != nil {
+		var w WindowText
+		if !p.refused(p.ask(func() error {
+			w = k.sendWindow(ctx, who, p.start, func(ctx context.Context) (Transcript, error) { return p.transcribe(ctx, lang, true) })
+			return w.Err
+		})) {
+			if durMs < media.WindowMs {
+				w.cutMs = durMs // a large track is sent in shorter windows
+			}
+			return w
+		}
+	}
 	f, err := newWindowFile(k.dataDir)
 	if err != nil {
 		return WindowText{BaseMs: startMs, Err: err}
@@ -554,9 +673,22 @@ func (k *checker) window(ctx context.Context, who string, v video, t media.Track
 	case win.Capped && win.DurationMs() < minWindowMs:
 		return WindowText{BaseMs: win.BaseMs, Err: fmt.Errorf("only %d ms fit in %d MiB", win.DurationMs(), uploadCapBytes>>20)}
 	}
+	w := k.sendWindow(ctx, who, win.BaseMs, func(ctx context.Context) (Transcript, error) { return k.asr.Transcribe(ctx, f.Name(), lang) })
+	// Heard only in part: too large for one upload, or damaged in it or at
+	// its start.
+	if win.Capped || win.BrokenTo > 0 || win.BaseMs-startMs > 1000 {
+		w.cutMs = win.DurationMs()
+	} else if durMs < media.WindowMs {
+		w.cutMs = durMs // a large track is sent in shorter windows
+	}
+	return w
+}
+
+// sendWindow asks for one window when its turn comes. Its answer counts from baseMs.
+func (k *checker) sendWindow(ctx context.Context, who string, baseMs int64, ask func(context.Context) (Transcript, error)) WindowText {
 	var tr Transcript
 	var waitFrom time.Time
-	err = k.queue.send(ctx, prioSync, func(holder asrPrio, ahead int) {
+	err := k.queue.send(ctx, prioSync, func(holder asrPrio, ahead int) {
 		waitFrom = time.Now()
 		goes := fmt.Sprintf("%d uploads go", ahead)
 		if ahead == 1 {
@@ -569,7 +701,7 @@ func (k *checker) window(ctx context.Context, who string, v video, t media.Track
 			waitFrom = time.Time{}
 		}
 		var err error
-		tr, err = k.asr.Transcribe(withUploadName(ctx, who), f.Name(), lang)
+		tr, err = ask(withUploadName(ctx, who))
 		return err
 	})
 	switch {
@@ -581,13 +713,7 @@ func (k *checker) window(ctx context.Context, who string, v video, t media.Track
 	if lead, ok := wordLeadFrom(ctx); ok && err == nil {
 		tr = moveWords(tr, lead)
 	}
-	w := WindowText{BaseMs: win.BaseMs, Tr: latinHeard(tr), Err: err}
-	// Heard only in part: too large for one upload, or damaged in it or at
-	// its start.
-	if win.Capped || win.BrokenTo > 0 || win.BaseMs-startMs > 1000 {
-		w.cutMs = win.DurationMs()
-	}
-	return w
+	return WindowText{BaseMs: baseMs, Tr: latinHeard(tr), Err: err}
 }
 
 // unchanged checks, just before the sync, that the subtitle is still the one

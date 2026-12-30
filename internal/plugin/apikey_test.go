@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -94,6 +95,10 @@ func TestAPIKeySentToTypedAddress(t *testing.T) {
 	}
 }
 
+// secretNamed is what HolyArrs's log takes for a secret with its value: it
+// hides the word after it.
+var secretNamed = regexp.MustCompile(`(?i)(key|token|password|secret)"?\s*[:=]`)
+
 // Without the key, or with a wrong one, the ready check says what to set,
 // and the key itself is never in the message.
 func TestAPIKeyRefused(t *testing.T) {
@@ -102,11 +107,14 @@ func TestAPIKeyRefused(t *testing.T) {
 	t.Cleanup(srv.Close)
 	for _, key := range []string{"", "wrong-key"} {
 		err := newWhisper(srv.URL).withKey(key).Ready(context.Background())
-		if !errors.Is(err, errASRKey) || !strings.Contains(err.Error(), "the server wants an API key: set Whisper API key") {
+		if !errors.Is(err, errASRKey) || !strings.Contains(err.Error(), "the server wants an API key. Set Whisper API key") {
 			t.Errorf("key %q: %v", key, err)
 		}
 		if key != "" && strings.Contains(err.Error(), key) {
 			t.Errorf("the key is in the message: %v", err)
+		}
+		if secretNamed.MatchString(err.Error()) {
+			t.Errorf("HolyArrs's log would hide a word of it: %v", err)
 		}
 	}
 }
