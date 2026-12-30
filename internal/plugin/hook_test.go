@@ -351,9 +351,10 @@ func TestSiteCrashAtTimeLimit(t *testing.T) {
 	r := newSiteRig(t, 300_000)
 	notes := make(chan string, 1)
 	r.srv.done = func(e makeEntry) { notes <- e.Note }
-	r.srv.jobTimeout = 50 * time.Millisecond
+	// Long enough for a slow machine to reach the crash before the time is up.
+	r.srv.jobTimeout = 2 * time.Second
 	r.av.mu.Lock()
-	r.av.onCall = func(int) error { time.Sleep(200 * time.Millisecond); panic("late") }
+	r.av.onCall = func(int) error { time.Sleep(r.srv.jobTimeout + 200*time.Millisecond); panic("late") }
 	r.av.mu.Unlock()
 	r.hook.answer(r.hook.push("make", r.req))
 	if n := <-notes; n != errCrashed.Error() {
