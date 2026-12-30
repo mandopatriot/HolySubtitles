@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   # The plugin package's tests take longer with -race than one runner should
-  # need, so each part runs every sixth of them, by their order in the code.
+  # need, so each part runs every twelfth of them, by their order in the code.
   part:
     name: test part ${{ matrix.part }}
     runs-on: ubuntu-latest
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5]
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,7 +35,7 @@ jobs:
         env:
           CGO_ENABLED: "1"
           PART: ${{ matrix.part }}
-          PARTS: 6
+          PARTS: 12
         run: |
           set -euo pipefail
           go test -race -c -o "$RUNNER_TEMP/plugin.test" ./internal/plugin
