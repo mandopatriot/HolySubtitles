@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -162,14 +163,59 @@ func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
 		ans.State, ans.Text = "refused", fmt.Sprintf("Nothing to refresh: only subtitles the plugin is sure score under %d are, and only ones from a site or written from the audio.", refreshActBelow)
 		return ans
 	}
+	// Those their own report rules out go last: each still costs a question,
+	// as HolyArrs may not have it any more, but none keeps the time from one
+	// that can be refreshed.
+	out := map[string]error{}
+	for _, e := range todo {
+		if _, _, err := a.byReport(e); err != nil {
+			out[e.Key] = err
+		}
+	}
+	slices.SortStableFunc(todo, func(x, y indexEntry) int {
+		if (out[x.Key] == nil) == (out[y.Key] == nil) {
+			return 0
+		} else if out[x.Key] == nil {
+			return -1
+		}
+		return 1
+	})
 	var lines []string
 	done, failed, refused, gone, tried, more := 0, 0, 0, 0, 0, 0
+	refuse := func(e indexEntry, err error) {
+		if refused++; refused <= refreshPerRun {
+			lines = append(lines, fmt.Sprintf("%s: %v.", e.File, err))
+		} else {
+			more++
+		}
+	}
+	// HolyArrs answers for a whole title, and noteGone notes what is gone of it.
+	isGone := func(e indexEntry) bool {
+		now, ok := a.reports.entry(e.Key)
+		return ok && now.Gone
+	}
 	for i, e := range todo {
 		if tried == n {
 			break
 		}
+		if key == "all" && isGone(e) {
+			gone++
+			continue
+		}
 		if i > 0 && a.clock().Sub(now) >= refreshStart {
-			waiting := min(len(todo)-i, n-tried)
+			waiting := 0
+			for _, e := range todo[i:] {
+				if isGone(e) {
+					gone++
+				} else if err := out[e.Key]; err != nil {
+					refuse(e, err)
+				} else if waiting < n-tried {
+					waiting++
+				}
+			}
+			if waiting == 0 {
+				break
+			}
 			rest := fmt.Sprintf("%d more weren't started; press again for them.", waiting)
 			if waiting == 1 {
 				rest = "1 more wasn't started; press again for it."
@@ -185,11 +231,7 @@ func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
 			continue
 		}
 		if errors.Is(err, errRefreshRefused) && key == "all" {
-			if refused++; refused <= refreshPerRun {
-				lines = append(lines, fmt.Sprintf("%s: %v.", e.File, err))
-			} else {
-				more++
-			}
+			refuse(e, err)
 			continue
 		}
 		tried++
@@ -235,6 +277,9 @@ var errRefreshRefused = errors.New("left as it is")
 // errRefreshGone: HolyArrs doesn't have the subtitle any more.
 var errRefreshGone = fmt.Errorf("%w: it was replaced or removed since its check", errRefreshRefused)
 
+// errRefreshShared: a turn-down would take the file from every video that has it.
+var errRefreshShared = fmt.Errorf("%w: another video has the same subtitle file, and it may fit that one", errRefreshRefused)
+
 // refreshOne turns down, or writes again, the subtitle of e, after
 // checking with HolyArrs that it is still the one checked.
 func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
@@ -268,15 +313,16 @@ func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 	if err := a.asChecked(e, files, video, row); err != nil {
 		return "", err
 	}
+	loc, _ := locateIn(a.folders, files, video, *row.RelativePath) // asChecked found it
+	shared := len(sharing(a.folders, loc.Folder, files, *row)) > 0
 	why := fmt.Sprintf("fit score %d of 100 (%s), from the status page's refresh list", e.Score, e.Why)
 	switch e.action() {
 	case "turn down":
 		if row.Forced || row.Origin != "fetched" || row.SiteKey == nil || *row.SiteKey == "" || row.Made != nil {
 			return "", fmt.Errorf("%w: only a subtitle HolyArrs fetched from a site on its own, made by a person, is turned down", errRefreshRefused)
 		}
-		loc, _ := locateIn(a.folders, files, video, *row.RelativePath) // asChecked found it
-		if len(sharing(a.folders, loc.Folder, files, *row)) > 0 {
-			return "", fmt.Errorf("%w: another video has the same subtitle file, and it may fit that one", errRefreshRefused)
+		if shared {
+			return "", errRefreshShared
 		}
 		if a.set.CheckOnly {
 			return fmt.Sprintf("Check only: would turn down %s (%s), so HolyArrs looks for another.", e.File, e.Language), nil
@@ -293,6 +339,9 @@ func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 		// This plugin never syncs what it wrote: someone else did.
 		if row.Origin != "fetched" || len(row.Sync) > 0 {
 			return "", fmt.Errorf("%w: a person chose it or changed its timing", errRefreshRefused)
+		}
+		if shared {
+			return "", errRefreshShared
 		}
 		k, err := parseKey(*row.SiteKey)
 		if err != nil {
@@ -337,42 +386,53 @@ func (a *app) refreshOne(ctx context.Context, e indexEntry) (string, error) {
 	return "", fmt.Errorf("%w: only subtitles from a site or written from the audio are refreshed", errRefreshRefused)
 }
 
-// asChecked refuses unless the file of row, and its video, are still the ones
-// e's report is about, and when the report is of one that nothing turns down.
-// A person may have repaired it or put another in its place, which keeps its
-// row, and HolyArrs gives an id out again after a restore. A written one is
-// only replaced by one made from the video as it is now, so another video is
-// no reason there.
-func (a *app) asChecked(e indexEntry, files []FileView, video string, row *SubRow) error {
-	want, seen := "", fileStamp{}
+// byReport is what e's report says its files held, or why it alone rules out
+// that anything is done. It asks nobody.
+func (a *app) byReport(e indexEntry) (want string, seen fileStamp, err error) {
 	if e.Kind == "written" {
 		if rep, ok := a.reports.getWrite(e.FileID, e.Language); ok {
 			want = rep.SHA256
 		}
-	} else if rep, ok := a.reports.get(e.SubtitleID); ok {
+		return want, seen, nil
+	}
+	if rep, ok := a.reports.get(e.SubtitleID); ok {
 		if rep.At != e.At || rep.Outcome != e.Outcome {
-			return fmt.Errorf("%w: it was checked again just now", errRefreshRefused)
+			return "", seen, fmt.Errorf("%w: it was checked again just now", errRefreshRefused)
 		}
 		if rep.MaybeSpeed != "" {
-			return fmt.Errorf("%w: it may run at another speed than the video", errRefreshRefused)
+			return "", seen, fmt.Errorf("%w: it may run at another speed than the video", errRefreshRefused)
 		}
 		if rep.Unsent != nil && rep.Unsent.Why == unsentShared {
-			return fmt.Errorf("%w: it only needed a sync, which wasn't made as another video had the same subtitle file. Once each has its own, check it again", errRefreshRefused)
+			return "", seen, fmt.Errorf("%w: it only needed a sync, which wasn't made as another video had the same subtitle file. Once each has its own, check it again", errRefreshRefused)
 		}
 		if rep.Kept { // the same check made again hears the video (heardUse)
-			return fmt.Errorf("%w: it was checked by what was heard of its video earlier. Check it again first, then the video is heard anew", errRefreshRefused)
+			return "", seen, fmt.Errorf("%w: it was checked by what was heard of its video earlier. Check it again first, then the video is heard anew", errRefreshRefused)
 		}
 		if rep.Rules > 0 && rep.Video == (fileStamp{}) {
-			return fmt.Errorf("%w: its video's size and time couldn't be read when it was checked, so the video may have changed since. Check it again first", errRefreshRefused)
+			return "", seen, fmt.Errorf("%w: its video's size and time couldn't be read when it was checked, so the video may have changed since. Check it again first", errRefreshRefused)
 		}
 		want, seen = rep.SHA256, rep.Video
 	}
-	if e.Kind != "written" && (want == "" || seen == (fileStamp{})) {
-		return fmt.Errorf("%w: it was checked by an earlier version, which didn't note what the files held, so they may have changed since. Check it again first", errRefreshRefused)
+	if want == "" || seen == (fileStamp{}) {
+		return "", seen, fmt.Errorf("%w: it was checked by an earlier version, which didn't note what the files held, so they may have changed since. Check it again first", errRefreshRefused)
+	}
+	return want, seen, nil
+}
+
+// asChecked refuses unless the file of row, and its video, are still the ones
+// e's report is about, and when the report is of one that nothing turns down.
+// A person may have repaired it or put another in its place, which keeps its
+// row, and HolyArrs gives an id out again after a restore. A written one is
+// only replaced by one made from the video as it is now, so a changed video
+// is no reason there.
+func (a *app) asChecked(e indexEntry, files []FileView, video string, row *SubRow) error {
+	want, seen, err := a.byReport(e)
+	if err != nil {
+		return err
 	}
 	var loc Located
 	var sum [32]byte
-	err := errors.New("HolyArrs gives no path")
+	err = errors.New("HolyArrs gives no path")
 	if row.RelativePath != nil {
 		loc, err = locateIn(a.folders, files, video, *row.RelativePath)
 	}
@@ -384,12 +444,12 @@ func (a *app) asChecked(e indexEntry, files []FileView, video string, row *SubRo
 		return fmt.Errorf("%w: its file can't be read, so it may have changed since its check", errRefreshRefused)
 	}
 	same := fmt.Sprintf("%x", sum) == want
-	if fi, err := os.Stat(loc.Sub); want == "" && err == nil {
-		// A written subtitle is never checked again, so for one from an
-		// earlier version the file's time decides: HolyArrs saved it at most
-		// a few hours before the report got its ids.
-		age := time.Unix(e.At, 0).Sub(fi.ModTime())
-		same = age > -time.Minute && age < 24*time.Hour
+	if want == "" || want == "not known" { // the second from 2.2.1 to 2.4.0
+		// A written subtitle that is never checked again, and whose file wasn't
+		// noted as HolyArrs saved it: unless the file has the time of that
+		// save, a person may have repaired it.
+		fi, err := os.Stat(loc.Sub)
+		same = err == nil && row.SavedAt != nil && row.SavedAt.Sub(fi.ModTime()).Abs() < time.Minute
 	}
 	if !same {
 		return fmt.Errorf("%w: its file changed since its check", errRefreshRefused)

@@ -910,13 +910,13 @@ func TestLibraryOlderServerAtWork(t *testing.T) {
 	if w := r.window(t, 0, 90_000); w.Err != nil {
 		t.Fatal(w.Err)
 	}
-	r.w.HTTP = &http.Client{Timeout: 100 * time.Millisecond}
+	r.w.HTTP = &http.Client{Timeout: 500 * time.Millisecond}
 	r.w.busyMax = 5 * time.Second
 	r.s.set(func() {
 		r.s.status = `{"tasks":[{"filename":"Film #1.mkv","status":"active","video_duration":7200}],"history":[]}`
 		r.s.refuse = func(http.ResponseWriter, int) bool {
 			r.s.mu.Unlock() // it answers GET /status meanwhile
-			time.Sleep(200 * time.Millisecond)
+			time.Sleep(800 * time.Millisecond)
 			r.s.mu.Lock()
 			return true
 		}

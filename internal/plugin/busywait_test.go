@@ -251,9 +251,10 @@ func ms2(from, to int) [2]time.Duration {
 // does and sends the upload again at once, until the film is done, with a log
 // line each time naming it by name and length.
 func TestUploadWaitsWhileServerBusy(t *testing.T) {
-	srv := &busyServer{answerAfter: 10 * time.Millisecond, cutAfter: 180 * time.Millisecond, films: [][2]time.Duration{ms2(0, 250)}}
+	srv := &busyServer{answerAfter: 10 * time.Millisecond, cutAfter: 720 * time.Millisecond, films: [][2]time.Duration{ms2(0, 1000)}}
 	srv.status = srv.listed
 	w, logs, mu := busyWhisper(t, srv, 5*time.Second)
+	w.HTTP.Timeout = 400 * time.Millisecond
 	tr, err := w.Transcribe(withUploadName(context.Background(), "window at 01:33:00"), windowFile(t, []byte("mka")), "en")
 	if err != nil || len(tr.Segments) != 1 {
 		t.Fatalf("%v, %+v", err, tr)
@@ -415,7 +416,7 @@ func TestDetectLanguageDoesNotWait(t *testing.T) {
 	}))
 	t.Cleanup(hs.Close)
 	w := newWhisper(hs.URL)
-	w.detectLimit = 100 * time.Millisecond
+	w.detectLimit = 500 * time.Millisecond
 	start := time.Now()
 	_, _, err := w.DetectLanguage(context.Background(), windowFile(t, []byte("mka")))
 	if !errors.Is(err, errASRQueued) || time.Since(start) > 2*time.Second || srv.statusCalls.Load() != 1 || srv.uploads != 1 {

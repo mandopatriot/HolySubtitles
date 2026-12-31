@@ -95,9 +95,9 @@ type wordTiming struct {
 //     value is never kept (parseTranscript), so the steps below decide.
 //     Answers that send it are left out of the steps below when others
 //     don't.
-//  2. word_lead_corrected_sec alone means DTW words (only DTW servers send
-//     it), moved by dtwLead. Its corrected times sit off the grid, so this
-//     comes before the grid.
+//  2. word_lead_remaining_sec or word_lead_corrected_sec alone means DTW
+//     words (only DTW servers send them), moved by dtwLead. Corrected
+//     times sit off the grid, so this comes before the grid.
 //  3. Otherwise the word times say. A word carrying WhisperX's score is
 //     aligned. Parakeet's times move in 80 ms steps (asrStepSec), so gaps
 //     between them mostly fall on it. DTW times fall on Whisper's 20 ms
@@ -126,7 +126,7 @@ func decideWordTiming(trs []Transcript) wordTiming {
 	}
 	var done Transcript // the first answer that says what became of the lead
 	for _, tr := range trs {
-		if tr.LeadDone != nil {
+		if tr.LeadDone != nil || tr.LeadLeft != nil {
 			done = tr
 			break
 		}
@@ -143,6 +143,9 @@ func decideWordTiming(trs []Transcript) wordTiming {
 			return wordTiming{lead: alignLeadSec, why: "align by the server's word_timing", sure: true}
 		}
 		return wordTiming{why: fmt.Sprintf("%s by the server's word_timing", *first), sure: true}
+	}
+	if done.LeadDone == nil && done.LeadLeft != nil {
+		return dtw(done, fmt.Sprintf("dtw by the server's word_lead_remaining_sec (%.2f s still to add)", *done.LeadLeft))
 	}
 	if done.LeadDone != nil {
 		return dtw(done, fmt.Sprintf("dtw by the server's word_lead_corrected_sec (%.2f s already added)", *done.LeadDone))

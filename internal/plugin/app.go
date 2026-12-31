@@ -956,20 +956,11 @@ func (a *app) referenceWritten(files []FileView, j Job) {
 		// The ids the refresh list needs to write it again, saved now
 		// whatever the reference checks do.
 		if rep.SubtitleID != written.ID || rep.TitleID != j.TitleID {
-			wrote := time.Unix(rep.At, 0)
 			rep.SubtitleID, rep.TitleID, rep.SHA256 = written.ID, j.TitleID, ""
-			if j.EventID == 0 {
-				rep.SHA256 = "not known" // never a file's
-			}
-			if loc, err := locateIn(a.folders, files, f.RelativePath, *written.RelativePath); err == nil {
-				// Its event comes as HolyArrs saves it. Without one, a file
-				// from a day later may be one a person repaired.
-				ours := j.EventID != 0
-				if fi, err := os.Stat(loc.Sub); err == nil && !ours {
-					age := fi.ModTime().Sub(wrote)
-					ours = age > -time.Minute && age < 24*time.Hour
-				}
-				if _, sum, err := readSub(loc.Sub); err == nil && ours {
+			// Its event comes as HolyArrs saves it. Without one, the file may
+			// be one a person repaired, so asChecked goes by its time.
+			if loc, err := locateIn(a.folders, files, f.RelativePath, *written.RelativePath); err == nil && j.EventID != 0 {
+				if _, sum, err := readSub(loc.Sub); err == nil {
 					rep.SHA256 = fmt.Sprintf("%x", sum)
 				}
 			}

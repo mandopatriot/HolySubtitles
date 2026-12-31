@@ -229,6 +229,43 @@ func TestReportStore(t *testing.T) {
 	}
 }
 
+// When a check's report can't be saved, the subtitle's earlier one goes: the
+// status page would show it as the new check's. In a folder that's read only its
+// file stays, but no link leads there. Another subtitle's report isn't touched.
+func TestReportNotSaved(t *testing.T) {
+	for _, readOnly := range []bool{false, true} {
+		if readOnly && os.Geteuid() == 0 {
+			t.Skip("root writes to a folder that's read only")
+		}
+		s := newReportStore(t.TempDir(), t.Logf)
+		s.put(&syncReport{SubtitleID: 7, Outcome: "synced"})
+		s.put(&syncReport{SubtitleID: 8, Outcome: "synced"})
+		next := &syncReport{SubtitleID: 7, Outcome: "left alone"}
+		if readOnly {
+			if err := os.Chmod(s.dir, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			defer os.Chmod(s.dir, 0o700)
+		} else {
+			next.Fit = &reportFit{Match: math.NaN()} // no JSON holds it, so it isn't saved
+		}
+		s.put(next)
+		if s.has(7) || !s.has(8) {
+			t.Errorf("read only %v: the page links 7 %v, 8 %v", readOnly, s.has(7), s.has(8))
+		}
+		if _, ok := s.get(7); ok != readOnly {
+			t.Errorf("read only %v: the earlier report is there: %v", readOnly, ok)
+		}
+		if err := os.Chmod(s.dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		s.put(&syncReport{SubtitleID: 7, Outcome: "left alone"})
+		if rep, ok := s.get(7); !ok || rep.Outcome != "left alone" || !s.has(7) {
+			t.Errorf("read only %v, saved again: %+v %v", readOnly, rep, ok)
+		}
+	}
+}
+
 // Many checks push out no report of a written subtitle, nor the other way round.
 func TestReportGroups(t *testing.T) {
 	s := newReportStore(t.TempDir(), t.Logf)

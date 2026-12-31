@@ -240,7 +240,7 @@ type Transcript struct {
 	WordTiming *string  `json:",omitempty"`
 	LeadDone   *float64 `json:",omitempty"`
 	// LeadLeft is how early DTW words still run by the server's own account
-	// (word_lead_remaining_sec, from HolyWhisper 2.3 on); nil when not sent.
+	// (word_lead_remaining_sec, from a later HolyWhisper on); nil when not sent.
 	LeadLeft *float64 `json:",omitempty"`
 	// Subgen marks an answer in subgen's shape (subgenShape). Its phrase
 	// times are closer to the speech than other servers' phrases, so sync

@@ -418,6 +418,7 @@ func (s *reportStore) put(rep *syncReport) {
 		if s.logf != nil {
 			s.logf("saving the report of subtitle %d: %v", rep.SubtitleID, err)
 		}
+		s.dropLocked(name) // the page would show it as this check's
 		return
 	}
 	s.indexLocked(name, syncEntryOf(name, rep))
@@ -431,9 +432,15 @@ func (s *reportStore) remove(id int64) {
 		name := strconv.FormatInt(id, 10) + ".json"
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		_ = os.Remove(filepath.Join(s.dir, name))
-		s.indexLocked(name, nil) // also when the file was already gone
+		s.dropLocked(name)
 	}
+}
+
+// dropLocked removes the report named name. The index loses it also when the
+// file was already gone or can't be deleted. The caller holds s.mu.
+func (s *reportStore) dropLocked(name string) {
+	_ = os.Remove(filepath.Join(s.dir, name))
+	s.indexLocked(name, nil)
 }
 
 // get reads the report of subtitle id; false when there is none.
@@ -496,8 +503,9 @@ func reportGroup(name string) string {
 }
 
 // prune removes all but the newest reportsKeep reports of each group, by save
-// time, and says which. The caller holds s.mu.
-func (s *reportStore) prune() []string {
+// time, and says which, with the key of a written subtitle. The caller holds
+// s.mu.
+func (s *reportStore) prune() map[string]string {
 	ents, err := os.ReadDir(s.dir)
 	if err != nil || len(ents) <= reportsKeep {
 		return nil
@@ -516,12 +524,20 @@ func (s *reportStore) prune() []string {
 		}
 	}
 	sort.Slice(fs, func(i, j int) bool { return fs[i].mod.After(fs[j].mod) })
-	var gone []string
-	kept := map[string]int{}
+	gone, kept := map[string]string{}, map[string]int{}
 	for _, x := range fs {
 		g := reportGroup(x.name)
-		if kept[g]++; kept[g] > reportsKeep && os.Remove(filepath.Join(s.dir, x.name)) == nil {
-			gone = append(gone, x.name)
+		if kept[g]++; kept[g] <= reportsKeep {
+			continue
+		}
+		key := ""
+		if id, lang, ok := parseWriteName(x.name); ok && g == "written" {
+			if rep, ok := s.getWrite(id, lang); ok {
+				key = rep.Key
+			}
+		}
+		if os.Remove(filepath.Join(s.dir, x.name)) == nil {
+			gone[x.name] = key
 		}
 	}
 	return gone

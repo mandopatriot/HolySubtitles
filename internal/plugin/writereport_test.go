@@ -277,7 +277,7 @@ func TestRunJobReferencesWritten(t *testing.T) {
 		{ID: 3, Language: "nl", Place: "beside", State: "present", RelativePath: str("Tin Harbor (2016)/Tin Harbor (2016).nl.srt")},
 		{ID: 4, Language: "fr", Place: "beside", State: "present", RelativePath: str("Tin Harbor (2016)/Tin Harbor (2016).fr.srt"), Made: &made},
 	}}}
-	j := Job{TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).fr.srt", Kind: "movie"}
+	j := Job{EventID: 5120, TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).fr.srt", Kind: "movie"}
 	a.referenceWritten(files, j)
 	rep, ok := a.reports.getWrite(311, "fr")
 	if !ok || rep.Ref == nil || rep.Ref.Language != "nl" || rep.Ref.File != "Tin Harbor (2016).nl.srt" || rep.Ref.RunOns != 3 {
@@ -326,5 +326,60 @@ func TestBuildSRTLinesUsableWords(t *testing.T) {
 	}
 	if rep := buildWriteReport(makeReq{FileID: 1, Language: "en"}, lines, nil, 60_000); rep.Counts["run-on"] != 0 || rep.Counts["stretched"] != 0 {
 		t.Errorf("stray words counted: %v", rep.Counts)
+	}
+}
+
+// The track a subtitle was written from is known after its report made room for
+// newer ones, also after a restart and an update that works the index out again:
+// a turned-down one would else be offered anew, from the surround track.
+func TestWroteOutlivesItsReport(t *testing.T) {
+	dir := t.TempDir()
+	s := newReportStore(dir, t.Logf)
+	k := offerKey{Track: 1, Lang: "en", Size: 1000, MTime: 1_700_000_000, Gen: 2}
+	s.putWrite(&writeReport{FileID: 5, Language: "en", File: "a.mkv", Key: k.String()})
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(s.dir, "w5-en.json"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	for i := range reportsKeep {
+		if err := os.WriteFile(filepath.Join(s.dir, fmt.Sprintf("w%d-en.json", 1000+i)), []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.putWrite(&writeReport{FileID: 6, Language: "en", File: "b.mkv"})
+	if _, ok := s.getWrite(5, "en"); ok {
+		t.Fatal("its report is still there")
+	}
+	index := filepath.Join(dir, reportIndexName)
+	for _, when := range []string{"at once", "after a restart", "after an update"} {
+		if when == "after an update" {
+			b, err := os.ReadFile(index)
+			if err != nil {
+				t.Fatal(err)
+			}
+			older := strings.Replace(string(b), fmt.Sprintf(`"version":%d,"schema"`, scoreVersion), `"version":1,"schema"`, 1)
+			if older == string(b) {
+				t.Fatal("no version in the index")
+			}
+			if err := os.WriteFile(index, []byte(older), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if when != "at once" {
+			s = newReportStore(dir, t.Logf)
+		}
+		if got, ok := s.wrote(5, "en"); !ok || got != k {
+			t.Errorf("%s: %+v %v, want %+v", when, got, ok, k)
+		}
+		if _, ok := s.wrote(5, "de"); ok {
+			t.Errorf("%s: one never written", when)
+		}
+	}
+	// Written again, its report counts.
+	next := k
+	next.Track = 2
+	s.putWrite(&writeReport{FileID: 5, Language: "en", File: "a.mkv", Key: next.String()})
+	if got, _ := s.wrote(5, "en"); got != next || len(s.loadIndex().Keys) != 0 {
+		t.Errorf("written again: %+v, kept %v", got, s.loadIndex().Keys)
 	}
 }

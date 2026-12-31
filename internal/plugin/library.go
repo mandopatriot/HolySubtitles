@@ -36,7 +36,7 @@ const (
 	// server can read one window of a file.
 	featurePathWindow = "path_window"
 	// featureCentre is there when the server listens to a surround track's
-	// centre channel alone (HolyWhisper from 2.3 on, unless it's turned off).
+	// centre channel alone (a later HolyWhisper, unless it's turned off).
 	featureCentre = "center_channel"
 	// centreWait is how long a search waits for that.
 	centreWait = 3 * time.Second

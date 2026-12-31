@@ -247,6 +247,9 @@ func (k *checker) checkBy(ctx context.Context, c Candidate, loc Located, mayKept
 			}
 			repFix = nil
 		}
+		if err != nil { // no fix was sent, so it is measured as it is
+			repFix = nil
+		}
 		rep := buildReport(c, cues, slices.Concat(wins, outcomeOf(ctx).others), v.Duration(), repFit, repFix, repIG)
 		rep.SHA256, rep.Folder = fmt.Sprintf("%x", sum), loc.Folder
 		rep.MaybeSpeed, rep.Kept, rep.Unsent = outcomeOf(ctx).maybeSpeed, outcomeOf(ctx).kept, held

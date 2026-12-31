@@ -323,7 +323,7 @@ func TestRunJobTimeoutRetries(t *testing.T) {
 	}
 	dir := t.TempDir()
 	a, log := testApp(t, readySettings(), dir)
-	a.jobTimeout = 50 * time.Millisecond
+	a.jobTimeout = time.Second // the title has to be read within it, on a slow machine too
 	a.retryWaits = []time.Duration{150 * time.Millisecond, 300 * time.Millisecond}
 	var mu sync.Mutex
 	var at []time.Time
@@ -343,7 +343,7 @@ func TestRunJobTimeoutRetries(t *testing.T) {
 	}
 	l := log.String()
 	for _, want := range []string{
-		"event 5120, title 42, file 311, Tin Harbor (2016)/Tin Harbor (2016).en.srt: stopped at the time limit of 50ms",
+		"event 5120, title 42, file 311, Tin Harbor (2016)/Tin Harbor (2016).en.srt: stopped at the time limit of 1s",
 		"event 5120, title 42, file 311, Tin Harbor (2016)/Tin Harbor (2016).en.srt, retry 1 of 2: tried again in 150ms",
 		"retry 1 of 2: stopped at the time limit",
 		"retry 2 of 2: tried again in 300ms",
@@ -365,11 +365,11 @@ func TestRunJobTimeoutRetries(t *testing.T) {
 // the rest of its time. The limit still ends it after that.
 func TestRunJobClockStopsWhileAway(t *testing.T) {
 	a, log := testApp(t, readySettings(), t.TempDir())
-	a.jobTimeout = 300 * time.Millisecond
+	const limit, away = time.Second, 1500 * time.Millisecond
+	a.jobTimeout = limit
 	a.retryWaits = []time.Duration{time.Hour, time.Hour}
 	d := &downServer{}
 	q := downQueue(d, log)
-	const away = 900 * time.Millisecond
 	time.AfterFunc(away, func() { d.up.Store(true) })
 	started := time.Now()
 	sent := make(chan error, 1)
@@ -387,14 +387,19 @@ func TestRunJobClockStopsWhileAway(t *testing.T) {
 	}
 	stop := startApp(t, a, movieLine)
 	defer stop()
-	if err := <-sent; err != nil {
-		t.Fatalf("the upload after the outage: %v\n%s", err, log)
+	select {
+	case err := <-sent:
+		if err != nil {
+			t.Fatalf("the upload after the outage: %v\n%s", err, log)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("no upload\n%s", log)
 	}
-	if after := <-ended; after < away+200*time.Millisecond || after > away+2*time.Second {
-		t.Errorf("stopped after %s, want its 300 ms on top of the %s the server was away\n%s", after, away, log)
+	if after := <-ended; after < away+limit/2 || after > away+limit+2*time.Second {
+		t.Errorf("stopped after %s, want its %s on top of the %s the server was away\n%s", after, limit, away, log)
 	}
-	waitFor(t, "the time limit to be logged", func() bool { return strings.Contains(log.String(), "stopped at the time limit of 300ms") })
-	if n := strings.Count(log.String(), "stopped at the time limit of 300ms"); n != 1 {
+	waitFor(t, "the time limit to be logged", func() bool { return strings.Contains(log.String(), "stopped at the time limit of 1s") })
+	if n := strings.Count(log.String(), "stopped at the time limit of 1s"); n != 1 {
 		t.Errorf("stopped %d times, want once\n%s", n, log)
 	}
 }
@@ -707,7 +712,7 @@ func TestCrashDropsOneJob(t *testing.T) {
 func TestCrashAtTimeLimit(t *testing.T) {
 	a, _ := testApp(t, readySettings(), t.TempDir())
 	a.check = func(ctx context.Context, _ Candidate, _ Located) error { <-ctx.Done(); panic("late") }
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	retry := a.runJob(ctx, Job{EventID: 5120, TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).en.srt"})
 	if s, _ := a.status.recent(); len(retry) != 0 || len(s) != 1 || !strings.Contains(s[0].Note, "dropped after a crash") {

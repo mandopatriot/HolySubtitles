@@ -2,12 +2,16 @@ package plugin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -450,5 +454,41 @@ func TestHeardNoAudioKept(t *testing.T) {
 	r.k.checkOnly = false
 	if out, n := r.checked(t); n != 0 || !reflect.DeepEqual(out.Report, asKept(fresh.Report)) {
 		t.Errorf("%d pieces; the report is\n%+v, want\n%+v", n, out.Report, fresh.Report)
+	}
+}
+
+// Checks of one video that end at the same moment all leave their note.
+func TestHeardNotesTogether(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "Film.mkv")
+	touch(t, path)
+	hs, track, state := heardVideos{dir, "http://whisper"}, media.Track{Number: 1}, videoState(path)
+	name := hs.name(path, state, track, "en")
+	if err := os.MkdirAll(hs.dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(hs.dir(), name, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	const checks = 40
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range checks {
+		wg.Go(func() {
+			<-start
+			if err := hs.used(path, state, track, "en", fmt.Sprint(i)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	var h heardVideo
+	b, err := os.ReadFile(filepath.Join(hs.dir(), name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &h); err != nil || len(h.Used) != checks {
+		t.Errorf("%d of %d checks noted, %v", len(h.Used), checks, err)
 	}
 }

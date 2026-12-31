@@ -135,21 +135,25 @@ func TestWrittenNotedByTitleCheck(t *testing.T) {
 }
 
 // The file as a check of the whole title finds it is the one this plugin wrote
-// only when it was saved soon after: a person may have repaired it since, and
-// writing it again would throw that away. The subtitle's own event comes when
-// HolyArrs saves the file, so it counts whenever it was written.
+// only when it has the time of HolyArrs's save: a person may have repaired it
+// since, also the same day, and writing it again would throw that away. The
+// subtitle's own event comes when HolyArrs saves the file, so then its text counts.
 func TestWrittenRepairedBeforeTitleCheck(t *testing.T) {
 	event := Job{EventID: 5121, TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).fr.srt"}
 	for _, c := range []struct {
 		name  string
-		saved time.Duration // the file's time, after the subtitle was written
+		saved time.Duration // HolyArrs's save, after the subtitle was written; 0: it gives none
+		file  time.Duration // the file's time, after that
 		job   Job
 		ours  bool
 	}{
-		{"saved soon after", 3 * time.Hour, Job{TitleID: 42, Manual: true}, true},
-		{"repaired days later", 5 * 24 * time.Hour, Job{TitleID: 42, Manual: true}, false},
-		{"older than it", -2 * time.Hour, Job{TitleID: 42, Manual: true}, false},
-		{"its own event days later", 5 * 24 * time.Hour, event, true},
+		{"as saved", 3 * time.Hour, -2 * time.Second, Job{TitleID: 42, Manual: true}, true},
+		{"as saved days later", 5 * 24 * time.Hour, -2 * time.Second, Job{TitleID: 42, Manual: true}, true},
+		{"repaired the same day", 3 * time.Hour, time.Hour, Job{TitleID: 42, Manual: true}, false},
+		{"repaired days later", 3 * time.Hour, 5 * 24 * time.Hour, Job{TitleID: 42, Manual: true}, false},
+		{"an older one copied over it", 3 * time.Hour, -5 * time.Hour, Job{TitleID: 42, Manual: true}, false},
+		{"no time of the save", 0, 0, Job{TitleID: 42, Manual: true}, false},
+		{"its own event", 3 * time.Hour, 5 * 24 * time.Hour, event, true},
 	} {
 		var code atomic.Int32
 		code.Store(http.StatusOK)
@@ -160,7 +164,11 @@ func TestWrittenRepairedBeforeTitleCheck(t *testing.T) {
 		touch(t, filepath.Join(lib, video))
 		writeSRT(t, filepath.Join(lib, rel), film(3, filmMs))
 		wrote := now.Add(-6 * 24 * time.Hour)
-		if err := os.Chtimes(filepath.Join(lib, rel), wrote.Add(c.saved), wrote.Add(c.saved)); err != nil {
+		row, at := SubRow{ID: 4, RelativePath: &rel}, wrote.Add(c.saved+c.file)
+		if t := wrote.Add(c.saved); c.saved != 0 {
+			row.SavedAt = &t
+		}
+		if err := os.Chtimes(filepath.Join(lib, rel), at, at); err != nil {
 			t.Fatal(err)
 		}
 		a.reports.now = func() time.Time { return wrote }
@@ -171,7 +179,7 @@ func TestWrittenRepairedBeforeTitleCheck(t *testing.T) {
 		if r.SubtitleID != 4 {
 			t.Fatalf("%s: report %+v", c.name, r)
 		}
-		err := a.asChecked(*writeEntryOf("w311-fr.json", r), nil, video, &SubRow{ID: 4, RelativePath: &rel})
+		err := a.asChecked(*writeEntryOf("w311-fr.json", r), nil, video, &row)
 		if (err == nil) != c.ours {
 			t.Errorf("%s: %v", c.name, err)
 		}
