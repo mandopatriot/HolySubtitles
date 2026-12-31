@@ -457,6 +457,47 @@ func TestHeardNoAudioKept(t *testing.T) {
 	}
 }
 
+// Both that note a use and that keep a hearing wait for each other: what one read
+// must not be written over the other's note.
+func TestHeardNotesWait(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Film.mkv")
+	touch(t, path)
+	hs, track, state := heardVideos{t.TempDir(), "http://whisper"}, media.Track{Number: 1}, videoState(path)
+	wins := voiced(film(5, filmMs), 1, 0)
+	ctx := context.Background()
+	if err := hs.keep(ctx, path, state, track, "en", "", wins); err != nil {
+		t.Fatal(err)
+	}
+	for name, f := range map[string]func() error{
+		"keep": func() error { return hs.keep(ctx, path, state, track, "en", "a", wins) },
+		"used": func() error { return hs.used(path, state, track, "en", "b") },
+	} {
+		done := make(chan error, 1)
+		heardMu.Lock()
+		go func() { done <- f() }()
+		select {
+		case <-done:
+			heardMu.Unlock()
+			t.Errorf("%s didn't wait", name)
+			continue
+		case <-time.After(300 * time.Millisecond):
+		}
+		heardMu.Unlock()
+		if err := <-done; err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, kept := hs.of(ctx, path, state, track, "en", "a"); kept != nil {
+		t.Error("the first use is lost")
+	}
+	if _, kept := hs.of(ctx, path, state, track, "en", "b"); kept != nil {
+		t.Error("the second use is lost")
+	}
+	if _, kept := hs.of(ctx, path, state, track, "en", "c"); kept == nil {
+		t.Error("nothing is kept")
+	}
+}
+
 // Checks of one video that end at the same moment all leave their note.
 func TestHeardNotesTogether(t *testing.T) {
 	dir := t.TempDir()

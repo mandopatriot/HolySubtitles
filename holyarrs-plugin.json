@@ -1,7 +1,7 @@
 {
   "id": "whisper-subtitles",
   "name": "HolySubtitles",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "author": "mandopatriot",
   "description": "Writes subtitles from the video's audio and lines up saved subtitles with the speech, using your own Whisper server.",
   "long_description": "Two jobs, one Whisper server of your own.\n\nSubtitles from the audio: as a subtitle site, it writes one subtitle per wanted language spoken in the video's dialogue tracks (never commentary or audio description), from 90-second pieces. HolyArrs marks it Written from the audio and prefers any subtitle made by a person.\n\nSync: when HolyArrs saves a subtitle, it listens to pieces of the sound and fixes one that is early, late, made for another frame rate, or (with word timings) for another cut. When it isn't sure, or the subtitle plainly doesn't fit the speech, it leaves it alone and says why; one that doesn't fit can be turned down so HolyArrs looks for another. Every change goes through HolyArrs, so History shows it.",
@@ -13,7 +13,7 @@
     "With word timings (Faster-Whisper, WhisperX, INTEL-WHISPER word timestamps), sync fixes lines 0.3 s late or 0.65 s early; phrases: 1 second (subgen 0.5 s).",
     "Its status page on the plugin's card shows the Whisper server, the queue, and recent syncs and transcriptions."
   ],
-  "whats_new": "Several subtitles of one video now take far less of your Whisper server, and ones that run at an odd speed are put right. New in 2.3.0: subtitles whose language isn't in the video, or that follow the original and not the dub, are lined up by the voice. That gives the server more to do.",
+  "whats_new": "Repairs: Write again leaves shared and repaired files alone, a fix HolyArrs refused no longer counts in the score, and Refresh the lowest gets past older entries. New in 2.4.0: several subtitles of one video take far less of your Whisper server, and ones at an odd speed are put right.",
   "licence": "AGPL-3.0",
   "category": "Subtitles",
   "repo": "https://github.com/mandopatriot/HolySubtitles",

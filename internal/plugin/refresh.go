@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -165,21 +166,21 @@ func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
 	}
 	// Those their own report rules out go last: each still costs a question,
 	// as HolyArrs may not have it any more, but none keeps the time from one
-	// that can be refreshed.
-	out := map[string]error{}
+	// that can be refreshed. Nor does one that an earlier press left as it was.
+	out, rank, fresh := map[string]error{}, map[string]int{}, false
 	for _, e := range todo {
 		if _, _, err := a.byReport(e); err != nil {
-			out[e.Key] = err
+			out[e.Key], rank[e.Key] = err, 2
+		} else if at, ok := a.refreshLeft[e.Key]; ok && at == e.At {
+			rank[e.Key] = 1
+		} else {
+			fresh = true
 		}
 	}
-	slices.SortStableFunc(todo, func(x, y indexEntry) int {
-		if (out[x.Key] == nil) == (out[y.Key] == nil) {
-			return 0
-		} else if out[x.Key] == nil {
-			return -1
-		}
-		return 1
-	})
+	if key == "all" && !fresh || a.refreshLeft == nil { // all had their turn: from the start
+		a.refreshLeft = map[string]int64{}
+	}
+	slices.SortStableFunc(todo, func(x, y indexEntry) int { return cmp.Compare(rank[x.Key], rank[y.Key]) })
 	var lines []string
 	done, failed, refused, gone, tried, more := 0, 0, 0, 0, 0, 0
 	refuse := func(e indexEntry, err error) {
@@ -224,6 +225,9 @@ func (a *app) refresh(ctx context.Context, key string) refreshAnswer {
 			break
 		}
 		text, err := a.refreshOne(ctx, e)
+		if err != nil {
+			a.refreshLeft[e.Key] = e.At
+		}
 		// One that can't be refreshed takes no turn from the next: it would
 		// be the lowest again at every press.
 		if errors.Is(err, errRefreshGone) && key == "all" {
@@ -448,8 +452,7 @@ func (a *app) asChecked(e indexEntry, files []FileView, video string, row *SubRo
 		// A written subtitle that is never checked again, and whose file wasn't
 		// noted as HolyArrs saved it: unless the file has the time of that
 		// save, a person may have repaired it.
-		fi, err := os.Stat(loc.Sub)
-		same = err == nil && row.SavedAt != nil && row.SavedAt.Sub(fi.ModTime()).Abs() < time.Minute
+		same = row.asSaved(loc.Sub)
 	}
 	if !same {
 		return fmt.Errorf("%w: its file changed since its check", errRefreshRefused)
@@ -461,6 +464,12 @@ func (a *app) asChecked(e indexEntry, files []FileView, video string, row *SubRo
 		return fmt.Errorf("%w: its video changed since its check", errRefreshRefused)
 	}
 	return nil
+}
+
+// asSaved says whether r's file, at p, still has the time of HolyArrs's save.
+func (r *SubRow) asSaved(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && r.SavedAt != nil && r.SavedAt.Sub(fi.ModTime()).Abs() < time.Minute
 }
 
 // refreshed records an action: in the day's count, on the status page and

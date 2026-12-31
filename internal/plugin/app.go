@@ -64,8 +64,12 @@ type app struct {
 	labels *labeler
 	// refreshMu runs one refresh-list action at a time, so its limits hold.
 	refreshMu sync.Mutex
-	inFlight  map[Job]bool
-	wake      chan struct{}
+	// refreshLeft are the reports, by key and with their time, whose subtitle a
+	// press left as it was. refreshMu guards it.
+	refreshLeft map[string]int64
+
+	inFlight map[Job]bool
+	wake     chan struct{}
 	// clock is the time Check this title's subtitles limits go by.
 	clock func() time.Time
 
@@ -957,9 +961,12 @@ func (a *app) referenceWritten(files []FileView, j Job) {
 		// whatever the reference checks do.
 		if rep.SubtitleID != written.ID || rep.TitleID != j.TitleID {
 			rep.SubtitleID, rep.TitleID, rep.SHA256 = written.ID, j.TitleID, ""
-			// Its event comes as HolyArrs saves it. Without one, the file may
-			// be one a person repaired, so asChecked goes by its time.
-			if loc, err := locateIn(a.folders, files, f.RelativePath, *written.RelativePath); err == nil && j.EventID != 0 {
+			// Its event comes as HolyArrs saves it, but may have waited for days
+			// behind other checks. Then, and without one, the file may be one a
+			// person repaired, so asChecked goes by its time.
+			at := written.SavedAt
+			if loc, err := locateIn(a.folders, files, f.RelativePath, *written.RelativePath); err == nil && j.EventID != 0 &&
+				(at == nil || time.Since(*at) < time.Minute || written.asSaved(loc.Sub)) {
 				if _, sum, err := readSub(loc.Sub); err == nil {
 					rep.SHA256 = fmt.Sprintf("%x", sum)
 				}

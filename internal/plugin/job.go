@@ -877,8 +877,10 @@ func (k *checker) unchanged(ctx context.Context, c Candidate, loc Located, sum [
 	switch {
 	case row == nil:
 		return nil, fmt.Errorf("%w: the subtitle is gone from HolyArrs since it was read", errRule)
-	case row.State != "present" || row.RelativePath == nil || *row.RelativePath != c.SubRel:
+	case row.State != "present" || row.RelativePath == nil:
 		return nil, fmt.Errorf("%w: the subtitle changed in HolyArrs since it was read (now %s)", errRule, row.State)
+	case *row.RelativePath != c.SubRel: // renamed with its video, so it is to be checked there
+		return nil, fmt.Errorf("%w: the subtitle changed in HolyArrs since it was read (now %s)", errCutOff, row.State)
 	case len(row.Sync) > 0 && !c.Again:
 		return nil, fmt.Errorf("%w: its timing was changed since it was read", errRule)
 	}

@@ -1252,8 +1252,10 @@ file must also still hold what it held then, so a subtitle you repaired or
 replaced by hand stays. So does one whose video is another one since, as it may
 fit that one, one that another video of the title uses too, and one
 that might just run at [another speed](#an-odd-speed). A subtitle checked by an older
-version, which didn't note all that, has to be checked again first; one the plugin
-wrote stays only if the file changed after HolyArrs saved it.
+version, which didn't note all that, has to be checked again first. One the
+plugin wrote is only written again while its file is as HolyArrs saved it. Where
+the plugin didn't see that save, the file's time has to be the one HolyArrs notes
+for it, within a minute.
 Otherwise it says why and leaves the subtitle as it is. Pressed once more
 for the same subtitle, such as on a page opened before, it says that it was
 already turned down. **Write again**
@@ -1262,8 +1264,9 @@ could be written.
 
 The limit of 10 in any 24 hours is kept across restarts.
 When HolyArrs is slow, a press starts no further subtitle after 6 seconds
-and says so, since HolyArrs waits 10 seconds for the page. Each
-action shows under recent syncs.
+and says so, since HolyArrs waits 10 seconds for the page. One that a press
+left as it was comes after the others at the next press. Each action shows
+under recent syncs.
 
 40 is far below the list's 70. Every check of the 42-title tests that
 scored under 40 with the plugin sure had most of its lines over a second

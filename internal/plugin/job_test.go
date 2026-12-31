@@ -490,6 +490,42 @@ func TestReportOfUnsentFix(t *testing.T) {
 	}
 }
 
+// HolyArrs renames the video and its subtitle while they are checked: the
+// subtitle is only late, so nothing offers to turn it down, and the next try
+// syncs it under its new name.
+func TestRenamedDuringCheck(t *testing.T) {
+	cues := film(21, filmMs)
+	r := newRig(t, newFakeAV(cues, 1, 2500), cues)
+	lib, key := filepath.Dir(filepath.Dir(r.loc.Sub)), "site-key"
+	r.ft.row.SiteKey = &key
+	a, err := newApp(t.TempDir(), Settings{RefreshList: true}, r.k.ha, []Folder{{"movies", lib}}, r.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.check = r.k.check
+	r.av.onCall = func(n int) error {
+		if n > 1 {
+			return nil
+		}
+		r.ft.mu.Lock()
+		defer r.ft.mu.Unlock()
+		now := "Film/Film (2020).en.srt"
+		r.ft.row.RelativePath, r.ft.video = &now, "Film/Film (2020).mkv"
+		return errors.Join(os.Rename(r.loc.Sub, filepath.Join(lib, now)), os.Rename(r.loc.Video, filepath.Join(lib, r.ft.video)))
+	}
+	retry := a.runJob(context.Background(), Job{TitleID: 7, FileID: 70, Path: r.c.SubRel, SubtitleID: 700, Manual: true})
+	if ans := a.refresh(context.Background(), "all"); ans.State != "refused" || len(r.ft.turnDowns) != 0 {
+		t.Errorf("refresh the lowest: %+v, turned down %v", ans, r.ft.turnDowns)
+	}
+	if len(retry) != 1 {
+		t.Fatalf("tried again: %v", retry)
+	}
+	if more := a.runJob(context.Background(), retry[0]); len(more) != 0 {
+		t.Errorf("tried again after the sync: %v", more)
+	}
+	r.syncBody(t)
+}
+
 func TestCheckSyncsFrameRate(t *testing.T) {
 	cues := film(22, filmMs)
 	r := newRig(t, newFakeAV(cues, 25/(24000.0/1001), -120), cues)

@@ -231,15 +231,28 @@ func TestReportStore(t *testing.T) {
 
 // When a check's report can't be saved, the subtitle's earlier one goes: the
 // status page would show it as the new check's. In a folder that's read only its
-// file stays, but no link leads there. Another subtitle's report isn't touched.
+// file stays, but no link leads there. Another subtitle's report isn't touched,
+// nor the index file: where that can't be saved either it would be removed, and
+// with it which subtitles are gone and the names of written ones.
 func TestReportNotSaved(t *testing.T) {
 	for _, readOnly := range []bool{false, true} {
 		if readOnly && os.Geteuid() == 0 {
 			t.Skip("root writes to a folder that's read only")
 		}
-		s := newReportStore(t.TempDir(), t.Logf)
+		dir := t.TempDir()
+		s := newReportStore(dir, t.Logf)
 		s.put(&syncReport{SubtitleID: 7, Outcome: "synced"})
-		s.put(&syncReport{SubtitleID: 8, Outcome: "synced"})
+		s.put(&syncReport{SubtitleID: 8, TitleID: 9, Outcome: "synced"})
+		s.loadIndex().Keys = map[string]string{"w5-en.json": "a name"}
+		s.noteGone(9, nil)
+		index := func() string {
+			b, err := os.ReadFile(filepath.Join(dir, reportIndexName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(b)
+		}
+		before := index()
 		next := &syncReport{SubtitleID: 7, Outcome: "left alone"}
 		if readOnly {
 			if err := os.Chmod(s.dir, 0o500); err != nil {
@@ -256,8 +269,15 @@ func TestReportNotSaved(t *testing.T) {
 		if _, ok := s.get(7); ok != readOnly {
 			t.Errorf("read only %v: the earlier report is there: %v", readOnly, ok)
 		}
+		if index() != before {
+			t.Errorf("read only %v: the index file was saved: %s", readOnly, index())
+		}
 		if err := os.Chmod(s.dir, 0o700); err != nil {
 			t.Fatal(err)
+		}
+		again := newReportStore(dir, t.Logf) // a restart
+		if e, _ := again.entry("8.json"); again.has(7) != readOnly || !e.Gone || again.loadIndex().Keys["w5-en.json"] != "a name" {
+			t.Errorf("read only %v, after a restart: %s", readOnly, index())
 		}
 		s.put(&syncReport{SubtitleID: 7, Outcome: "left alone"})
 		if rep, ok := s.get(7); !ok || rep.Outcome != "left alone" || !s.has(7) {

@@ -418,7 +418,12 @@ func (s *reportStore) put(rep *syncReport) {
 		if s.logf != nil {
 			s.logf("saving the report of subtitle %d: %v", rep.SubtitleID, err)
 		}
-		s.dropLocked(name) // the page would show it as this check's
+		// The page would show the earlier one as this check's. The index file
+		// isn't saved: where it can't be either, saveIndex removes it, with what
+		// no report holds. The next start leaves out what has no file (loadIndex).
+		x := s.loadIndex()
+		_ = os.Remove(filepath.Join(s.dir, name))
+		delete(x.Entries, name)
 		return
 	}
 	s.indexLocked(name, syncEntryOf(name, rep))
@@ -432,15 +437,9 @@ func (s *reportStore) remove(id int64) {
 		name := strconv.FormatInt(id, 10) + ".json"
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.dropLocked(name)
+		_ = os.Remove(filepath.Join(s.dir, name))
+		s.indexLocked(name, nil) // also when the file was already gone
 	}
-}
-
-// dropLocked removes the report named name. The index loses it also when the
-// file was already gone or can't be deleted. The caller holds s.mu.
-func (s *reportStore) dropLocked(name string) {
-	_ = os.Remove(filepath.Join(s.dir, name))
-	s.indexLocked(name, nil)
 }
 
 // get reads the report of subtitle id; false when there is none.

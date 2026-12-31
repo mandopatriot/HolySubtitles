@@ -291,6 +291,45 @@ func TestRefreshPastOlderReports(t *testing.T) {
 	}
 }
 
+// Subtitles that only HolyArrs's answer and their files rule out, such as ones
+// another program changed, or that it fails to turn down every time, score lower
+// than one that can be refreshed, and HolyArrs is slow: the next press goes on
+// with the ones after them.
+func TestRefreshGoesOnAfterRefused(t *testing.T) {
+	for want, n := range map[string]int64{"its file changed since its check": 40, "turning it down: ": 3} {
+		a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+		lib := a.folders[0].Path
+		for id := int64(901); id < 901+n; id++ {
+			dir := fmt.Sprintf("Film %d", id)
+			row, sub := siteRow(), dir+"/Film.en.srt"
+			row.ID, row.FileID, row.RelativePath = id, id-630, &sub
+			ft.extra = append(ft.extra, FileView{FileID: id - 630, RelativePath: dir + "/Film.mkv", Subtitles: []SubRow{row}})
+			touch(t, filepath.Join(lib, dir, "Film.mkv"))
+			writeSRT(t, filepath.Join(lib, sub), film(4, filmMs))
+			goneReport(a, id, 7)
+			rep, _ := a.reports.get(id)
+			rep.SHA256, rep.Video = "another text", fileStamp{Size: 1, ModMs: 1}
+			if n == 3 { // as checked, but the fake HolyArrs turns down only 700
+				rep.SHA256 = fingerprint(t, filepath.Join(lib, sub))
+				rep.Video, _ = stampOf(filepath.Join(lib, dir, "Film.mkv"))
+			}
+			a.reports.put(rep)
+		}
+		at := a.clock()
+		a.clock = func() time.Time { at = at.Add(200 * time.Millisecond); return at }
+		for press := 1; press <= 2; press++ {
+			ans := a.refresh(context.Background(), "all")
+			if done := len(ft.turnDowns) == 1; done != (press == 2) || !done && !strings.Contains(ans.Text, want) {
+				t.Fatalf("%s, press %d: %+v", want, press, ans)
+			}
+		}
+		// None is left out for good.
+		if ans := a.refresh(context.Background(), "all"); !strings.Contains(ans.Text, want) {
+			t.Errorf("%s, only those left: %+v", want, ans)
+		}
+	}
+}
+
 // One answer tells what is gone of a whole title: no other of its rows is asked
 // for, so they leave the list at once, however slow HolyArrs is.
 func TestRefreshGoneOfOneTitle(t *testing.T) {

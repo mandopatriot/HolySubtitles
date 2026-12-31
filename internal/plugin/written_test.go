@@ -14,8 +14,9 @@ import (
 )
 
 // writtenApp is an app with sync off and writing on, whose HolyArrs answers
-// title 42's subtitles with code (200: Tin Harbor's written French subtitle).
-func writtenApp(t *testing.T, dataDir string, code *atomic.Int32) (*app, *syncBuf) {
+// title 42's subtitles with code (200: Tin Harbor's written French subtitle,
+// saved then, if given).
+func writtenApp(t *testing.T, dataDir string, code *atomic.Int32, saved ...time.Time) (*app, *syncBuf) {
 	t.Helper()
 	whisper := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no", http.StatusServiceUnavailable)
@@ -26,6 +27,9 @@ func writtenApp(t *testing.T, dataDir string, code *atomic.Int32) (*app, *syncBu
 	files := []FileView{{FileID: 311, RelativePath: "Tin Harbor (2016)/Tin Harbor (2016).mkv", Subtitles: []SubRow{
 		{ID: 4, Language: "fr", Place: "beside", State: "present", RelativePath: str("Tin Harbor (2016)/Tin Harbor (2016).fr.srt"), Made: &made},
 	}}}
+	if len(saved) > 0 {
+		files[0].Subtitles[0].SavedAt = &saved[0]
+	}
 	ha := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/42/subtitles" {
 			if c := int(code.Load()); c != http.StatusOK {
@@ -137,7 +141,8 @@ func TestWrittenNotedByTitleCheck(t *testing.T) {
 // The file as a check of the whole title finds it is the one this plugin wrote
 // only when it has the time of HolyArrs's save: a person may have repaired it
 // since, also the same day, and writing it again would throw that away. The
-// subtitle's own event comes when HolyArrs saves the file, so then its text counts.
+// subtitle's own event comes when HolyArrs saves the file, but it may have waited
+// behind other checks for as long.
 func TestWrittenRepairedBeforeTitleCheck(t *testing.T) {
 	event := Job{EventID: 5121, TitleID: 42, FileID: 311, Path: "Tin Harbor (2016)/Tin Harbor (2016).fr.srt"}
 	for _, c := range []struct {
@@ -153,20 +158,28 @@ func TestWrittenRepairedBeforeTitleCheck(t *testing.T) {
 		{"repaired days later", 3 * time.Hour, 5 * 24 * time.Hour, Job{TitleID: 42, Manual: true}, false},
 		{"an older one copied over it", 3 * time.Hour, -5 * time.Hour, Job{TitleID: 42, Manual: true}, false},
 		{"no time of the save", 0, 0, Job{TitleID: 42, Manual: true}, false},
-		{"its own event", 3 * time.Hour, 5 * 24 * time.Hour, event, true},
+		{"its own event", 3 * time.Hour, -2 * time.Second, event, true},
+		{"its own event, repaired while that waited", 3 * time.Hour, time.Hour, event, false},
+		{"its own event at once, the clocks apart", 6 * 24 * time.Hour, -5 * time.Hour, event, true},
+		{"its own event, no time of the save", 0, 0, event, true},
 	} {
 		var code atomic.Int32
 		code.Store(http.StatusOK)
-		a, _ := writtenApp(t, t.TempDir(), &code)
+		now := time.Now()
+		wrote := now.Add(-6 * 24 * time.Hour)
+		var saved []time.Time
+		if c.saved != 0 {
+			saved = append(saved, wrote.Add(c.saved))
+		}
+		a, _ := writtenApp(t, t.TempDir(), &code, saved...)
 		a.check = func(context.Context, Candidate, Located) error { return nil }
-		lib, now := a.folders[0].Path, time.Now()
+		lib := a.folders[0].Path
 		video, rel := "Tin Harbor (2016)/Tin Harbor (2016).mkv", event.Path
 		touch(t, filepath.Join(lib, video))
 		writeSRT(t, filepath.Join(lib, rel), film(3, filmMs))
-		wrote := now.Add(-6 * 24 * time.Hour)
 		row, at := SubRow{ID: 4, RelativePath: &rel}, wrote.Add(c.saved+c.file)
-		if t := wrote.Add(c.saved); c.saved != 0 {
-			row.SavedAt = &t
+		if len(saved) > 0 {
+			row.SavedAt = &saved[0]
 		}
 		if err := os.Chtimes(filepath.Join(lib, rel), at, at); err != nil {
 			t.Fatal(err)
