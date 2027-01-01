@@ -418,6 +418,12 @@ func (s *reportStore) put(rep *syncReport) {
 		if s.logf != nil {
 			s.logf("saving the report of subtitle %d: %v", rep.SubtitleID, err)
 		}
+		// The page would show the earlier one as this check's. The index file
+		// isn't saved: where it can't be either, saveIndex removes it, with what
+		// no report holds. The next start leaves out what has no file (loadIndex).
+		x := s.loadIndex()
+		_ = os.Remove(filepath.Join(s.dir, name))
+		delete(x.Entries, name)
 		return
 	}
 	s.indexLocked(name, syncEntryOf(name, rep))
@@ -496,8 +502,9 @@ func reportGroup(name string) string {
 }
 
 // prune removes all but the newest reportsKeep reports of each group, by save
-// time, and says which. The caller holds s.mu.
-func (s *reportStore) prune() []string {
+// time, and says which, with the key of a written subtitle. The caller holds
+// s.mu.
+func (s *reportStore) prune() map[string]string {
 	ents, err := os.ReadDir(s.dir)
 	if err != nil || len(ents) <= reportsKeep {
 		return nil
@@ -516,12 +523,20 @@ func (s *reportStore) prune() []string {
 		}
 	}
 	sort.Slice(fs, func(i, j int) bool { return fs[i].mod.After(fs[j].mod) })
-	var gone []string
-	kept := map[string]int{}
+	gone, kept := map[string]string{}, map[string]int{}
 	for _, x := range fs {
 		g := reportGroup(x.name)
-		if kept[g]++; kept[g] > reportsKeep && os.Remove(filepath.Join(s.dir, x.name)) == nil {
-			gone = append(gone, x.name)
+		if kept[g]++; kept[g] <= reportsKeep {
+			continue
+		}
+		key := ""
+		if id, lang, ok := parseWriteName(x.name); ok && g == "written" {
+			if rep, ok := s.getWrite(id, lang); ok {
+				key = rep.Key
+			}
+		}
+		if os.Remove(filepath.Join(s.dir, x.name)) == nil {
+			gone[x.name] = key
 		}
 	}
 	return gone

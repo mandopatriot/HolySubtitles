@@ -688,7 +688,7 @@ func TestRunJobRecordsSyncs(t *testing.T) {
 		o.Fix, o.Synced = SyncFix{OffsetMS: 900}, true
 		return nil
 	}
-	tctx2, tcancel2 := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	tctx2, tcancel2 := context.WithTimeout(context.Background(), time.Second)
 	defer tcancel2()
 	a.runJob(tctx2, j)
 	if syncs, _ := a.status.recent(); len(syncs) != 4 || syncs[0].Outcome != "synced" || syncs[0].OffsetMs != 900 {

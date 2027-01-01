@@ -2,12 +2,16 @@ package plugin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -450,5 +454,82 @@ func TestHeardNoAudioKept(t *testing.T) {
 	r.k.checkOnly = false
 	if out, n := r.checked(t); n != 0 || !reflect.DeepEqual(out.Report, asKept(fresh.Report)) {
 		t.Errorf("%d pieces; the report is\n%+v, want\n%+v", n, out.Report, fresh.Report)
+	}
+}
+
+// Both that note a use and that keep a hearing wait for each other: what one read
+// must not be written over the other's note.
+func TestHeardNotesWait(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Film.mkv")
+	touch(t, path)
+	hs, track, state := heardVideos{t.TempDir(), "http://whisper"}, media.Track{Number: 1}, videoState(path)
+	wins := voiced(film(5, filmMs), 1, 0)
+	ctx := context.Background()
+	if err := hs.keep(ctx, path, state, track, "en", "", wins); err != nil {
+		t.Fatal(err)
+	}
+	for name, f := range map[string]func() error{
+		"keep": func() error { return hs.keep(ctx, path, state, track, "en", "a", wins) },
+		"used": func() error { return hs.used(path, state, track, "en", "b") },
+	} {
+		done := make(chan error, 1)
+		heardMu.Lock()
+		go func() { done <- f() }()
+		select {
+		case <-done:
+			heardMu.Unlock()
+			t.Errorf("%s didn't wait", name)
+			continue
+		case <-time.After(300 * time.Millisecond):
+		}
+		heardMu.Unlock()
+		if err := <-done; err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, kept := hs.of(ctx, path, state, track, "en", "a"); kept != nil {
+		t.Error("the first use is lost")
+	}
+	if _, kept := hs.of(ctx, path, state, track, "en", "b"); kept != nil {
+		t.Error("the second use is lost")
+	}
+	if _, kept := hs.of(ctx, path, state, track, "en", "c"); kept == nil {
+		t.Error("nothing is kept")
+	}
+}
+
+// Checks of one video that end at the same moment all leave their note.
+func TestHeardNotesTogether(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "Film.mkv")
+	touch(t, path)
+	hs, track, state := heardVideos{dir, "http://whisper"}, media.Track{Number: 1}, videoState(path)
+	name := hs.name(path, state, track, "en")
+	if err := os.MkdirAll(hs.dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(hs.dir(), name, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	const checks = 40
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range checks {
+		wg.Go(func() {
+			<-start
+			if err := hs.used(path, state, track, "en", fmt.Sprint(i)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	var h heardVideo
+	b, err := os.ReadFile(filepath.Join(hs.dir(), name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &h); err != nil || len(h.Used) != checks {
+		t.Errorf("%d of %d checks noted, %v", len(h.Used), checks, err)
 	}
 }

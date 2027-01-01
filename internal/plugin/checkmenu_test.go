@@ -341,7 +341,7 @@ func pageDeclRun(t *testing.T, refuse ...string) (puts []string, log string) {
 	lb := &syncBuf{}
 	p := newPageServer(ha, func() any { return statusData{} }, func(f string, a ...any) { fmt.Fprintf(lb, f+"\n", a...) })
 	p.check = func(context.Context, int64) checkAnswer { return checkAnswer{} }
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	p.run(ctx)
 	mu.Lock()

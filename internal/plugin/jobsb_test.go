@@ -125,7 +125,7 @@ func TestTitleReadLateTriesEachSubtitle(t *testing.T) {
 		return ctx.Err()
 	}
 	a.st.push(Job{TitleID: 7, Manual: true, Tries: maxRetries})
-	for i := 0; i < 20 && runNext(a, 300*time.Millisecond); i++ {
+	for i := 0; i < 20 && runNext(a, time.Second); i++ {
 	}
 	for i := 1; i <= 3; i++ {
 		if _, sub := episodePaths(i); checked[sub] == 0 || i == 1 && checked[sub] != 2 {

@@ -159,8 +159,9 @@ func TestRefreshStopsInTime(t *testing.T) {
 		a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
 		for id := int64(701); id <= c.last; id++ { // no longer there
 			rep := scoreRep("words", repeat(12, -2500)...)
-			rep.SubtitleID, rep.TitleID, rep.FileID, rep.File, rep.Language, rep.Kind, rep.Outcome = id, 7, id-630, "Film.en.srt", "en", "site", "left alone"
+			rep.SubtitleID, rep.TitleID, rep.FileID, rep.File, rep.Language, rep.Kind, rep.Outcome = id, id, id-630, "Film.en.srt", "en", "site", "left alone"
 			rep.LinesMeasured = 300
+			rep.SHA256, rep.Video = "a file", fileStamp{Size: 1, ModMs: 1}
 			a.reports.put(rep)
 		}
 		at := a.clock()
@@ -258,6 +259,96 @@ func TestRefreshOldScore(t *testing.T) {
 		}
 		if rep, _ := a.reports.get(700); !tc.stays && (rep.Score.Sure != "none" || !strings.Contains(rep.Score.Why, "Check it again")) {
 			t.Errorf("%s: score %+v", name, rep.Score)
+		}
+	}
+}
+
+// Older reports, which don't say what the files held, score lower than one
+// checked now, and HolyArrs is slow: that one still gets its turn at the first
+// press. The older ones are named without a question each, and one of them that
+// is gone leaves the list when there is time to ask.
+func TestRefreshPastOlderReports(t *testing.T) {
+	for _, c := range []struct {
+		perCall     time.Duration
+		least, most int // of the older ones, still listed
+	}{{0, 0, 0}, {200 * time.Millisecond, 1, 39}, {refreshStart, 40, 40}} {
+		a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+		for id := int64(901); id <= 940; id++ {
+			goneReport(a, id, id) // each of another title, all gone
+		}
+		at := a.clock()
+		a.clock = func() time.Time { at = at.Add(c.perCall); return at }
+		ans := a.refresh(context.Background(), "all")
+		if ans.State != "done" || len(ft.turnDowns) != 1 || !strings.Contains(ans.Text, "Turned down Film.en.srt") || strings.Contains(ans.Text, "press again") {
+			t.Errorf("%v a call: %+v, %d turned down", c.perCall, ans, len(ft.turnDowns))
+		}
+		if slow := strings.Contains(ans.Text, "Check it again first") && strings.Contains(ans.Text, "more were left as they are too"); slow != (c.least > 0) {
+			t.Errorf("%v a call: %+v", c.perCall, ans)
+		}
+		if _, n := a.reports.refreshList(100); n < c.least || n > c.most {
+			t.Errorf("%v a call: %d still listed, want %d to %d", c.perCall, n, c.least, c.most)
+		}
+	}
+}
+
+// Subtitles that only HolyArrs's answer and their files rule out, such as ones
+// another program changed, or that it fails to turn down every time, score lower
+// than one that can be refreshed, and HolyArrs is slow: the next press goes on
+// with the ones after them.
+func TestRefreshGoesOnAfterRefused(t *testing.T) {
+	for want, n := range map[string]int64{"its file changed since its check": 40, "turning it down: ": 3} {
+		a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+		lib := a.folders[0].Path
+		for id := int64(901); id < 901+n; id++ {
+			dir := fmt.Sprintf("Film %d", id)
+			row, sub := siteRow(), dir+"/Film.en.srt"
+			row.ID, row.FileID, row.RelativePath = id, id-630, &sub
+			ft.extra = append(ft.extra, FileView{FileID: id - 630, RelativePath: dir + "/Film.mkv", Subtitles: []SubRow{row}})
+			touch(t, filepath.Join(lib, dir, "Film.mkv"))
+			writeSRT(t, filepath.Join(lib, sub), film(4, filmMs))
+			goneReport(a, id, 7)
+			rep, _ := a.reports.get(id)
+			rep.SHA256, rep.Video = "another text", fileStamp{Size: 1, ModMs: 1}
+			if n == 3 { // as checked, but the fake HolyArrs turns down only 700
+				rep.SHA256 = fingerprint(t, filepath.Join(lib, sub))
+				rep.Video, _ = stampOf(filepath.Join(lib, dir, "Film.mkv"))
+			}
+			a.reports.put(rep)
+		}
+		at := a.clock()
+		a.clock = func() time.Time { at = at.Add(200 * time.Millisecond); return at }
+		for press := 1; press <= 2; press++ {
+			ans := a.refresh(context.Background(), "all")
+			if done := len(ft.turnDowns) == 1; done != (press == 2) || !done && !strings.Contains(ans.Text, want) {
+				t.Fatalf("%s, press %d: %+v", want, press, ans)
+			}
+		}
+		// None is left out for good.
+		if ans := a.refresh(context.Background(), "all"); !strings.Contains(ans.Text, want) {
+			t.Errorf("%s, only those left: %+v", want, ans)
+		}
+	}
+}
+
+// One answer tells what is gone of a whole title: no other of its rows is asked
+// for, so they leave the list at once, however slow HolyArrs is.
+func TestRefreshGoneOfOneTitle(t *testing.T) {
+	for _, perCall := range []time.Duration{0, refreshStart} {
+		a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+		for id := int64(901); id <= 940; id++ {
+			goneReport(a, id, 7)
+		}
+		at := a.clock()
+		a.clock = func() time.Time { at = at.Add(perCall); return at }
+		ans := a.refresh(context.Background(), "all")
+		if ans.State != "done" || len(ft.turnDowns) != 1 || !strings.Contains(ans.Text, "40 subtitles were replaced or removed") || strings.Contains(ans.Text, "Check it again") || strings.Contains(ans.Text, "slow") {
+			t.Errorf("%v a call: %+v, %d turned down", perCall, ans, len(ft.turnDowns))
+		}
+		if n := ft.gets.Load(); n != 1 {
+			t.Errorf("%v a call: the title was read %d times, want once", perCall, n)
+		}
+		if l, n := a.reports.refreshList(100); n != 0 {
+			t.Errorf("%v a call: still listed: %+v", perCall, l)
 		}
 	}
 }
@@ -414,7 +505,7 @@ func TestRefreshAfterHandEdit(t *testing.T) {
 		written bool
 		old     bool          // the report has no fingerprint
 		edit    bool          // the file holds something else now
-		ago     time.Duration // the file's time before the report's
+		ago     time.Duration // the file's time before HolyArrs's save
 		want    string        // in the answer; "" when it is refreshed
 	}{
 		{"as checked", false, false, false, time.Second, ""},
@@ -423,12 +514,14 @@ func TestRefreshAfterHandEdit(t *testing.T) {
 		{"old report", false, true, false, time.Second, "Check it again first"},
 		{"written, as saved", true, false, false, time.Second, ""},
 		{"written, repaired", true, false, true, time.Second, "its file changed since its check"},
-		{"written, old report", true, true, false, time.Hour, ""},
+		{"written, old report", true, true, false, time.Second, ""},
+		{"written, old report, repaired before it", true, true, true, 2 * time.Minute, "its file changed since its check"},
 		{"written, old report, repaired", true, true, true, -time.Hour, "its file changed since its check"},
 		{"written, old report, another copied over it", true, true, true, 1000 * time.Hour, "its file changed since its check"},
 	} {
 		row := siteRow()
-		if c.written {
+		saved := time.Now()
+		if row.SavedAt = &saved; c.written {
 			row.Made, row.SiteKey = &made, &key
 		}
 		a, ft := refreshRig(t, Settings{RefreshList: true}, row, c.written)
@@ -445,7 +538,7 @@ func TestRefreshAfterHandEdit(t *testing.T) {
 		if c.edit {
 			writeSRT(t, sub, film(4, filmMs))
 		}
-		at := time.Now().Add(-c.ago)
+		at := saved.Add(-c.ago)
 		if err := os.Chtimes(sub, at, at); err != nil {
 			t.Fatal(err)
 		}
@@ -470,8 +563,17 @@ func TestRefreshAfterHandEdit(t *testing.T) {
 			t.Errorf("another video, written %v: %+v, %d turned down", written, ans, len(ft.turnDowns))
 		}
 	}
-	// Another video has the same file.
-	a, ft := refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
+	// Another video has the same file: turned down, it would be gone from both.
+	row := siteRow()
+	row.Made, row.SiteKey = &made, &key
+	a, ft := refreshRig(t, Settings{RefreshList: true}, row, true)
+	for _, other := range []FileView{sharedFile(row), {FileID: 71, RelativePath: "Film/film.mp4"}} {
+		ft.extra = []FileView{other}
+		if ans := a.refresh(context.Background(), "all"); ans.State != "refused" || !strings.Contains(ans.Text, "another video has the same subtitle file") || len(ft.turnDowns) != 0 || a.gen(key) != 0 {
+			t.Errorf("a written one, shared: %+v, gen %d", ans, a.gen(key))
+		}
+	}
+	a, ft = refreshRig(t, Settings{RefreshList: true}, siteRow(), false)
 	ft.extra = []FileView{sharedFile(siteRow())}
 	if ans := a.refresh(context.Background(), "700"); ans.State != "refused" || !strings.Contains(ans.Text, "another video has the same subtitle file") || len(ft.turnDowns) != 0 {
 		t.Errorf("a shared file: %+v", ans)

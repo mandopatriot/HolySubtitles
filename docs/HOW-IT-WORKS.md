@@ -89,11 +89,11 @@ and the site's **Downloads a day** caps how many subtitles it writes.
   Where that leaves a mono or stereo track, a surround one (5.0 or more) with
   the same language tag is taken instead, but only when the server says it
   listens to the centre channel alone, where films have their dialogue.
-  HolyWhisper says so from 2.3 on (`center_channel` under `features` in its
-  `GET /status`). The track has to be lossy and at most about 2.2 Mb/s, and
-  E-AC-3 and DTS tracks have to state their bitrate. The upload is then larger,
-  mostly about 3 times and up to 8. A subtitle already written keeps the track
-  it was written from.
+  A later HolyWhisper will say so (`center_channel` under `features` in its
+  `GET /status`), no version does yet. The track has to be lossy and at most
+  about 2.2 Mb/s, and E-AC-3 and DTS tracks have to state their bitrate. The
+  upload is then larger, mostly about 3 times and up to 8. A subtitle already
+  written keeps the track it was written from.
   Pieces stop at 64 MiB, so a track over about 4.5 Mb/s, as some lossless ones
   are, is sent in shorter pieces.
 - **How its lines are made.** The SRT is built from Whisper's timed segments
@@ -494,9 +494,9 @@ still be sent twice.
   before it is spoken: about 0.17 seconds with large-v3, 0.08 with
   large-v3-turbo. Whisper Pro ASR adds its model's own amount back and says
   so (`word_lead_corrected_sec`), and the plugin takes those words as they
-  are. HolyWhisper 2.3 and later also says how early its words still run
-  (`word_lead_remaining_sec`), and then the plugin adds exactly that. Any
-  other server's words it moves 0.17 seconds later, since the answer
+  are. When a server says how early its words still run
+  (`word_lead_remaining_sec`, which a later HolyWhisper will send), the plugin
+  adds exactly that. Any other server's words it moves 0.17 seconds later, since the answer
   doesn't name the model, so with turbo there they end up about 0.09 seconds
   late. That way a correct subtitle is left alone and a late one is moved by
   the right amount. Parakeet's own word times are left as they are.
@@ -509,15 +509,15 @@ still be sent twice.
   seconds earlier. Diarized words a server marks `word_timing: align` (not
   measured) are moved the same way.
 - **How the plugin tells.** It goes by the server's `word_timing` field when
-  one is sent, answer by answer. For `mixed` (a Parakeet answer partly
-  timed by its Whisper companion), each segment moves by its own mark.
-  Answers without the field share one decision per check, made from those
-  answers alone: first by `word_lead_corrected_sec` (only DTW servers send
-  it), otherwise by the words: WhisperX's `score` field means alignment;
-  Parakeet's times usually move in 80 ms steps; DTW times usually fall on
-  Whisper's 20 ms steps and aligned ones don't. When the words can't tell
-  (too few, or a mix), DTW is assumed. The log says what it decided, once
-  per check.
+  one is sent, answer by answer. For `mixed` (a Parakeet answer partly timed
+  by its Whisper companion), each segment moves by its own mark. Answers
+  without the field share one decision per check, made from those answers
+  alone: first by `word_lead_corrected_sec` or `word_lead_remaining_sec` (only
+  DTW servers send them), otherwise by the words: WhisperX's `score` field
+  means alignment; Parakeet's times usually move in 80 ms steps; DTW times
+  usually fall on Whisper's 20 ms steps and aligned ones don't. When the words
+  can't tell (too few, or a mix), DTW is assumed. The log says what it
+  decided, once per check.
 - **Phrase timings are rougher.** Without word timings the plugin times
   whole phrases, which in testing were off by up to half a second per file.
   It then moves a subtitle only when it is off by 1 second or more, so a
@@ -1250,11 +1250,12 @@ the title's subtitles. It goes ahead only if the subtitle is still there, is the
 it checked (or that check's sync), and is the kind the button is for. The
 file must also still hold what it held then, so a subtitle you repaired or
 replaced by hand stays. So does one whose video is another one since, as it may
-fit that one, one from a site that another video of the title uses too, and one
+fit that one, one that another video of the title uses too, and one
 that might just run at [another speed](#an-odd-speed). A subtitle checked by an older
-version, which didn't note all that, has to be checked again first; one the plugin
-wrote goes by the file's time instead, as those are never checked. **Write again**
-also takes one that two videos use: neither has it until the new one is written.
+version, which didn't note all that, has to be checked again first. One the
+plugin wrote is only written again while its file is as HolyArrs saved it. Where
+the plugin didn't see that save, the file's time has to be the one HolyArrs notes
+for it, within a minute.
 Otherwise it says why and leaves the subtitle as it is. Pressed once more
 for the same subtitle, such as on a page opened before, it says that it was
 already turned down. **Write again**
@@ -1263,8 +1264,9 @@ could be written.
 
 The limit of 10 in any 24 hours is kept across restarts.
 When HolyArrs is slow, a press starts no further subtitle after 6 seconds
-and says so, since HolyArrs waits 10 seconds for the page. Each
-action shows under recent syncs.
+and says so, since HolyArrs waits 10 seconds for the page. One that a press
+left as it was comes after the others at the next press. Each action shows
+under recent syncs.
 
 40 is far below the list's 70. Every check of the 42-title tests that
 scored under 40 with the plugin sure had most of its lines over a second

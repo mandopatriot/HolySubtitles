@@ -172,26 +172,26 @@ func TestASRQueueCancelWhileWaiting(t *testing.T) {
 // The pause after a timeout holds back both kinds of upload.
 func TestASRQueuePauseAppliesToBoth(t *testing.T) {
 	q := newASRQueueWith(120*time.Millisecond, time.Second)
+	t0 := time.Now() // before the pause begins
 	q.timedOut()
 	for _, p := range []asrPrio{prioMake, prioSync} {
-		t0 := time.Now()
 		release, err := q.acquire(context.Background(), p)
 		if err != nil {
 			t.Fatal(err)
 		}
 		release()
-		if d := time.Since(t0); p == prioMake && d < 80*time.Millisecond {
+		if d := time.Since(t0); p == prioMake && d < 120*time.Millisecond {
 			t.Errorf("make upload after %s, inside the pause", d)
 		}
 	}
+	t0 = time.Now()
 	q.timedOut() // 240 ms now
-	t0 := time.Now()
 	release, err := q.acquire(context.Background(), prioSync)
 	if err != nil {
 		t.Fatal(err)
 	}
 	release()
-	if d := time.Since(t0); d < 150*time.Millisecond {
+	if d := time.Since(t0); d < 240*time.Millisecond {
 		t.Errorf("sync upload after %s, inside the doubled pause", d)
 	}
 }

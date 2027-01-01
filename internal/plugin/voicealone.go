@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"whisper-subtitles/internal/media"
@@ -191,6 +192,10 @@ const (
 // next check of the same one sends none.
 type heardVideos struct{ dataDir, server string }
 
+// heardMu is held from reading such a file to writing it: two checks of one
+// video can end at the same moment, and none may lose the other's note.
+var heardMu sync.Mutex
+
 type heardVideo struct {
 	Lead *float64 // what its word times were moved by (timeWords)
 	Wins []heardPiece
@@ -248,6 +253,8 @@ func (hs heardVideos) keep(ctx context.Context, path, state string, t media.Trac
 	if n, _ := unheardWindows(wins); n > 0 || name == "" || len(newVoice(voicePieces(wins), voiceStepMs).pieces) < voiceMinPieces {
 		return nil
 	}
+	heardMu.Lock()
+	defer heardMu.Unlock()
 	var h, old heardVideo
 	if b, err := os.ReadFile(filepath.Join(hs.dir(), name)); err == nil && json.Unmarshal(b, &old) == nil {
 		h.Used = old.Used
@@ -300,6 +307,8 @@ func (hs heardVideos) of(ctx context.Context, path, state string, t media.Track,
 // used notes uses, checks that needn't go by what is kept of the track again. The file
 // stays as old as it is, so its day isn't longer for it.
 func (hs heardVideos) used(path, state string, t media.Track, told string, uses ...string) error {
+	heardMu.Lock()
+	defer heardMu.Unlock()
 	name := hs.name(path, state, t, told)
 	p := filepath.Join(hs.dir(), name)
 	fi, err := os.Stat(p)

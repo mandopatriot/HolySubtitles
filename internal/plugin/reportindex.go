@@ -58,6 +58,9 @@ type reportIndex struct {
 	// worked out again from the reports.
 	Schema  int                    `json:"schema"`
 	Entries map[string]*indexEntry `json:"entries"`
+	// Keys are the names HolyArrs knows written subtitles by whose reports
+	// are gone (prune), by the report's file name: see reportStore.wrote.
+	Keys map[string]string `json:"keys,omitempty"`
 }
 
 func syncEntryOf(name string, rep *syncReport) *indexEntry {
@@ -100,7 +103,7 @@ func (s *reportStore) loadIndex() *reportIndex {
 	var was map[string]*indexEntry
 	if b, err := os.ReadFile(path); err != nil || json.Unmarshal(b, &x) != nil || x.Version != scoreVersion || x.Schema != indexSchema || !validIndex(x.Entries) {
 		was = x.Entries // for what only the index knows: an update must not list again what is gone
-		x, changed = reportIndex{Version: scoreVersion, Schema: indexSchema, Entries: map[string]*indexEntry{}}, true
+		x, changed = reportIndex{Version: scoreVersion, Schema: indexSchema, Entries: map[string]*indexEntry{}, Keys: x.Keys}, true
 	}
 	ents, err := os.ReadDir(s.dir)
 	there := map[string]bool{}
@@ -202,8 +205,15 @@ func (s *reportStore) indexLocked(key string, entry *indexEntry) {
 			entry.Version = old.Version
 		}
 		x.Entries[key] = entry
-		for _, p := range s.prune() {
+		delete(x.Keys, key)
+		for p, k := range s.prune() {
 			delete(x.Entries, p)
+			if k != "" {
+				if x.Keys == nil {
+					x.Keys = map[string]string{}
+				}
+				x.Keys[p] = k
+			}
 		}
 	} else {
 		delete(x.Entries, key)

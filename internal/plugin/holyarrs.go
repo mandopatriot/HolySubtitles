@@ -69,10 +69,12 @@ type SubRow struct {
 	Score           *int    `json:"score"`
 	// ScoreParts are the parts behind Score; they tell which HolyArrs
 	// scoring made it (see scoreScale).
-	ScoreParts []ScorePart    `json:"score_parts"`
-	Origin     string         `json:"origin"`
-	State      string         `json:"state"`
-	Sync       map[string]any `json:"sync"`
+	ScoreParts []ScorePart `json:"score_parts"`
+	Origin     string      `json:"origin"`
+	State      string      `json:"state"`
+	// SavedAt is when HolyArrs had written the file; nil for one it only found.
+	SavedAt *time.Time     `json:"saved_at"`
+	Sync    map[string]any `json:"sync"`
 	// Made says a machine wrote the file, such as "transcribed" for one
 	// written from the audio by a plugin subtitle site; nil for a person's.
 	Made *string `json:"made"`

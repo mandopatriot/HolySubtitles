@@ -259,13 +259,17 @@ func (s *reportStore) getWrite(fileID int64, lang string) (*writeReport, bool) {
 }
 
 // wrote is the key of the subtitle written last for a file and language, as
-// its report has it.
+// its report has it, or the index once the report is gone.
 func (s *reportStore) wrote(fileID int64, lang string) (offerKey, bool) {
-	rep, ok := s.getWrite(fileID, lang)
-	if !ok {
-		return offerKey{}, false
+	key := ""
+	if rep, ok := s.getWrite(fileID, lang); ok {
+		key = rep.Key
+	} else {
+		s.mu.Lock()
+		key = s.loadIndex().Keys[writeReportName(fileID, lang)]
+		s.mu.Unlock()
 	}
-	k, err := parseKey(rep.Key)
+	k, err := parseKey(key)
 	return k, err == nil
 }
 

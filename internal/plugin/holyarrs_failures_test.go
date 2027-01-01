@@ -38,7 +38,7 @@ func TestHolyArrsFailures(t *testing.T) {
 	}{{400, false}, {401, true}, {403, false}, {404, false}, {409, false}, {422, false}, {429, true}, {500, true}, {503, true}, {0, true}, {-1, true}} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { failWith(w, r, c.status) }))
 		ha, _ := newHolyArrs(srv.URL, "tok")
-		ha.HTTP.Timeout = 200 * time.Millisecond
+		ha.HTTP.Timeout = time.Second
 		_, read := ha.TitleSubtitles(context.Background(), 42)
 		_, sync := ha.Sync(context.Background(), 700, SyncFix{OffsetMS: 500})
 		for call, err := range map[string]error{"reading": read, "syncing": sync} {

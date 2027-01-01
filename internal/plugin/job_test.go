@@ -457,6 +457,75 @@ func TestSyncDiskErrorTriedAgain(t *testing.T) {
 	}
 }
 
+// A fix that HolyArrs refuses, or that isn't sent as the file changed meanwhile,
+// is not in the file: the report measures the subtitle as it is.
+func TestReportOfUnsentFix(t *testing.T) {
+	cues := film(21, filmMs)
+	for _, what := range []string{"sent", "refused", "changed"} {
+		r, o := newRig(t, newFakeAV(cues, 1, 2500), cues), &syncOutcome{}
+		switch what {
+		case "refused":
+			r.ft.syncErr = "this Library folder is look-only: HolyArrs shows what is in it but never changes its files"
+		case "changed":
+			r.av.onCall = func(int) error { writeSRT(t, r.loc.Sub, cues[1:]); return nil }
+		}
+		err := r.k.check(withOutcome(context.Background(), o), r.c, r.loc)
+		if (err == nil) != (what == "sent") || o.Report == nil {
+			t.Fatalf("%s: %v, report %+v", what, err, o.Report)
+		}
+		rep := o.Report
+		var off []float64
+		for _, w := range rep.Windows {
+			if w.State == "measured" {
+				off = append(off, float64(w.ErrMs))
+			}
+		}
+		want := 2500.0
+		if what == "sent" {
+			want = 0
+		}
+		if (rep.Fix != nil) != (what == "sent") || len(off) < 6 || math.Abs(median(off)-want) > 200 {
+			t.Errorf("%s: fix %v, places off by %v, want %.0f", what, rep.Fix, off, want)
+		}
+	}
+}
+
+// HolyArrs renames the video and its subtitle while they are checked: the
+// subtitle is only late, so nothing offers to turn it down, and the next try
+// syncs it under its new name.
+func TestRenamedDuringCheck(t *testing.T) {
+	cues := film(21, filmMs)
+	r := newRig(t, newFakeAV(cues, 1, 2500), cues)
+	lib, key := filepath.Dir(filepath.Dir(r.loc.Sub)), "site-key"
+	r.ft.row.SiteKey = &key
+	a, err := newApp(t.TempDir(), Settings{RefreshList: true}, r.k.ha, []Folder{{"movies", lib}}, r.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.check = r.k.check
+	r.av.onCall = func(n int) error {
+		if n > 1 {
+			return nil
+		}
+		r.ft.mu.Lock()
+		defer r.ft.mu.Unlock()
+		now := "Film/Film (2020).en.srt"
+		r.ft.row.RelativePath, r.ft.video = &now, "Film/Film (2020).mkv"
+		return errors.Join(os.Rename(r.loc.Sub, filepath.Join(lib, now)), os.Rename(r.loc.Video, filepath.Join(lib, r.ft.video)))
+	}
+	retry := a.runJob(context.Background(), Job{TitleID: 7, FileID: 70, Path: r.c.SubRel, SubtitleID: 700, Manual: true})
+	if ans := a.refresh(context.Background(), "all"); ans.State != "refused" || len(r.ft.turnDowns) != 0 {
+		t.Errorf("refresh the lowest: %+v, turned down %v", ans, r.ft.turnDowns)
+	}
+	if len(retry) != 1 {
+		t.Fatalf("tried again: %v", retry)
+	}
+	if more := a.runJob(context.Background(), retry[0]); len(more) != 0 {
+		t.Errorf("tried again after the sync: %v", more)
+	}
+	r.syncBody(t)
+}
+
 func TestCheckSyncsFrameRate(t *testing.T) {
 	cues := film(22, filmMs)
 	r := newRig(t, newFakeAV(cues, 25/(24000.0/1001), -120), cues)
@@ -952,8 +1021,10 @@ func TestCheckUploadTimeoutPauses(t *testing.T) {
 	cues := film(29, filmMs)
 	r := newRig(t, newFakeAV(cues, 1, 2500), cues)
 	r.k.queue = newASRQueueWith(150*time.Millisecond, 400*time.Millisecond)
+	var t0 time.Time // before the pause begins
 	r.av.onCall = func(n int) error {
 		if n == 3 {
+			t0 = time.Now()
 			return fmt.Errorf("%w (10m0s): context deadline exceeded", errASRTimeout)
 		}
 		return nil
@@ -968,8 +1039,6 @@ func TestCheckUploadTimeoutPauses(t *testing.T) {
 		t.Errorf("log: %s", r.log)
 	}
 	// The next check waits out the pause before its first upload.
-	r.av.onCall = nil
-	t0 := time.Now()
 	var first time.Duration
 	r.av.onCall = func(n int) error {
 		if n == 4 {
@@ -980,7 +1049,7 @@ func TestCheckUploadTimeoutPauses(t *testing.T) {
 	if err := r.run(); err != nil {
 		t.Fatal(err)
 	}
-	if first < 100*time.Millisecond {
+	if first < 150*time.Millisecond {
 		t.Errorf("first upload after %s, inside the 150 ms pause", first)
 	}
 	// Doubling, capped, and reset by an answer.
@@ -1024,7 +1093,7 @@ func TestTranscribeTimeoutNotRetried(t *testing.T) {
 	defer srv.Close()
 	w := newWhisper(srv.URL)
 	w.RetryWait = time.Millisecond
-	w.HTTP.Timeout = 50 * time.Millisecond
+	w.HTTP.Timeout = 500 * time.Millisecond
 	_, err := w.Transcribe(context.Background(), windowFile(t, []byte("mka")), "en")
 	if !errors.Is(err, errASRTimeout) || !errors.Is(err, ErrASR) {
 		t.Errorf("got %v, want a timeout", err)
